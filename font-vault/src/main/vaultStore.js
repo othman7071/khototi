@@ -76,6 +76,33 @@ function loadConfig() {
         updateRepo: "",
         autoWatchImportedFolders: true,
         linkImportedFoldersInPlace: true,
+        uiLang: "en",
+        seenAdobeGuide: false,
+    };
+    const normalizeTelegramChannels = (arr, legacyInput, legacyTitle, legacyId, legacyLastId) => {
+        const list = Array.isArray(arr)
+            ? arr
+                  .filter((c) => c && (c.input || c.id || c.title))
+                  .map((c) => ({
+                      id: String(c.id || ""),
+                      input: String(c.input || c.title || ""),
+                      title: String(c.title || c.input || ""),
+                      lastSyncedMsgId: Number(c.lastSyncedMsgId) || 0,
+                      enabled: c.enabled !== false,
+                      addedAt: c.addedAt || new Date().toISOString(),
+                  }))
+            : [];
+        if (list.length === 0 && legacyInput) {
+            list.push({
+                id: String(legacyId || ""),
+                input: String(legacyInput),
+                title: String(legacyTitle || legacyInput),
+                lastSyncedMsgId: Number(legacyLastId) || 0,
+                enabled: true,
+                addedAt: new Date().toISOString(),
+            });
+        }
+        return list;
     };
     const normalizeWatched = (arr) =>
         Array.isArray(arr)
@@ -102,6 +129,7 @@ function loadConfig() {
             lastSyncedMsgId: 0,
             lastImportRoots: [],
             watchedFolders: [],
+            telegramChannels: [],
             appMode: "user",
             lightTheme: false,
             devThumbHeight: 190,
@@ -124,6 +152,13 @@ function loadConfig() {
             lastSyncedMsgId: raw.lastSyncedMsgId || 0,
             lastImportRoots: Array.isArray(raw.lastImportRoots) ? raw.lastImportRoots : [],
             watchedFolders: normalizeWatched(raw.watchedFolders),
+            telegramChannels: normalizeTelegramChannels(
+                raw.telegramChannels,
+                raw.channelInput,
+                raw.channelTitle,
+                raw.channelId,
+                raw.lastSyncedMsgId
+            ),
             appMode: raw.appMode === "developer" ? "developer" : "user",
             lightTheme: Boolean(raw.lightTheme),
             devThumbHeight: Number(raw.devThumbHeight) || 190,
@@ -137,6 +172,8 @@ function loadConfig() {
                 updateRepo: typeof s.updateRepo === "string" ? s.updateRepo : "",
                 autoWatchImportedFolders: s.autoWatchImportedFolders !== false,
                 linkImportedFoldersInPlace: s.linkImportedFoldersInPlace !== false,
+                uiLang: s.uiLang === "ar" ? "ar" : "en",
+                seenAdobeGuide: Boolean(s.seenAdobeGuide),
             },
             proxy: {
                 enabled: Boolean(p.enabled),
@@ -161,6 +198,7 @@ function loadConfig() {
             lastSyncedMsgId: 0,
             lastImportRoots: [],
             watchedFolders: [],
+            telegramChannels: [],
             appMode: "user",
             lightTheme: false,
             devThumbHeight: 190,
@@ -192,6 +230,7 @@ function saveConfig(patch) {
         lastSyncedMsgId: merged.lastSyncedMsgId || 0,
         lastImportRoots: Array.isArray(merged.lastImportRoots) ? merged.lastImportRoots : [],
         watchedFolders: Array.isArray(merged.watchedFolders) ? merged.watchedFolders : [],
+        telegramChannels: Array.isArray(merged.telegramChannels) ? merged.telegramChannels : [],
         appMode: merged.appMode === "developer" ? "developer" : "user",
         lightTheme: Boolean(merged.lightTheme),
         devThumbHeight: Number(merged.devThumbHeight) || 190,
@@ -205,6 +244,8 @@ function saveConfig(patch) {
             updateRepo: typeof merged.settings?.updateRepo === "string" ? merged.settings.updateRepo : "",
             autoWatchImportedFolders: merged.settings?.autoWatchImportedFolders !== false,
             linkImportedFoldersInPlace: merged.settings?.linkImportedFoldersInPlace !== false,
+            uiLang: merged.settings?.uiLang === "ar" ? "ar" : "en",
+            seenAdobeGuide: Boolean(merged.settings?.seenAdobeGuide),
         },
         proxy: {
             enabled: Boolean(p.enabled),

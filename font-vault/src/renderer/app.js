@@ -78,6 +78,9 @@
         rootConfig: { mode: "appdata", customPath: "", activeDir: "" },
         currentFilteredList: [],
         renderedCount: 0,
+        pinnedIds: new Set(),
+        focusedFamilyId: null,
+        uiLang: "en",
     };
     const PAGE_SIZE = 48;
 
@@ -103,7 +106,54 @@
     const btnImportSingleFont = $("btn-import-single-font");
     const btnImportFolder = $("btn-import-folder");
     const btnImportWatchFolder = $("btn-import-watch-folder");
+    const btnImportManageSources = $("btn-import-manage-sources");
     const btnRescanPhotosPick = $("btn-rescan-photos-pick");
+    const btnOpenSources = $("btn-open-sources");
+    const sourcesBadgeCount = $("sources-badge-count");
+    const btnQuickSyncSources = $("btn-quick-sync-sources");
+    const btnLangToggle = $("btn-lang-toggle");
+    const langLabel = $("lang-label");
+    const adobePill = $("adobe-pill");
+    const adobeGuidePopover = $("adobe-guide-popover");
+    const btnAgpFilterActive = $("btn-agp-filter-active");
+    const btnAgpClose = $("btn-agp-close");
+
+    // Multi-Source Modal
+    const sourcesModal = $("sources-modal-backdrop");
+    const btnCloseSources = $("btn-close-sources");
+    const btnSrcSyncFolders = $("btn-src-sync-folders");
+    const btnSrcAddFolders = $("btn-src-add-folders");
+    const sourcesFoldersList = $("sources-folders-list");
+    const srcTgStatusText = $("src-tg-status-text");
+    const btnSrcTgSyncAll = $("btn-src-tg-sync-all");
+    const btnSrcTgSetup = $("btn-src-tg-setup");
+    const srcTgAddRow = $("src-tg-add-row");
+    const srcTgChannelInput = $("src-tg-channel-input");
+    const btnSrcTgAddChannel = $("btn-src-tg-add-channel");
+    const sourcesChannelsList = $("sources-channels-list");
+    const btnSrcScanPc = $("btn-src-scan-pc");
+
+    // Compare Bar & Modal
+    const compareBar = $("compare-bar");
+    const compareCountLabel = $("compare-count-label");
+    const compareNamesPreview = $("compare-names-preview");
+    const btnOpenCompare = $("btn-open-compare");
+    const btnClearCompare = $("btn-clear-compare");
+    const compareModal = $("compare-modal-backdrop");
+    const btnCloseCompare = $("btn-close-compare");
+    const compareTesterText = $("compare-tester-text");
+    const compareSizeSlider = $("compare-size-slider");
+    const compareSizeVal = $("compare-size-val");
+    const compareRowsList = $("compare-rows-list");
+
+    // Context Menu
+    const cardContextMenu = $("card-context-menu");
+    const ctxActivate = $("ctx-activate");
+    const ctxOpenDrawer = $("ctx-open-drawer");
+    const ctxPinCompare = $("ctx-pin-compare");
+    const ctxCopyName = $("ctx-copy-name");
+    const ctxReveal = $("ctx-reveal");
+    const ctxRemove = $("ctx-remove");
 
     const dropOverlay = $("drop-overlay");
     const singleFontModal = $("single-font-modal-backdrop");
@@ -254,6 +304,13 @@
     const drawerWeightsBadge = $("drawer-weights-badge");
     const drawerFamilyName = $("drawer-family-name");
     const btnDrawerActivateAll = $("btn-drawer-activate-all");
+    const btnDrawerPin = $("btn-drawer-pin");
+    const btnDrawerMore = $("btn-drawer-more");
+    const drawerMoreMenu = $("drawer-more-menu");
+    const btnDmCopyFamily = $("btn-dm-copy-family");
+    const btnDmCopyPs = $("btn-dm-copy-ps");
+    const btnDmReveal = $("btn-dm-reveal");
+    const btnDmDelete = $("btn-dm-delete");
     const btnDrawerWebFetch = $("btn-drawer-web-fetch");
     const btnDrawerReveal = $("btn-drawer-reveal");
     const btnDrawerDelete = $("btn-drawer-delete");
@@ -370,17 +427,30 @@
         return [];
     }
 
-    function showToast(msg, type = "info") {
+    function showToast(msg, type = "info", opts = null) {
         const container = $("toast-container");
         const el = document.createElement("div");
         el.className = `toast ${type}`;
-        el.textContent = msg;
+        const span = document.createElement("span");
+        span.textContent = msg;
+        el.appendChild(span);
+        if (opts && opts.actionLabel && typeof opts.onAction === "function") {
+            const act = document.createElement("button");
+            act.type = "button";
+            act.className = "toast-action-btn";
+            act.textContent = opts.actionLabel;
+            act.addEventListener("click", () => {
+                opts.onAction();
+                el.remove();
+            });
+            el.appendChild(act);
+        }
         container.appendChild(el);
         setTimeout(() => {
             el.style.opacity = "0";
             el.style.transition = "opacity 0.2s";
             setTimeout(() => el.remove(), 220);
-        }, 3800);
+        }, opts?.actionLabel ? 5500 : 3800);
     }
 
     function openLightbox(srcUrl) {
@@ -520,6 +590,117 @@
         if (!hasArabicChars(trimmed) && fam.script === "AR") return DEFAULT_AR_SAMPLE;
         if (hasArabicChars(trimmed) && fam.script === "EN") return DEFAULT_EN_SAMPLE;
         return trimmed;
+    }
+
+    function getSampleFallbackInfo(fam, userText) {
+        const trimmed = (userText || "").trim();
+        if (!trimmed || isIconOrSymbolFont(fam)) return "";
+        if (!hasArabicChars(trimmed) && fam.script === "AR") return "AR glyphs only";
+        if (hasArabicChars(trimmed) && fam.script === "EN") return "EN glyphs only";
+        return "";
+    }
+
+    // -----------------------------------------------------------------
+    // PIN TO COMPARE & RIGHT-CLICK CARD CONTEXT MENU
+    // -----------------------------------------------------------------
+    function updateCompareBar() {
+        if (!compareBar) return;
+        const pinnedFams = state.families.filter((f) => state.pinnedIds.has(f.id));
+        if (pinnedFams.length === 0) {
+            compareBar.classList.add("hidden");
+            return;
+        }
+        compareBar.classList.remove("hidden");
+        compareCountLabel.textContent = `${pinnedFams.length} ${pinnedFams.length === 1 ? "font pinned" : "fonts pinned"}`;
+        compareNamesPreview.textContent = pinnedFams.map((f) => f.family).slice(0, 5).join(" · ");
+    }
+
+    function togglePinFamily(familyId) {
+        if (state.pinnedIds.has(familyId)) state.pinnedIds.delete(familyId);
+        else state.pinnedIds.add(familyId);
+        updateCompareBar();
+        renderMainViewport();
+        if (!compareModal.classList.contains("hidden")) renderCompareModalList();
+    }
+
+    function renderCompareModalList() {
+        if (!compareRowsList) return;
+        const pinnedFams = state.families.filter((f) => state.pinnedIds.has(f.id));
+        compareRowsList.innerHTML = "";
+        if (pinnedFams.length === 0) {
+            compareModal.classList.add("hidden");
+            return;
+        }
+        const customTxt = compareTesterText.value || state.testerText;
+        for (const fam of pinnedFams) {
+            const { face } = getDisplayFace(fam);
+            const alias = ensureFontFaceLoaded(face, fam.family);
+            const active = isFamilyActivated(fam);
+            const sample = getSampleForFont(fam, customTxt);
+            const isRtl = hasArabicChars(sample);
+
+            const item = document.createElement("div");
+            item.className = "compare-row-item";
+
+            const top = document.createElement("div");
+            top.className = "compare-row-top";
+            const titleWrap = document.createElement("div");
+            titleWrap.innerHTML = `<strong></strong> <span class="subtle-tag"></span>`;
+            titleWrap.querySelector("strong").textContent = fam.family;
+            titleWrap.querySelector("span").textContent = fam.script || "AR";
+
+            const acts = document.createElement("div");
+            acts.style.display = "flex";
+            acts.style.gap = "6px";
+            const actBtn = document.createElement("button");
+            actBtn.className = "btn-activate" + (active ? " is-active" : "");
+            actBtn.textContent = active ? "✓ Active in Adobe" : "Activate";
+            actBtn.addEventListener("click", () => toggleFamilyActivation(fam));
+            const unpinBtn = document.createElement("button");
+            unpinBtn.className = "btn-outline btn-xs";
+            unpinBtn.textContent = "Unpin";
+            unpinBtn.addEventListener("click", () => togglePinFamily(fam.id));
+            acts.appendChild(actBtn);
+            acts.appendChild(unpinBtn);
+            top.appendChild(titleWrap);
+            top.appendChild(acts);
+
+            const spec = document.createElement("div");
+            spec.className = "compare-row-sample";
+            spec.style.fontFamily = `"${alias}", sans-serif`;
+            spec.dir = isRtl ? "rtl" : "ltr";
+            spec.style.textAlign = isRtl ? "right" : "left";
+            spec.textContent = sample;
+
+            item.appendChild(top);
+            item.appendChild(spec);
+            compareRowsList.appendChild(item);
+        }
+    }
+
+    let ctxTargetFamily = null;
+    function hideCardContextMenu() {
+        if (cardContextMenu) cardContextMenu.classList.add("hidden");
+    }
+
+    function attachCardContextMenu(el, fam) {
+        el.addEventListener("contextmenu", (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            if (!cardContextMenu) return;
+            ctxTargetFamily = fam;
+            const active = isFamilyActivated(fam);
+            const pinned = state.pinnedIds.has(fam.id);
+            ctxActivate.textContent = active ? "✓ Deactivate in Adobe" : "Activate in Adobe";
+            ctxPinCompare.textContent = pinned ? "★ Unpin from Compare" : "☆ Pin to Compare";
+            cardContextMenu.classList.remove("hidden");
+            const mw = cardContextMenu.offsetWidth || 210;
+            const mh = cardContextMenu.offsetHeight || 220;
+            const x = Math.min(ev.clientX, window.innerWidth - mw - 10);
+            const y = Math.min(ev.clientY, window.innerHeight - mh - 10);
+            cardContextMenu.style.left = `${Math.max(8, x)}px`;
+            cardContextMenu.style.top = `${Math.max(8, y)}px`;
+        });
     }
 
     // -----------------------------------------------------------------
@@ -1142,7 +1323,22 @@
         const subMeta = document.createElement("div");
         subMeta.className = "card-sub-meta";
         const scriptLabel = isIconOrSymbolFont(fam) ? "ICON" : (fam.script || "AR");
-        subMeta.textContent = `${styleBadge ? `${styleBadge} · ` : ""}${wCount} ${wCount === 1 ? "style" : "styles"} · ${scriptLabel}${fam.isSystemInstalled ? " · Installed" : ""}`;
+        const fbHint = getSampleFallbackInfo(fam, state.testerText);
+        subMeta.textContent = `${styleBadge ? `${styleBadge} · ` : ""}${wCount} ${wCount === 1 ? "style" : "styles"} · ${scriptLabel}${fam.isSystemInstalled ? " · Installed" : ""}${fbHint ? ` · ${fbHint}` : ""}`;
+
+        const pinBtn = document.createElement("button");
+        pinBtn.type = "button";
+        const isPinned = state.pinnedIds.has(fam.id);
+        pinBtn.className = "pin-compare-btn" + (isPinned ? " pinned" : "");
+        pinBtn.textContent = isPinned ? "★" : "☆";
+        pinBtn.title = isPinned ? "Unpin from Compare" : "Pin to Compare side-by-side";
+        pinBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            togglePinFamily(fam.id);
+        });
+        stage.appendChild(pinBtn);
+        attachCardContextMenu(card, fam);
+        if (state.focusedFamilyId === fam.id) card.classList.add("kbd-focused");
 
         metaCol.appendChild(famName);
         metaCol.appendChild(subMeta);
@@ -1198,9 +1394,12 @@
         metaLine.className = "tester-meta-line";
         const wCount = fam.faces?.length || 1;
         const scriptLabel = isIconOrSymbolFont(fam) ? "ICON" : (fam.script || "AR");
-        metaLine.innerHTML = `<span class="tester-family"></span>${styleBadge ? `<span class="tester-face-badge"></span>` : ""}<span>${wCount} ${wCount === 1 ? "style" : "styles"}</span><span>${scriptLabel}</span>${fam.isSystemInstalled ? "<span>Installed</span>" : ""}`;
+        const fbHint = getSampleFallbackInfo(fam, state.testerText);
+        metaLine.innerHTML = `<span class="tester-family"></span>${styleBadge ? `<span class="tester-face-badge"></span>` : ""}<span>${wCount} ${wCount === 1 ? "style" : "styles"}</span><span>${scriptLabel}</span>${fam.isSystemInstalled ? "<span>Installed</span>" : ""}${fbHint ? `<span class="fallback-hint-badge">${fbHint}</span>` : ""}`;
         metaLine.querySelector(".tester-family").textContent = fam.family;
         if (styleBadge) metaLine.querySelector(".tester-face-badge").textContent = styleBadge;
+        attachCardContextMenu(row, fam);
+        if (state.focusedFamilyId === fam.id) row.classList.add("kbd-focused");
 
         const rowActions = document.createElement("div");
         rowActions.className = "tester-row-actions";
@@ -1654,6 +1853,52 @@
         btnDrawerActivateAll.className = activated ? "btn-danger-ghost flex-1" : "btn-primary flex-1";
         btnDrawerActivateAll.onclick = () => toggleFamilyActivation(fam);
 
+        if (btnDrawerPin) {
+            const pinned = state.pinnedIds.has(fam.id);
+            btnDrawerPin.textContent = pinned ? "★ Pinned" : "☆ Compare";
+            btnDrawerPin.onclick = () => {
+                togglePinFamily(fam.id);
+                const nowPinned = state.pinnedIds.has(fam.id);
+                btnDrawerPin.textContent = nowPinned ? "★ Pinned" : "☆ Compare";
+            };
+        }
+        if (drawerMoreMenu) drawerMoreMenu.classList.add("hidden");
+        if (btnDrawerMore && drawerMoreMenu) {
+            btnDrawerMore.onclick = (ev) => {
+                ev.stopPropagation();
+                drawerMoreMenu.classList.toggle("hidden");
+            };
+        }
+        if (btnDmCopyFamily) {
+            btnDmCopyFamily.onclick = async () => {
+                drawerMoreMenu.classList.add("hidden");
+                await navigator.clipboard.writeText(fam.family || "");
+                showToast(`Copied "${fam.family}" ✓`, "success");
+            };
+        }
+        if (btnDmCopyPs) {
+            btnDmCopyPs.onclick = async () => {
+                drawerMoreMenu.classList.add("hidden");
+                const ps = getPrimaryFace(fam)?.ps || fam.postscript || fam.family || "";
+                await navigator.clipboard.writeText(ps);
+                showToast(`Copied PostScript "${ps}" ✓`, "success");
+            };
+        }
+        if (btnDmReveal) {
+            btnDmReveal.onclick = () => {
+                drawerMoreMenu.classList.add("hidden");
+                const p = getPrimaryFace(fam)?.file_path;
+                if (p) window.fontVault.revealPath(p);
+                else showToast("File path unavailable", "info");
+            };
+        }
+        if (btnDmDelete) {
+            btnDmDelete.onclick = () => {
+                drawerMoreMenu.classList.add("hidden");
+                drawerDeleteConfirm.classList.remove("hidden");
+            };
+        }
+
         btnDrawerWebFetch.onclick = () => triggerPerFontWebFetch(fam);
 
         btnDrawerReveal.onclick = () => {
@@ -1835,10 +2080,19 @@
                 state.adobeCommonWritable = Boolean(res.adobeCommonWritable);
                 renderMainViewport();
                 if (state.selectedFamilyId === fam.id) openDetailDrawer(fam.id);
-                showToast(
-                    active ? `Deactivated ${fam.family}` : `Activated ${fam.family} in Adobe ✓`,
-                    active ? "info" : "success"
-                );
+                if (!active && !state.savedConfigHint?.settings?.seenAdobeGuide) {
+                    state.savedConfigHint.settings = { ...(state.savedConfigHint.settings || {}), seenAdobeGuide: true };
+                    window.fontVault.savePreferences({ settings: { seenAdobeGuide: true } }).catch(() => {});
+                    showToast(`Activated ${fam.family} ✓ — Open Window → Extensions → Favorite Fonts Sync in PS/AI/AE`, "success", {
+                        actionLabel: "Show Guide",
+                        onAction: () => adobeGuidePopover && adobeGuidePopover.classList.remove("hidden"),
+                    });
+                } else {
+                    showToast(
+                        active ? `Deactivated ${fam.family}` : `Activated ${fam.family} in Adobe ✓`,
+                        active ? "info" : "success"
+                    );
+                }
             }
         } catch (err) {
             showToast(`Error: ${err.message}`, "error");
@@ -2075,77 +2329,84 @@
         });
     }
 
-    function renderWatchedFoldersList() {
-        if (!settingsWatchedList) return;
+    function renderWatchedFoldersList(targetContainer = null) {
+        const containers = targetContainer
+            ? [targetContainer]
+            : [settingsWatchedList, sourcesFoldersList].filter(Boolean);
         const list = state.savedConfigHint?.watchedFolders || [];
-        settingsWatchedList.innerHTML = "";
-        if (list.length === 0) {
-            const empty = document.createElement("div");
-            empty.style.cssText = "font-size:11.5px;color:var(--text-dim);padding:6px 0;";
-            empty.textContent = "No linked folders yet. Import a folder or click '+ Link Folder…' (e.g. E:\\Othman\\fonts).";
-            settingsWatchedList.appendChild(empty);
-            return;
-        }
-        for (const wf of list) {
-            const row = document.createElement("div");
-            row.className = "watched-folder-row";
+        for (const containerEl of containers) {
+            if (!containerEl) continue;
+            containerEl.innerHTML = "";
+            if (list.length === 0) {
+                const empty = document.createElement("div");
+                empty.style.cssText = "font-size:11.5px;color:var(--text-dim);padding:6px 0;";
+                empty.textContent = "No linked folders yet. Click '+ Add Folders…' (e.g. E:\\Othman\\fonts).";
+                containerEl.appendChild(empty);
+                continue;
+            }
+            for (const wf of list) {
+                const row = document.createElement("div");
+                row.className = "watched-folder-row";
 
-            const info = document.createElement("div");
-            info.className = "wf-info";
-            const p = document.createElement("div");
-            p.className = "wf-path";
-            p.textContent = wf.path;
-            p.title = wf.path;
-            const meta = document.createElement("div");
-            meta.className = "wf-meta";
-            const syncLabel = wf.lastSyncedAt ? `Synced ${new Date(wf.lastSyncedAt).toLocaleTimeString()}` : "Pending initial scan";
-            meta.textContent = `${wf.linkInPlace !== false ? "In-Place (0 duplicate files)" : "Copied to Vault"} · ${syncLabel}`;
-            info.appendChild(p);
-            info.appendChild(meta);
+                const info = document.createElement("div");
+                info.className = "wf-info";
+                const p = document.createElement("div");
+                p.className = "wf-path";
+                p.textContent = wf.path;
+                p.title = wf.path;
+                const meta = document.createElement("div");
+                meta.className = "wf-meta";
+                const syncLabel = wf.lastSyncedAt ? `Synced ${new Date(wf.lastSyncedAt).toLocaleTimeString()}` : "Pending initial scan";
+                meta.textContent = `${wf.linkInPlace !== false ? "In-Place (0 duplicate files)" : "Copied to Vault"} · ${syncLabel}`;
+                info.appendChild(p);
+                info.appendChild(meta);
 
-            const actions = document.createElement("div");
-            actions.className = "wf-actions";
+                const actions = document.createElement("div");
+                actions.className = "wf-actions";
 
-            const inPlaceLbl = document.createElement("label");
-            inPlaceLbl.className = "wf-check-label";
-            inPlaceLbl.title = "Reference fonts directly in this folder instead of copying duplicates into Vault";
-            const inPlaceChk = document.createElement("input");
-            inPlaceChk.type = "checkbox";
-            inPlaceChk.checked = wf.linkInPlace !== false;
-            inPlaceChk.addEventListener("change", async () => {
-                const res = await window.fontVault.toggleWatchedFolder({
-                    folderPath: wf.path,
-                    linkInPlace: inPlaceChk.checked,
-                    enabled: true,
+                const inPlaceLbl = document.createElement("label");
+                inPlaceLbl.className = "wf-check-label";
+                inPlaceLbl.title = "Reference fonts directly in this folder instead of copying duplicates into Vault";
+                const inPlaceChk = document.createElement("input");
+                inPlaceChk.type = "checkbox";
+                inPlaceChk.checked = wf.linkInPlace !== false;
+                inPlaceChk.addEventListener("change", async () => {
+                    const res = await window.fontVault.toggleWatchedFolder({
+                        folderPath: wf.path,
+                        linkInPlace: inPlaceChk.checked,
+                        enabled: true,
+                    });
+                    if (res && res.ok) {
+                        state.savedConfigHint.watchedFolders = res.watchedFolders || [];
+                        renderWatchedFoldersList();
+                    }
                 });
-                if (res && res.ok) {
-                    state.savedConfigHint.watchedFolders = res.watchedFolders || [];
-                    renderWatchedFoldersList();
-                }
-            });
-            inPlaceLbl.appendChild(inPlaceChk);
-            inPlaceLbl.appendChild(document.createTextNode("In-Place"));
+                inPlaceLbl.appendChild(inPlaceChk);
+                inPlaceLbl.appendChild(document.createTextNode("In-Place"));
 
-            const rmBtn = document.createElement("button");
-            rmBtn.type = "button";
-            rmBtn.className = "btn-outline btn-xs";
-            rmBtn.textContent = "×";
-            rmBtn.title = "Unlink watched folder";
-            rmBtn.addEventListener("click", async () => {
-                const res = await window.fontVault.removeWatchedFolder(wf.path);
-                if (res && res.ok) {
-                    state.savedConfigHint.watchedFolders = res.watchedFolders || [];
-                    renderWatchedFoldersList();
-                    showToast("Unlinked watch folder", "info");
-                }
-            });
+                const rmBtn = document.createElement("button");
+                rmBtn.type = "button";
+                rmBtn.className = "btn-outline btn-xs";
+                rmBtn.textContent = "×";
+                rmBtn.title = "Unlink watched folder";
+                rmBtn.addEventListener("click", async () => {
+                    const res = await window.fontVault.removeWatchedFolder(wf.path);
+                    if (res && res.ok) {
+                        state.savedConfigHint.watchedFolders = res.watchedFolders || [];
+                        renderWatchedFoldersList();
+                        refreshSourcesSummaryBadges();
+                        showToast("Unlinked watch folder", "info");
+                    }
+                });
 
-            actions.appendChild(inPlaceLbl);
-            actions.appendChild(rmBtn);
-            row.appendChild(info);
-            row.appendChild(actions);
-            settingsWatchedList.appendChild(row);
+                actions.appendChild(inPlaceLbl);
+                actions.appendChild(rmBtn);
+                row.appendChild(info);
+                row.appendChild(actions);
+                containerEl.appendChild(row);
+            }
         }
+        refreshSourcesSummaryBadges();
     }
 
     if (btnSettingsAddWatch) {
@@ -2191,7 +2452,7 @@
     function applyUpdateStatusUI(info) {
         if (!settingsUpdateStatus) return;
         if (!info) {
-            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v6.3.0).";
+            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v6.4.0).";
             if (btnInstallUpdate) btnInstallUpdate.classList.add("hidden");
             return;
         }
@@ -3179,7 +3440,10 @@
             applyDevThumbHeight(res.savedConfigHint?.devThumbHeight || 190, false);
             applyHideSystemDefaultFonts(Boolean(res.savedConfigHint?.settings?.hideSystemDefaultFonts), false);
             applyAppMode(res.savedConfigHint?.appMode || "user");
+            applyUiLanguage(res.savedConfigHint?.settings?.uiLang || "en", false);
             updateTelegramHeaderPill(res.telegramStatus || {});
+            refreshSourcesSummaryBadges();
+            updateCompareBar();
             populatePresetSelects(state.testerText);
             updateDualRangeUI();
             renderMainViewport();
@@ -3193,6 +3457,397 @@
         } else if (window.fontVault.signalFirstPaintReady) {
             window.fontVault.signalFirstPaintReady();
         }
+    }
+
+    // -----------------------------------------------------------------
+    // MULTI-SOURCE MODAL, ADOBE GUIDE, COMPARE & KEYBOARD NAV & I18N
+    // -----------------------------------------------------------------
+    function refreshSourcesSummaryBadges() {
+        const folderCount = (state.savedConfigHint?.watchedFolders || []).length;
+        const chanCount = (state.telegramStatus?.channels || []).length || (state.telegramStatus?.channelInput ? 1 : 0);
+        const total = folderCount + chanCount;
+        if (sourcesBadgeCount) {
+            sourcesBadgeCount.textContent = String(total);
+            sourcesBadgeCount.classList.toggle("hidden", total === 0);
+        }
+        if (btnQuickSyncSources) {
+            btnQuickSyncSources.classList.toggle("hidden", folderCount === 0);
+        }
+    }
+
+    function renderTelegramSourcesList() {
+        if (!sourcesChannelsList) return;
+        const st = state.telegramStatus || {};
+        const authorized = Boolean(st.authorized);
+        const channels = Array.isArray(st.channels) ? st.channels : [];
+        if (srcTgStatusText) {
+            srcTgStatusText.textContent = authorized
+                ? `Connected (${st.user?.firstName || st.user?.phone || "Account"})`
+                : "Not signed in";
+        }
+        if (srcTgAddRow) srcTgAddRow.classList.toggle("hidden", !authorized);
+        if (btnSrcTgSyncAll) btnSrcTgSyncAll.classList.toggle("hidden", !authorized || channels.length === 0);
+
+        sourcesChannelsList.innerHTML = "";
+        if (!authorized) {
+            const p = document.createElement("div");
+            p.style.cssText = "font-size:11.5px;color:var(--text-dim);padding:4px 0;";
+            p.textContent = "Sign in to your Telegram account once to sync & watch multiple font channels live.";
+            sourcesChannelsList.appendChild(p);
+            return;
+        }
+        if (channels.length === 0) {
+            const p = document.createElement("div");
+            p.style.cssText = "font-size:11.5px;color:var(--text-dim);padding:4px 0;";
+            p.textContent = "No Telegram channels added yet. Paste @channelname or an invite link above.";
+            sourcesChannelsList.appendChild(p);
+            return;
+        }
+        for (const ch of channels) {
+            const row = document.createElement("div");
+            row.className = "watched-folder-row";
+            const info = document.createElement("div");
+            info.className = "wf-info";
+            info.innerHTML = `<div class="wf-path"></div><div class="wf-meta"></div>`;
+            info.querySelector(".wf-path").textContent = ch.title || ch.input;
+            info.querySelector(".wf-meta").textContent = `${ch.input} · Watching live`;
+
+            const acts = document.createElement("div");
+            acts.className = "wf-actions";
+            const syncBtn = document.createElement("button");
+            syncBtn.type = "button";
+            syncBtn.className = "btn-outline btn-xs";
+            syncBtn.textContent = "Sync";
+            syncBtn.addEventListener("click", () => {
+                sourcesModal.classList.add("hidden");
+                window.fontVault.tgSyncHistory({ maxMessages: 300, channelId: ch.id });
+            });
+            const rmBtn = document.createElement("button");
+            rmBtn.type = "button";
+            rmBtn.className = "btn-outline btn-xs";
+            rmBtn.textContent = "×";
+            rmBtn.title = "Remove Telegram channel";
+            rmBtn.addEventListener("click", async () => {
+                const res = await window.fontVault.tgRemoveChannel(ch.id || ch.input);
+                if (res && res.ok) {
+                    updateTelegramHeaderPill(res.status || {});
+                    renderTelegramSourcesList();
+                    refreshSourcesSummaryBadges();
+                }
+            });
+            acts.appendChild(syncBtn);
+            acts.appendChild(rmBtn);
+            row.appendChild(info);
+            row.appendChild(acts);
+            sourcesChannelsList.appendChild(row);
+        }
+    }
+
+    function openSourcesModal() {
+        if (!sourcesModal) return;
+        renderWatchedFoldersList(sourcesFoldersList);
+        renderTelegramSourcesList();
+        sourcesModal.classList.remove("hidden");
+    }
+
+    if (btnOpenSources) btnOpenSources.addEventListener("click", openSourcesModal);
+    if (btnImportManageSources) {
+        btnImportManageSources.addEventListener("click", () => {
+            importDropdown.classList.add("hidden");
+            openSourcesModal();
+        });
+    }
+    if (btnCloseSources) btnCloseSources.addEventListener("click", () => sourcesModal.classList.add("hidden"));
+    if (sourcesModal) {
+        sourcesModal.addEventListener("click", (ev) => {
+            if (ev.target === sourcesModal) sourcesModal.classList.add("hidden");
+        });
+    }
+    if (btnQuickSyncSources) btnQuickSyncSources.addEventListener("click", () => triggerRefreshWatchedFolders(btnQuickSyncSources));
+    if (btnSrcSyncFolders) btnSrcSyncFolders.addEventListener("click", () => triggerRefreshWatchedFolders(btnSrcSyncFolders));
+    if (btnSrcAddFolders) {
+        btnSrcAddFolders.addEventListener("click", async () => {
+            btnSrcAddFolders.disabled = true;
+            try {
+                const res = await window.fontVault.addWatchedFolder({
+                    linkInPlace: state.savedConfigHint?.settings?.linkImportedFoldersInPlace !== false,
+                });
+                if (res && !res.canceled && res.ok) {
+                    state.savedConfigHint.watchedFolders = res.watchedFolders || [];
+                    state.families = res.families || state.families;
+                    renderWatchedFoldersList(sourcesFoldersList);
+                    renderWatchedFoldersList(settingsWatchedList);
+                    refreshSourcesSummaryBadges();
+                    renderMainViewport();
+                    showToast(formatSyncSummary(res.syncResult), "success");
+                }
+            } finally {
+                btnSrcAddFolders.disabled = false;
+            }
+        });
+    }
+    if (btnSrcTgSetup) {
+        btnSrcTgSetup.addEventListener("click", () => {
+            sourcesModal.classList.add("hidden");
+            openTelegramModal();
+        });
+    }
+    if (btnSrcTgAddChannel) {
+        btnSrcTgAddChannel.addEventListener("click", async () => {
+            const val = srcTgChannelInput.value.trim();
+            if (!val) return;
+            btnSrcTgAddChannel.disabled = true;
+            try {
+                const res = await window.fontVault.tgConnectChannel(val);
+                if (res && res.ok) {
+                    srcTgChannelInput.value = "";
+                    const st = await window.fontVault.tgGetStatus();
+                    updateTelegramHeaderPill(st);
+                    renderTelegramSourcesList();
+                    refreshSourcesSummaryBadges();
+                    showToast(`Added channel ${res.channelTitle} ✓`, "success", {
+                        actionLabel: "Sync Now",
+                        onAction: () => window.fontVault.tgSyncHistory({ maxMessages: 300, channelId: res.channelId }),
+                    });
+                }
+            } catch (err) {
+                showToast(`Channel error: ${err.message}`, "error");
+            } finally {
+                btnSrcTgAddChannel.disabled = false;
+            }
+        });
+    }
+    if (btnSrcTgSyncAll) {
+        btnSrcTgSyncAll.addEventListener("click", () => {
+            sourcesModal.classList.add("hidden");
+            window.fontVault.tgSyncHistory({ maxMessages: 300 });
+        });
+    }
+    if (btnSrcScanPc) {
+        btnSrcScanPc.addEventListener("click", async () => {
+            btnSrcScanPc.disabled = true;
+            try {
+                const res = await window.fontVault.scanSystemFonts();
+                if (res && res.ok) {
+                    state.families = res.families || state.families;
+                    renderMainViewport();
+                    showToast(`Scanned ${res.scannedCount} PC fonts (${res.newFamiliesCount} new) ✓`, "success");
+                }
+            } finally {
+                btnSrcScanPc.disabled = false;
+            }
+        });
+    }
+
+    // Empty State 3 Quick Start Cards
+    if ($("btn-empty-single")) {
+        $("btn-empty-single").addEventListener("click", async () => {
+            const pick = await window.fontVault.pickSingleFontFile();
+            if (pick && !pick.canceled && pick.filePath) openSingleFontModal(pick.filePath, "");
+        });
+    }
+    if ($("btn-empty-sources")) $("btn-empty-sources").addEventListener("click", openSourcesModal);
+    if ($("btn-empty-scan-pc")) {
+        $("btn-empty-scan-pc").addEventListener("click", () => btnSrcScanPc?.click());
+    }
+
+    // Adobe Pill Guide Popover
+    if (adobePill && adobeGuidePopover) {
+        adobePill.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            adobeGuidePopover.classList.toggle("hidden");
+        });
+        btnAgpFilterActive?.addEventListener("click", () => {
+            adobeGuidePopover.classList.add("hidden");
+            document.querySelector('.nav-filter[data-scope="activated"]')?.click();
+        });
+        btnAgpClose?.addEventListener("click", () => adobeGuidePopover.classList.add("hidden"));
+    }
+
+    // Compare Tray & Modal Events
+    if (btnOpenCompare) {
+        btnOpenCompare.addEventListener("click", () => {
+            if (compareTesterText) compareTesterText.value = state.testerText;
+            renderCompareModalList();
+            compareModal.classList.remove("hidden");
+        });
+    }
+    if (btnClearCompare) {
+        btnClearCompare.addEventListener("click", () => {
+            state.pinnedIds.clear();
+            updateCompareBar();
+            renderMainViewport();
+        });
+    }
+    if (btnCloseCompare) btnCloseCompare.addEventListener("click", () => compareModal.classList.add("hidden"));
+    if (compareModal) {
+        compareModal.addEventListener("click", (ev) => {
+            if (ev.target === compareModal) compareModal.classList.add("hidden");
+        });
+    }
+    if (compareTesterText) {
+        compareTesterText.addEventListener("input", () => renderCompareModalList());
+    }
+    if (compareSizeSlider) {
+        compareSizeSlider.addEventListener("input", () => {
+            const sz = Number(compareSizeSlider.value);
+            compareSizeVal.textContent = `${sz}px`;
+            compareRowsList.style.setProperty("--compare-size", `${sz}px`);
+        });
+    }
+
+    // Right-Click Context Menu Actions
+    if (ctxActivate) {
+        ctxActivate.addEventListener("click", () => {
+            hideCardContextMenu();
+            if (ctxTargetFamily) toggleFamilyActivation(ctxTargetFamily);
+        });
+    }
+    if (ctxOpenDrawer) {
+        ctxOpenDrawer.addEventListener("click", () => {
+            hideCardContextMenu();
+            if (ctxTargetFamily) openDetailDrawer(ctxTargetFamily.id);
+        });
+    }
+    if (ctxPinCompare) {
+        ctxPinCompare.addEventListener("click", () => {
+            hideCardContextMenu();
+            if (ctxTargetFamily) togglePinFamily(ctxTargetFamily.id);
+        });
+    }
+    if (ctxCopyName) {
+        ctxCopyName.addEventListener("click", async () => {
+            hideCardContextMenu();
+            if (!ctxTargetFamily) return;
+            await navigator.clipboard.writeText(ctxTargetFamily.family || "");
+            showToast(`Copied "${ctxTargetFamily.family}" ✓`, "success");
+        });
+    }
+    if (ctxReveal) {
+        ctxReveal.addEventListener("click", () => {
+            hideCardContextMenu();
+            const p = ctxTargetFamily ? getPrimaryFace(ctxTargetFamily)?.file_path : "";
+            if (p) window.fontVault.revealPath(p);
+        });
+    }
+    if (ctxRemove) {
+        ctxRemove.addEventListener("click", () => {
+            hideCardContextMenu();
+            if (!ctxTargetFamily) return;
+            openDetailDrawer(ctxTargetFamily.id);
+            drawerDeleteConfirm.classList.remove("hidden");
+        });
+    }
+    document.addEventListener("click", () => {
+        hideCardContextMenu();
+        if (adobeGuidePopover) adobeGuidePopover.classList.add("hidden");
+        if (drawerMoreMenu) drawerMoreMenu.classList.add("hidden");
+    });
+
+    // Global Keyboard Navigation & Shortcuts
+    document.addEventListener("keydown", (ev) => {
+        if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "k") {
+            ev.preventDefault();
+            globalSearchEl.focus();
+            globalSearchEl.select();
+            return;
+        }
+        const activeTag = document.activeElement?.tagName;
+        const isTyping = activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT";
+        if (ev.key === "/" && !isTyping) {
+            ev.preventDefault();
+            globalSearchEl.focus();
+            return;
+        }
+        if (ev.key === "Escape") {
+            hideCardContextMenu();
+            if (adobeGuidePopover && !adobeGuidePopover.classList.contains("hidden")) { adobeGuidePopover.classList.add("hidden"); return; }
+            if (compareModal && !compareModal.classList.contains("hidden")) { compareModal.classList.add("hidden"); return; }
+            if (sourcesModal && !sourcesModal.classList.contains("hidden")) { sourcesModal.classList.add("hidden"); return; }
+            if (singleFontModal && !singleFontModal.classList.contains("hidden")) { singleFontModal.classList.add("hidden"); return; }
+            if (!settingsModal.classList.contains("hidden")) { settingsModal.classList.add("hidden"); return; }
+            if (!tgModal.classList.contains("hidden")) { tgModal.classList.add("hidden"); return; }
+            if (!lightboxBackdrop.classList.contains("hidden")) { lightboxBackdrop.classList.add("hidden"); return; }
+            if (!detailDrawer.classList.contains("hidden")) { closeDetailDrawer(); return; }
+            return;
+        }
+        if (isTyping || !state.currentFilteredList.length) return;
+        const visibleSlice = state.currentFilteredList.slice(0, state.renderedCount || PAGE_SIZE);
+        if (visibleSlice.length === 0) return;
+
+        if (["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"].includes(ev.key)) {
+            ev.preventDefault();
+            const curId = state.focusedFamilyId || state.selectedFamilyId;
+            let idx = visibleSlice.findIndex((f) => f.id === curId);
+            const step = ev.key === "ArrowDown" ? 3 : ev.key === "ArrowUp" ? -3 : ev.key === "ArrowRight" ? 1 : -1;
+            const actualStep = state.viewMode === "tester" && (ev.key === "ArrowDown" || ev.key === "ArrowUp") ? (ev.key === "ArrowDown" ? 1 : -1) : step;
+            idx = idx < 0 ? 0 : Math.max(0, Math.min(visibleSlice.length - 1, idx + actualStep));
+            const nextFam = visibleSlice[idx];
+            state.focusedFamilyId = nextFam.id;
+            document.querySelectorAll(".kbd-focused").forEach((el) => el.classList.remove("kbd-focused"));
+            const targetEl = document.querySelector(`[data-family-id="${nextFam.id}"]`);
+            if (targetEl) {
+                targetEl.classList.add("kbd-focused");
+                targetEl.scrollIntoView({ block: "nearest" });
+            }
+            if (!detailDrawer.classList.contains("hidden")) openDetailDrawer(nextFam.id);
+        } else if (ev.key === "Enter" && state.focusedFamilyId) {
+            ev.preventDefault();
+            openDetailDrawer(state.focusedFamilyId);
+        } else if (ev.key === " " && state.focusedFamilyId) {
+            ev.preventDefault();
+            const fam = state.families.find((f) => f.id === state.focusedFamilyId);
+            if (fam) toggleFamilyActivation(fam);
+        }
+    });
+
+    // Lightweight EN <-> AR Interface Translation Toggle
+    const UI_STRINGS = {
+        en: {
+            addFontsBtn: "+ Add Fonts",
+            syncBtn: "Sync",
+            settingsBtn: "Settings",
+            searchPh: "Search fonts, styles, or keywords… (Ctrl+K)",
+            scopes: { all: "All Fonts", activated: "Active in Adobe", system: "Installed Fonts", recent: "Recently Added", icons: "Icon Fonts" },
+            emptyTitle: "Welcome to Arabic Font Vault",
+            emptySub: "Drop any font file, archive, or folder right here — or start from one of these quick sources:",
+        },
+        ar: {
+            addFontsBtn: "+ إضافة خطوط",
+            syncBtn: "تحديث",
+            settingsBtn: "الإعدادات",
+            searchPh: "ابحث عن اسم الخط أو النمط... (Ctrl+K)",
+            scopes: { all: "كل الخطوط", activated: "المفعّلة في أدوبي", system: "الخطوط المثبتة", recent: "المضافة حديثاً", icons: "خطوط الأيقونات" },
+            emptyTitle: "مرحباً بك في خزينة الخطوط العربية",
+            emptySub: "اسحب أي خط أو مجلد أو ملف مضغوط وأفلته هنا، أو اختر أحد المصادر:",
+        },
+    };
+
+    function applyUiLanguage(lang, persist = false) {
+        state.uiLang = lang === "ar" ? "ar" : "en";
+        const dict = UI_STRINGS[state.uiLang];
+        if (langLabel) langLabel.textContent = state.uiLang === "ar" ? "EN" : "عربي";
+        if (globalSearchEl) globalSearchEl.placeholder = dict.searchPh;
+        document.querySelectorAll(".i18n-lbl").forEach((el) => {
+            const key = el.dataset.i18n;
+            if (key && dict[key]) el.textContent = dict[key];
+        });
+        document.querySelectorAll(".nav-filter").forEach((btn) => {
+            const sc = btn.dataset.scope;
+            const span = btn.querySelector("span:first-child");
+            if (span && dict.scopes[sc]) span.textContent = dict.scopes[sc];
+        });
+        if ($("empty-title")) $("empty-title").textContent = dict.emptyTitle;
+        if ($("empty-subtitle")) $("empty-subtitle").textContent = dict.emptySub;
+        if (persist) {
+            window.fontVault.savePreferences({ settings: { uiLang: state.uiLang } }).catch(() => {});
+        }
+    }
+
+    if (btnLangToggle) {
+        btnLangToggle.addEventListener("click", () => {
+            applyUiLanguage(state.uiLang === "en" ? "ar" : "en", true);
+        });
     }
 
     refreshVaultState();

@@ -56,6 +56,7 @@ contextBridge.exposeInMainWorld("fontVault", {
     tgLogout: () => ipcRenderer.invoke("tg:logout"),
     tgListChannels: () => ipcRenderer.invoke("tg:list-channels"),
     tgConnectChannel: (channelInput) => ipcRenderer.invoke("tg:connect-channel", channelInput),
+    tgRemoveChannel: (channelId) => ipcRenderer.invoke("tg:remove-channel", channelId),
     tgSyncHistory: (opts) => ipcRenderer.invoke("tg:sync-history", opts),
     tgCancelSync: () => ipcRenderer.invoke("tg:cancel-sync"),
     tgParseProxyLink: (raw) => ipcRenderer.invoke("tg:parse-proxy-link", raw),

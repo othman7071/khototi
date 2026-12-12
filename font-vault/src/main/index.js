@@ -161,7 +161,7 @@ function createWindow(forceShow = null) {
         show: false,
         backgroundColor: cfg.lightTheme ? "#FFFFFF" : "#121214",
         icon: iconPath || undefined,
-        title: "Arabic Font Vault v6.3 — Adobe Fonts & MyFonts Specimen Browser",
+        title: "Arabic Font Vault v6.4 — Adobe Fonts & MyFonts Specimen Browser",
         autoHideMenuBar: true,
         webPreferences: {
             preload: path.join(__dirname, "preload.js"),
@@ -370,6 +370,13 @@ function createWindow(forceShow = null) {
                             const dropOverlayExists = Boolean(document.getElementById("drop-overlay"));
                             const singleFontModalExists = Boolean(document.getElementById("single-font-modal-backdrop"));
                             const hasSingleFontBridge = typeof window.fontVault.commitSingleFont === "function" && typeof window.fontVault.getPathForFile === "function";
+                            const sourcesBtnExists = Boolean(document.getElementById("btn-open-sources"));
+                            const sourcesModalExists = Boolean(document.getElementById("sources-modal-backdrop"));
+                            const langToggleExists = Boolean(document.getElementById("btn-lang-toggle"));
+                            const cardContextMenuExists = Boolean(document.getElementById("card-context-menu"));
+                            const compareModalExists = Boolean(document.getElementById("compare-modal-backdrop"));
+                            const welcomeCardsCount = document.querySelectorAll(".welcome-step-card").length;
+                            const drawerMoreBtnExists = Boolean(document.getElementById("btn-drawer-more"));
 
                             const startedLight = document.body.classList.contains("light-theme");
                             if (!startedLight) document.getElementById("btn-surface-toggle").click();
@@ -462,6 +469,13 @@ function createWindow(forceShow = null) {
                                 dropOverlayExists,
                                 singleFontModalExists,
                                 hasSingleFontBridge,
+                                sourcesBtnExists,
+                                sourcesModalExists,
+                                langToggleExists,
+                                cardContextMenuExists,
+                                compareModalExists,
+                                welcomeCardsCount,
+                                drawerMoreBtnExists,
                             };
                         })();
                     `);
@@ -685,30 +699,50 @@ ipcMain.handle("vault:list-watched-folders", async () => {
 });
 
 ipcMain.handle("vault:add-watched-folder", async (_ev, opts = {}) => {
-    let targetPath = opts?.path;
-    if (!targetPath) {
+    let targetPaths = Array.isArray(opts?.paths)
+        ? opts.paths
+        : opts?.path
+            ? [opts.path]
+            : [];
+    if (targetPaths.length === 0) {
         const pick = await dialog.showOpenDialog(mainWindow, {
-            title: "Select Library Folder to Link & Watch",
-            properties: ["openDirectory"],
+            title: "Select One or More Library Folders to Link & Watch",
+            properties: ["openDirectory", "multiSelections"],
         });
         if (pick.canceled || !pick.filePaths?.length) {
             return { ok: true, canceled: true };
         }
-        targetPath = pick.filePaths[0];
+        targetPaths = pick.filePaths;
     }
-    const linkRes = linkWatchedFolder(targetPath, {
-        linkInPlace: opts?.linkInPlace,
-        enabled: true,
-    });
-    if (!linkRes.ok) return linkRes;
-    const syncResult = await syncWatchedFolder(targetPath, { linkInPlace: opts?.linkInPlace });
+
+    const aggregated = {
+        ok: true,
+        addedFontsCount: 0,
+        addedPhotosCount: 0,
+        movedFontsCount: 0,
+        removedFontsCount: 0,
+    };
+    for (const tp of targetPaths) {
+        const linkRes = linkWatchedFolder(tp, {
+            linkInPlace: opts?.linkInPlace,
+            enabled: true,
+        });
+        if (!linkRes.ok) continue;
+        const syncResult = await syncWatchedFolder(tp, { linkInPlace: opts?.linkInPlace });
+        if (syncResult && syncResult.ok) {
+            aggregated.addedFontsCount += syncResult.addedFontsCount || 0;
+            aggregated.addedPhotosCount += syncResult.addedPhotosCount || 0;
+            aggregated.movedFontsCount += syncResult.movedFontsCount || 0;
+            aggregated.removedFontsCount += syncResult.removedFontsCount || 0;
+        }
+    }
     restartFolderWatchers();
     const db = loadVaultDb();
     const cfg = loadConfig();
     return {
         ok: true,
         watchedFolders: cfg.watchedFolders || [],
-        syncResult,
+        syncResult: aggregated,
         families: db.families,
     };
 });
@@ -918,6 +952,7 @@ ipcMain.handle("tg:submit-password", async (_ev, password) => telegramService.su
 ipcMain.handle("tg:logout", async () => await telegramService.logout());
 ipcMain.handle("tg:list-channels", async () => await telegramService.listJoinedChannels());
 ipcMain.handle("tg:connect-channel", async (_ev, channelInput) => await telegramService.connectChannel(channelInput));
+ipcMain.handle("tg:remove-channel", async (_ev, channelId) => telegramService.removeChannel(channelId));
 ipcMain.handle("tg:sync-history", async (_ev, opts) => await telegramService.syncHistory(opts || {}));
 ipcMain.handle("tg:cancel-sync", async () => telegramService.cancelSync());
 ipcMain.handle("tg:parse-proxy-link", async (_ev, raw) => parseProxyLink(raw));

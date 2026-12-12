@@ -8,8 +8,9 @@ Connect directly to Telegram via **MTProto (GramJS)** or import local font folde
 
 ## Features
 
-- **MyFonts & Adobe Fonts Inspired UI (`v6.3`):**
-  - **Linked Watch Folders & Delta Sync:** Real-time `fs.watch` monitoring + fast `size`/`mtimeMs` delta scanning for external library folders (`+ Add Fonts -> Link & Watch Folder…`, Developer **`🔄 Refresh Folders`** button, Settings **Reference in Place** toggle to avoid duplicate disk copies, automatic photo-only pairing, and move/deletion reconciliation).
+- **MyFonts & Adobe Fonts Inspired UI (`v6.4`):**
+  - **Multi-Source Library Manager (`Sources`):** Connect multiple local/cloud folders (`multiSelections`, live `fs.watch`, fast size+mtimeMs delta sync, Reference-in-Place), multiple Telegram channels simultaneously, and Windows/Adobe CoreSync installed fonts in one place.
+  - **Effortless Usability:** Guided 3-step Welcome Screen, Drag & Drop Single-Font Tagging Modal (Auto-Detect vs. Custom Tags), Right-Click Card Context Menu, Side-by-Side Font Compare Bar/Modal, Keyboard Navigation (`Ctrl+K`, `/`, Arrows, `Enter`, `Space`, `Esc`), Clickable Adobe Creative Cloud Guide Pill, Drawer `⋯` Actions in User Mode, and **English / العربية** UI switch.
   - **OpenType Feature Glyphs Inspector & Specimen Presets:** Vector SVG `<path>` rendering for unencoded GSUB alternates/swashes/ligatures (`Copy character` / `Copy SVG`), Google Fonts Arabic specimen default & presets, and Developer manual metadata override (`manualOverride` lock).
   - Zero-flicker startup with inline synchronous pre-paint theme initialization (`<head>` inline script + `ready-to-show`).
   - Clean `300px` collapsible accordion filter sidebar (`Writing System & Language`, `Calligraphy & Styles`, `Visual Properties`, `English Classification`, `Advanced Typography & Features`) with `60px` monochrome Arabic specimen cards (`20px` connected calligraphy) and neutral range sliders for **Weight**, **Width**, and **Contrast**.

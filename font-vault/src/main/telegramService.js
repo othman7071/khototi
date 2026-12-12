@@ -213,6 +213,7 @@ class TelegramService {
         this.emit = emitEvent || (() => {});
         this.client = null;
         this.channelEntity = null;
+        this.channelEntities = new Map(); // chanId -> { entity, title, input, buffer: [] }
         this.newMessageHandler = null;
         this.pendingAuth = null; // { resolveCode, rejectCode, resolvePass, rejectPass }
         this.isSyncing = false;
@@ -239,6 +240,7 @@ class TelegramService {
             channelTitle: this.status.channelTitle || cfg.channelTitle || "",
             channelInput: this.status.channelInput || cfg.channelInput || "",
             channelId: this.status.channelId || cfg.channelId || "",
+            channels: cfg.telegramChannels || [],
         };
     }
 
@@ -262,7 +264,14 @@ class TelegramService {
                     username: me.username || "",
                     phone: me.phone || cfg.phone || "",
                 };
-                if (cfg.channelInput) {
+                const list = (cfg.telegramChannels || []).filter((c) => c.enabled !== false && (c.input || c.id));
+                if (list.length > 0) {
+                    for (const ch of list) {
+                        try {
+                            await this.connectChannel(ch.input || ch.id);
+                        } catch {}
+                    }
+                } else if (cfg.channelInput) {
                     await this.connectChannel(cfg.channelInput);
                 }
             }
@@ -400,6 +409,7 @@ class TelegramService {
         }
         this.client = null;
         this.channelEntity = null;
+        this.channelEntities.clear();
         this.status = {
             connected: false,
             authorized: false,
@@ -410,9 +420,32 @@ class TelegramService {
             listening: false,
             syncing: false,
         };
-        saveConfig({ session: "", channelInput: "", channelTitle: "", channelId: "" });
+        saveConfig({ session: "", channelInput: "", channelTitle: "", channelId: "", telegramChannels: [] });
         this.emit("telegram-status", this.getStatus());
         return { ok: true };
+    }
+
+    removeChannel(channelId) {
+        const targetId = String(channelId || "").replace(/^-100/, "");
+        this.channelEntities.delete(targetId);
+        const cfg = loadConfig();
+        const remaining = (cfg.telegramChannels || []).filter(
+            (c) => String(c.id || "").replace(/^-100/, "") !== targetId && c.input !== channelId
+        );
+        const first = remaining[0] || null;
+        saveConfig({
+            telegramChannels: remaining,
+            channelInput: first ? first.input : "",
+            channelTitle: first ? first.title : "",
+            channelId: first ? first.id : "",
+        });
+        this.status.channelTitle = first ? first.title : "";
+        this.status.channelId = first ? first.id : "";
+        this.status.channelInput = first ? first.input : "";
+        this.channelEntity = first && this.channelEntities.get(String(first.id))?.entity || null;
+        this._attachRealtimeListener();
+        this.emit("telegram-status", this.getStatus());
+        return { ok: true, channels: remaining, status: this.getStatus() };
     }
 
     async listJoinedChannels() {
@@ -477,13 +510,37 @@ class TelegramService {
 
         this.channelEntity = entity;
         const title = entity.title || entity.username || normalized;
-        const chanId = String(entity.id);
+        const chanId = String(entity.id).replace(/^-100/, "");
         const chanInput = entity.username ? `@${entity.username}` : normalized;
+
+        this.channelEntities.set(chanId, {
+            entity,
+            title,
+            input: chanInput,
+            buffer: this.channelEntities.get(chanId)?.buffer || [],
+        });
+
+        const cfg = loadConfig();
+        const existingChannels = [...(cfg.telegramChannels || [])];
+        const chIdx = existingChannels.findIndex(
+            (c) => String(c.id || "").replace(/^-100/, "") === chanId || c.input === chanInput
+        );
+        const rec = {
+            id: chanId,
+            input: chanInput,
+            title,
+            lastSyncedMsgId: chIdx >= 0 ? existingChannels[chIdx].lastSyncedMsgId || 0 : 0,
+            enabled: true,
+            addedAt: chIdx >= 0 ? existingChannels[chIdx].addedAt : new Date().toISOString(),
+        };
+        if (chIdx >= 0) existingChannels[chIdx] = rec;
+        else existingChannels.push(rec);
 
         saveConfig({
             channelInput: chanInput,
             channelTitle: title,
             channelId: chanId,
+            telegramChannels: existingChannels,
         });
 
         this.status.channelTitle = title;
@@ -498,19 +555,22 @@ class TelegramService {
             channelTitle: title,
             channelId: chanId,
             channelInput: chanInput,
+            channels: existingChannels,
         };
     }
 
     _attachRealtimeListener() {
-        if (!this.client || !this.channelEntity) return;
+        if (!this.client) return;
         if (this.newMessageHandler) {
             try {
                 this.client.removeEventHandler(this.newMessageHandler, new NewMessage({}));
             } catch {}
+            this.newMessageHandler = null;
         }
-
-        const targetChatId = String(this.channelEntity.id);
-        this.recentChannelBuffer = [];
+        if (this.channelEntities.size === 0) {
+            this.status.listening = false;
+            return;
+        }
 
         this.newMessageHandler = async (event) => {
             try {
@@ -523,23 +583,33 @@ class TelegramService {
                     ""
                 ).replace(/^-100/, "");
 
-                if (peerId !== targetChatId) return;
+                const chInfo = this.channelEntities.get(peerId);
+                if (!chInfo) return;
 
-                this.recentChannelBuffer.push(msg);
-                if (this.recentChannelBuffer.length > 20) {
-                    this.recentChannelBuffer.shift();
+                chInfo.buffer.push(msg);
+                if (chInfo.buffer.length > 20) {
+                    chInfo.buffer.shift();
                 }
 
                 if (isFontMessage(msg)) {
-                    // Wait briefly so any accompanying album message arrives too
                     await sleep(1200);
-                    const result = await this._processFontMessage(msg, this.recentChannelBuffer);
+                    const result = await this._processFontMessage(msg, chInfo.buffer, chInfo.title);
                     if (result && result.families.length > 0) {
-                        saveConfig({ lastSyncedMsgId: Math.max(loadConfig().lastSyncedMsgId || 0, msg.id) });
+                        const cfgNow = loadConfig();
+                        const updatedChans = (cfgNow.telegramChannels || []).map((c) =>
+                            String(c.id || "").replace(/^-100/, "") === peerId
+                                ? { ...c, lastSyncedMsgId: Math.max(c.lastSyncedMsgId || 0, msg.id) }
+                                : c
+                        );
+                        saveConfig({
+                            lastSyncedMsgId: Math.max(cfgNow.lastSyncedMsgId || 0, msg.id),
+                            telegramChannels: updatedChans,
+                        });
                         this.emit("new-font-added", {
                             families: result.families,
                             parsedCount: result.parsedCount,
                             messageId: msg.id,
+                            channelTitle: chInfo.title,
                         });
                     }
                 }
@@ -612,10 +682,12 @@ class TelegramService {
         return { caption, contextMessages: [fontMsg, ...peers] };
     }
 
-    async _processFontMessage(fontMsg, contextPool) {
+    async _processFontMessage(fontMsg, contextPool, channelTitle = "") {
         paths.ensureVaultDirectories();
         const db = loadVaultDb();
-        if (db.processedMessageIds.includes(fontMsg.id)) {
+        const resolvedTitle = channelTitle || this.status.channelTitle || loadConfig().channelTitle || "";
+        const peerKey = `${resolvedTitle}:${fontMsg.id}`;
+        if (db.processedMessageIds.includes(peerKey) || db.processedMessageIds.includes(fontMsg.id)) {
             return { skipped: true, families: [], parsedCount: 0 };
         }
 
@@ -636,8 +708,8 @@ class TelegramService {
                 caption,
                 posterPath: thumbnails[0] || "",
                 thumbnails,
-                channel: this.status.channelTitle || loadConfig().channelTitle || "",
-                messageId: fontMsg.id,
+                channel: resolvedTitle,
+                messageId: peerKey,
                 messageDate: fontMsg.date ? new Date(fontMsg.date * 1000).toISOString() : new Date().toISOString(),
                 source: "telegram",
             });
@@ -655,12 +727,30 @@ class TelegramService {
         return { ok: true };
     }
 
-    async syncHistory({ maxMessages = 300 } = {}) {
-        if (!this.client || !this.status.authorized || !this.channelEntity) {
-            throw new Error("Connect your Telegram account and select a channel first.");
+    async syncHistory({ maxMessages = 300, channelId = "" } = {}) {
+        if (!this.client || !this.status.authorized || (this.channelEntities.size === 0 && !this.channelEntity)) {
+            throw new Error("Connect your Telegram account and add at least one channel first.");
         }
         if (this.isSyncing) {
             return { ok: false, error: "Sync already in progress." };
+        }
+
+        const targets = [];
+        if (channelId) {
+            const cleanId = String(channelId).replace(/^-100/, "");
+            const ch = this.channelEntities.get(cleanId);
+            if (ch) targets.push({ id: cleanId, ...ch });
+        } else {
+            for (const [id, ch] of this.channelEntities.entries()) {
+                targets.push({ id, ...ch });
+            }
+        }
+        if (targets.length === 0 && this.channelEntity) {
+            targets.push({
+                id: String(this.channelEntity.id),
+                entity: this.channelEntity,
+                title: this.status.channelTitle || "Channel",
+            });
         }
 
         this.isSyncing = true;
@@ -671,111 +761,117 @@ class TelegramService {
         let fetchedMessages = 0;
         let downloadedArchives = 0;
         let addedFamilies = 0;
+        let totalFontPosts = 0;
+        let processedPosts = 0;
         let maxMsgIdSeen = loadConfig().lastSyncedMsgId || 0;
         const db = loadVaultDb();
         const alreadyProcessed = new Set(db.processedMessageIds || []);
 
         try {
             const batchSize = 50;
-            let offsetId = 0;
-            const allCollected = [];
-
-            this.emit("sync-progress", {
-                phase: "scanning",
-                fetchedMessages: 0,
-                totalFontPosts: 0,
-                processedPosts: 0,
-                addedFamilies: 0,
-                message: "Scanning channel history...",
-            });
-
-            while (fetchedMessages < maxMessages && !this.cancelSyncFlag) {
-                let batch;
-                try {
-                    batch = await this.client.getMessages(this.channelEntity, {
-                        limit: Math.min(batchSize, maxMessages - fetchedMessages),
-                        offsetId,
-                    });
-                } catch (err) {
-                    if (err.seconds) {
-                        this.emit("sync-progress", {
-                            phase: "rate-limit",
-                            fetchedMessages,
-                            message: `Telegram rate limit — waiting ${err.seconds}s...`,
-                        });
-                        await sleep((err.seconds + 1) * 1000);
-                        continue;
-                    }
-                    throw err;
-                }
-
-                if (!batch || batch.length === 0) break;
-                allCollected.push(...batch);
-                fetchedMessages += batch.length;
-                offsetId = batch[batch.length - 1].id;
+            for (const target of targets) {
+                if (this.cancelSyncFlag) break;
+                let offsetId = 0;
+                let chFetched = 0;
+                const allCollected = [];
 
                 this.emit("sync-progress", {
                     phase: "scanning",
                     fetchedMessages,
-                    totalFontPosts: allCollected.filter(isFontMessage).length,
-                    processedPosts: 0,
-                    addedFamilies: 0,
-                    message: `Scanned ${fetchedMessages} posts...`,
-                });
-
-                if (batch.length < batchSize) break;
-                await sleep(350);
-            }
-
-            // Process chronologically (oldest first so newest end up with freshest timestamps)
-            const fontMessages = allCollected.filter(isFontMessage).reverse();
-            const totalFontPosts = fontMessages.length;
-            let processedPosts = 0;
-
-            for (const fMsg of fontMessages) {
-                if (this.cancelSyncFlag) break;
-                if (fMsg.id > maxMsgIdSeen) maxMsgIdSeen = fMsg.id;
-
-                if (alreadyProcessed.has(fMsg.id)) {
-                    processedPosts++;
-                    continue;
-                }
-
-                this.emit("sync-progress", {
-                    phase: "downloading",
-                    fetchedMessages,
                     totalFontPosts,
                     processedPosts,
                     addedFamilies,
-                    message: `Downloading ${getDocumentFilename(fMsg)}...`,
+                    message: `Scanning ${target.title}...`,
                 });
 
-                try {
-                    const res = await this._processFontMessage(fMsg, allCollected);
-                    if (!res.skipped) {
-                        downloadedArchives++;
-                        addedFamilies += res.families.length;
-                        if (res.families.length > 0) {
-                            this.emit("vault-updated-batch", { families: res.families });
+                while (chFetched < maxMessages && !this.cancelSyncFlag) {
+                    let batch;
+                    try {
+                        batch = await this.client.getMessages(target.entity, {
+                            limit: Math.min(batchSize, maxMessages - chFetched),
+                            offsetId,
+                        });
+                    } catch (err) {
+                        if (err.seconds) {
+                            this.emit("sync-progress", {
+                                phase: "rate-limit",
+                                fetchedMessages,
+                                message: `Telegram rate limit — waiting ${err.seconds}s...`,
+                            });
+                            await sleep((err.seconds + 1) * 1000);
+                            continue;
+                        }
+                        throw err;
+                    }
+
+                    if (!batch || batch.length === 0) break;
+                    allCollected.push(...batch);
+                    chFetched += batch.length;
+                    fetchedMessages += batch.length;
+                    offsetId = batch[batch.length - 1].id;
+
+                    this.emit("sync-progress", {
+                        phase: "scanning",
+                        fetchedMessages,
+                        totalFontPosts: totalFontPosts + allCollected.filter(isFontMessage).length,
+                        processedPosts,
+                        addedFamilies,
+                        message: `Scanned ${fetchedMessages} posts (${target.title})...`,
+                    });
+
+                    if (batch.length < batchSize) break;
+                    await sleep(350);
+                }
+
+                const fontMessages = allCollected.filter(isFontMessage).reverse();
+                totalFontPosts += fontMessages.length;
+
+                for (const fMsg of fontMessages) {
+                    if (this.cancelSyncFlag) break;
+                    if (fMsg.id > maxMsgIdSeen) maxMsgIdSeen = fMsg.id;
+
+                    const peerKey = `${target.title}:${fMsg.id}`;
+                    if (alreadyProcessed.has(peerKey) || alreadyProcessed.has(fMsg.id)) {
+                        processedPosts++;
+                        continue;
+                    }
+
+                    this.emit("sync-progress", {
+                        phase: "downloading",
+                        fetchedMessages,
+                        totalFontPosts,
+                        processedPosts,
+                        addedFamilies,
+                        message: `[${target.title}] Downloading ${getDocumentFilename(fMsg)}...`,
+                    });
+
+                    try {
+                        const res = await this._processFontMessage(fMsg, allCollected, target.title);
+                        if (!res.skipped) {
+                            downloadedArchives++;
+                            addedFamilies += res.families.length;
+                            if (res.families.length > 0) {
+                                this.emit("vault-updated-batch", { families: res.families });
+                            }
+                        }
+                    } catch (err) {
+                        if (err.seconds) {
+                            await sleep((err.seconds + 1) * 1000);
                         }
                     }
-                } catch (err) {
-                    if (err.seconds) {
-                        await sleep((err.seconds + 1) * 1000);
-                    }
+
+                    processedPosts++;
+                    this.emit("sync-progress", {
+                        phase: "downloading",
+                        fetchedMessages,
+                        totalFontPosts,
+                        processedPosts,
+                        addedFamilies,
+                        message: `Processed ${processedPosts}/${totalFontPosts} font posts (${addedFamilies} families)`,
+                    });
+
+                    await sleep(250);
                 }
-
-                processedPosts++;
-                this.emit("sync-progress", {
-                    phase: "downloading",
-                    fetchedMessages,
-                    totalFontPosts,
-                    processedPosts,
-                    addedFamilies,
-                    message: `Processed ${processedPosts}/${totalFontPosts} font posts (${addedFamilies} families)`,
-                });
-
-                await sleep(250);
             }
 
             if (maxMsgIdSeen > 0) {

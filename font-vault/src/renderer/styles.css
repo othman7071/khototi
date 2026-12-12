@@ -1228,14 +1228,17 @@ body.light-theme .cap-check.mf-check input[type="checkbox"] {
     padding: 2px;
 }
 .view-btn {
-    width: 32px;
     height: 28px;
+    padding: 0 9px;
     border-radius: 6px;
     color: var(--text-muted);
-    font-size: 15px;
+    font-size: 11.5px;
+    font-weight: 600;
     display: flex;
     align-items: center;
     justify-content: center;
+    gap: 4px;
+    white-space: nowrap;
 }
 .view-btn.active {
     background: var(--accent-btn);
@@ -2517,6 +2520,277 @@ body.light-theme .cap-check.mf-check input[type="checkbox"] {
     box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
     font-size: 12.5px;
     font-weight: 600;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.toast-action-btn {
+    padding: 3px 9px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-subtle);
+    color: var(--text-main);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.toast-action-btn:hover {
+    background: var(--bg-hover);
 }
 .toast.success { border-color: var(--green); }
 .toast.error { border-color: var(--red); }
+
+/* Clickable Adobe Guide Popover */
+.adobe-pill {
+    cursor: pointer;
+}
+.adobe-guide-popover {
+    position: absolute;
+    top: calc(100% + 8px);
+    right: 0;
+    width: 310px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 16px 36px rgba(0, 0, 0, 0.28);
+    z-index: 120;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.agp-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text-main);
+}
+.agp-desc {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    line-height: 1.45;
+}
+.agp-actions {
+    display: flex;
+    gap: 6px;
+    justify-content: flex-end;
+}
+
+/* Welcome 3-Step Quick Start Grid */
+.welcome-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 12px;
+    width: min(680px, 92%);
+    margin: 18px auto 10px;
+}
+.welcome-step-card {
+    text-align: left;
+    padding: 14px;
+    border-radius: 10px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-strong);
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    cursor: pointer;
+}
+.welcome-step-card:hover {
+    background: var(--bg-hover);
+    border-color: var(--neutral-active-border);
+}
+.wsc-icon {
+    font-size: 18px;
+    color: var(--text-main);
+}
+.wsc-title {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--text-main);
+}
+.wsc-desc {
+    font-size: 11px;
+    color: var(--text-muted);
+    line-height: 1.4;
+}
+
+/* Card Pin / Compare Button & Keyboard Selection Ring */
+.pin-compare-btn {
+    position: absolute;
+    top: 8px;
+    left: 8px;
+    z-index: 6;
+    width: 26px;
+    height: 26px;
+    border-radius: 999px;
+    border: 1px solid rgba(128, 128, 128, 0.3);
+    background: var(--bg-panel);
+    color: var(--text-muted);
+    font-size: 13px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    opacity: 0;
+    cursor: pointer;
+}
+.font-card:hover .pin-compare-btn,
+.pin-compare-btn.pinned {
+    opacity: 1;
+}
+.pin-compare-btn.pinned {
+    background: var(--accent-btn);
+    color: var(--accent-btn-text);
+    border-color: var(--accent-btn);
+}
+.kbd-focused {
+    outline: 2px solid var(--neutral-active-border);
+    outline-offset: 2px;
+}
+.fallback-hint-badge {
+    font-size: 10px;
+    color: var(--text-dim);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    padding: 1px 6px;
+    border-radius: 4px;
+    margin-left: 6px;
+}
+.danger-item {
+    color: #DC2626 !important;
+}
+
+/* Floating Bottom Compare Bar & Compare Modal */
+.compare-bar {
+    position: fixed;
+    bottom: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 160;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.32);
+    border-radius: 12px;
+    padding: 10px 14px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    max-width: 90vw;
+}
+.compare-bar-info {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12.5px;
+    color: var(--text-main);
+    min-width: 0;
+}
+.compare-names-preview {
+    font-size: 11.5px;
+    color: var(--text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 300px;
+}
+.compare-bar-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+}
+.compare-modal-card {
+    width: min(760px, 94vw);
+}
+.compare-controls-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+}
+#compare-tester-text {
+    flex: 1;
+    min-width: 220px;
+    height: 34px;
+    border-radius: 8px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg-subtle);
+    color: var(--text-main);
+    padding: 0 10px;
+    font-size: 13px;
+    direction: auto;
+    outline: none;
+}
+.compare-rows-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    max-height: 60vh;
+    overflow-y: auto;
+}
+.compare-row-item {
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--bg-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.compare-row-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.compare-row-sample {
+    font-size: var(--compare-size, 40px);
+    line-height: 1.4;
+    color: var(--specimen-ink);
+    word-break: break-word;
+}
+
+/* Unified Font Sources Modal */
+.sources-modal-card {
+    width: min(650px, 94vw);
+}
+.source-group-card {
+    border: 1px solid var(--border);
+    background: var(--bg-subtle);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+/* Right-Click Card Context Menu */
+.card-context-menu {
+    position: fixed;
+    z-index: 500;
+    min-width: 205px;
+    background: var(--bg-panel);
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    box-shadow: 0 18px 42px rgba(0, 0, 0, 0.34);
+    padding: 5px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+.card-context-menu button {
+    width: 100%;
+    text-align: left;
+    padding: 7px 10px;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--text-main);
+    font-size: 12px;
+    cursor: pointer;
+}
+.card-context-menu button:hover {
+    background: var(--bg-hover);
+}
+.ctx-sep {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 4px 2px;
+}

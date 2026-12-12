@@ -18,7 +18,7 @@
     <meta charset="UTF-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; font-src 'self' file: data:; script-src 'self' 'unsafe-inline';" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Arabic Font Vault v6.3 — Adobe Fonts &amp; MyFonts Specimen Browser</title>
+    <title>Arabic Font Vault v6.4 — Adobe Fonts &amp; MyFonts Specimen Browser</title>
     <style id="vault-font-faces"></style>
     <link rel="stylesheet" href="./styles.css" />
 </head>
@@ -31,7 +31,7 @@
                 <div class="brand-text">
                     <div class="brand-title-row">
                         <span class="brand-title">Arabic Font Vault</span>
-                        <span class="version-badge">v6.3</span>
+                        <span class="version-badge">v6.4</span>
                     </div>
                     <span class="brand-sub">Arabic Typography &amp; Adobe Creative Cloud</span>
                 </div>
@@ -39,7 +39,7 @@
 
             <div class="search-bar-wrap">
                 <span class="search-icon">⌕</span>
-                <input id="global-search" type="text" placeholder="Search font families, calligraphy styles, or keywords…" spellcheck="false" />
+                <input id="global-search" type="text" placeholder="Search fonts, styles, or keywords… (Ctrl+K)" spellcheck="false" />
                 <button id="btn-clear-search" class="icon-clear hidden" title="Clear search">×</button>
             </div>
 
@@ -50,19 +50,37 @@
                     <button id="btn-mode-dev" class="mode-btn" title="Reveal diagnostics, Telegram sync, web lookup, and calibration tools">Developer Mode</button>
                 </div>
 
+                <!-- Unified Multi-Source Manager Button -->
+                <button id="btn-open-sources" class="btn-icon-pill" title="Manage Multiple Font Sources (Folders, Telegram Channels, PC Fonts)">
+                    <span>Sources</span>
+                    <span id="sources-badge-count" class="subtle-tag hidden">0</span>
+                </button>
+
+                <!-- Quick Folder Refresh Button (Visible when linked folders exist, even in User Mode) -->
+                <button id="btn-quick-sync-sources" class="btn-icon-pill hidden" title="Sync linked font folders now">
+                    <span>↻</span>
+                    <span class="i18n-lbl" data-i18n="syncBtn">Sync</span>
+                </button>
+
                 <!-- Clean User Import Button -->
                 <div class="dropdown-wrap">
-                    <button id="btn-import-menu" class="btn-outline" title="Add fonts from folder or archive">
-                        <span>+ Add Fonts</span>
+                    <button id="btn-import-menu" class="btn-outline" title="Add fonts from file, folder, or archive">
+                        <span class="i18n-lbl" data-i18n="addFontsBtn">+ Add Fonts</span>
                     </button>
                     <div id="import-dropdown" class="dropdown-menu hidden">
                         <button id="btn-import-single-font">Add Single Font (.ttf / .otf)…</button>
                         <button id="btn-import-folder">Import Folder (incl. Subfolders)…</button>
-                        <button id="btn-import-watch-folder">Link &amp; Watch Folder (Auto-Sync)…</button>
+                        <button id="btn-import-watch-folder">Link &amp; Watch Folders (Auto-Sync)…</button>
+                        <button id="btn-import-manage-sources">Manage All Font Sources…</button>
                         <button id="btn-import-files">Import Archives / Fonts / Export…</button>
                         <button id="btn-rescan-photos-pick" class="dev-only">Pick Export Folder &amp; Match Photos…</button>
                     </div>
                 </div>
+
+                <!-- Arabic / English UI Language Toggle -->
+                <button id="btn-lang-toggle" class="btn-icon-pill" title="Switch interface language (English / العربية)">
+                    <span id="lang-label">عربي</span>
+                </button>
 
                 <!-- Light / Dark Theme Toggle -->
                 <button id="btn-surface-toggle" class="btn-icon-pill" title="Switch Light / Dark Workspace">
@@ -73,7 +91,7 @@
                 <!-- General Settings -->
                 <button id="btn-open-settings" class="btn-icon-pill" title="General Settings &amp; Background Tray">
                     <span>⚙</span>
-                    <span>Settings</span>
+                    <span class="i18n-lbl" data-i18n="settingsBtn">Settings</span>
                 </button>
 
                 <!-- Subtle Update Available Pill (Hidden until new GitHub release exists) -->
@@ -82,10 +100,20 @@
                     <span id="update-pill-label">Update Ready</span>
                 </button>
 
-                <!-- Adobe Live Status Pill -->
-                <div class="adobe-pill" title="Live synced with Adobe Favorite Fonts panel">
-                    <span class="adobe-dot"></span>
-                    <span id="adobe-active-count">0 Active in Adobe</span>
+                <!-- Clickable Adobe Live Status Pill + Popover Guide -->
+                <div class="dropdown-wrap">
+                    <button id="adobe-pill" class="adobe-pill" type="button" title="Click to view Active fonts &amp; Adobe Creative Cloud guide">
+                        <span class="adobe-dot"></span>
+                        <span id="adobe-active-count">0 Active in Adobe</span>
+                    </button>
+                    <div id="adobe-guide-popover" class="adobe-guide-popover hidden">
+                        <div class="agp-title">Live Synced with Creative Cloud</div>
+                        <p class="agp-desc">Activated fonts are installed live on Windows + Adobe Common Fonts and appear in <strong>Window → Extensions → Favorite Fonts Sync</strong> inside Photoshop, Illustrator &amp; After Effects.</p>
+                        <div class="agp-actions">
+                            <button id="btn-agp-filter-active" class="btn-primary btn-xs" type="button">Show Active Fonts</button>
+                            <button id="btn-agp-close" class="btn-outline btn-xs" type="button">Got it</button>
+                        </div>
+                    </div>
                 </div>
             </div>
         </header>
@@ -449,9 +477,9 @@
                                 <option value="weights">Most Styles</option>
                             </select>
                             <div class="view-switcher" role="tablist">
-                                <button id="btn-view-grid" class="view-btn active" title="Adobe Fonts Grid Cards">⊞</button>
-                                <button id="btn-view-tester" class="view-btn" title="MyFonts Full-Width List &amp; Specimen Strip">≡</button>
-                                <button id="btn-view-gallery" class="view-btn" title="Poster Gallery">▤</button>
+                                <button id="btn-view-grid" class="view-btn active" title="Adobe Fonts Grid Cards">⊞ Cards</button>
+                                <button id="btn-view-tester" class="view-btn" title="MyFonts Full-Width List &amp; Specimen Strip">≡ List</button>
+                                <button id="btn-view-gallery" class="view-btn" title="Poster Gallery">▤ Posters</button>
                             </div>
                         </div>
                     </div>
@@ -468,8 +496,25 @@
                 <div id="vault-viewport" class="vault-viewport">
                     <div id="empty-state" class="empty-state hidden">
                         <div class="empty-glyph">ض</div>
-                        <h2>No Fonts Loaded Yet</h2>
-                        <p>Import a folder containing your font packs, or switch to Developer Mode to connect a live Telegram channel.</p>
+                        <h2 id="empty-title">Welcome to Arabic Font Vault</h2>
+                        <p id="empty-subtitle">Drop any font file, archive, or folder right here — or start from one of these quick sources:</p>
+                        <div class="welcome-grid">
+                            <button id="btn-empty-single" class="welcome-step-card" type="button">
+                                <span class="wsc-icon">⊞</span>
+                                <span class="wsc-title">Drop or Pick a Font</span>
+                                <span class="wsc-desc">Drop a .ttf / .otf, .zip, or .rar anywhere — choose Auto or Custom tags.</span>
+                            </button>
+                            <button id="btn-empty-sources" class="welcome-step-card" type="button">
+                                <span class="wsc-icon">📁</span>
+                                <span class="wsc-title">Add Font Sources</span>
+                                <span class="wsc-desc">Link local folders (e.g. E:\Fonts) or multiple Telegram font channels.</span>
+                            </button>
+                            <button id="btn-empty-scan-pc" class="welcome-step-card" type="button">
+                                <span class="wsc-icon">⚡</span>
+                                <span class="wsc-title">Scan PC &amp; Adobe Fonts</span>
+                                <span class="wsc-desc">Instantly index fonts already installed on Windows &amp; Creative Cloud.</span>
+                            </button>
+                        </div>
                         <div class="empty-actions">
                             <button id="btn-empty-folder" class="btn-primary">Import Font Folder…</button>
                             <button id="btn-empty-local" class="btn-outline">Import Archives / Export…</button>
@@ -500,13 +545,23 @@
 
                 <div class="drawer-master-actions">
                     <button id="btn-drawer-activate-all" class="btn-primary flex-1">Activate Family</button>
-                    <button id="btn-drawer-web-fetch" class="btn-outline dev-only" title="Find verified web specimen images">🔍 Find Web Images</button>
+                    <button id="btn-drawer-pin" class="btn-outline" title="Pin / Compare side-by-side">☆ Compare</button>
+                    <div class="dropdown-wrap">
+                        <button id="btn-drawer-more" class="btn-outline" title="More actions">⋯</button>
+                        <div id="drawer-more-menu" class="dropdown-menu hidden">
+                            <button id="btn-dm-copy-family">Copy Family Name</button>
+                            <button id="btn-dm-copy-ps">Copy PostScript Name</button>
+                            <button id="btn-dm-reveal">Show File in Explorer</button>
+                            <button id="btn-dm-delete" class="danger-item">Remove from Vault…</button>
+                        </div>
+                    </div>
+                    <button id="btn-drawer-web-fetch" class="btn-outline dev-only" title="Find verified web specimen images">🔍 Web Images</button>
                     <button id="btn-drawer-reveal" class="btn-outline dev-only" title="Open Source Folder in Explorer">📁 Folder</button>
-                    <button id="btn-drawer-delete" class="btn-danger-ghost dev-only" title="Delete Font from Vault">🗑 Delete Font</button>
+                    <button id="btn-drawer-delete" class="btn-danger-ghost dev-only" title="Delete Font from Vault">🗑 Delete</button>
                 </div>
 
-                <!-- Developer-Only Delete Confirmation Bar -->
-                <div id="drawer-delete-confirm" class="drawer-delete-confirm hidden dev-only">
+                <!-- Delete Confirmation Bar (accessible via Developer Mode OR Drawer ⋯ Menu) -->
+                <div id="drawer-delete-confirm" class="drawer-delete-confirm hidden">
                     <span>Remove from vault, delete cached files &amp; deactivate in Adobe?</span>
                     <div class="drawer-delete-actions">
                         <button id="btn-drawer-confirm-delete" class="btn-danger-solid" type="button">Confirm Delete</button>
@@ -911,7 +966,7 @@
                 <div class="setting-row">
                     <div>
                         <div class="setting-title">Software Updates</div>
-                        <div id="settings-update-status" class="setting-desc">Current version: v6.3.0</div>
+                        <div id="settings-update-status" class="setting-desc">Current version: v6.4.0</div>
                     </div>
                     <div style="display:flex;gap:8px;align-items:center;">
                         <button id="btn-check-updates" class="btn-outline">Check Now</button>
@@ -1052,6 +1107,112 @@
                 </div>
             </div>
         </div>
+    </div>
+
+    <!-- Floating Bottom Compare Bar (Visible when 1+ fonts pinned) -->
+    <div id="compare-bar" class="compare-bar hidden">
+        <div class="compare-bar-info">
+            <strong id="compare-count-label">0 fonts pinned</strong>
+            <span id="compare-names-preview" class="compare-names-preview"></span>
+        </div>
+        <div class="compare-bar-actions">
+            <button id="btn-open-compare" class="btn-primary btn-xs" type="button">Compare Side-by-Side</button>
+            <button id="btn-clear-compare" class="btn-outline btn-xs" type="button">Clear</button>
+        </div>
+    </div>
+
+    <!-- Side-by-Side Font Comparison Modal -->
+    <div id="compare-modal-backdrop" class="modal-backdrop hidden">
+        <div class="modal-card compare-modal-card">
+            <div class="modal-header">
+                <div>
+                    <h3>Compare Pinned Fonts</h3>
+                    <p class="modal-sub">Test multiple shortlisted fonts side-by-side at custom sizes</p>
+                </div>
+                <button id="btn-close-compare" class="icon-btn" type="button">×</button>
+            </div>
+            <div class="modal-body">
+                <div class="compare-controls-row">
+                    <input id="compare-tester-text" type="text" placeholder="Type headline or phrase to compare…" spellcheck="false" />
+                    <div class="inline-slider-group">
+                        <span class="inline-label">Size</span>
+                        <input id="compare-size-slider" type="range" min="18" max="84" value="40" />
+                        <span id="compare-size-val" class="slider-val">40px</span>
+                    </div>
+                </div>
+                <div id="compare-rows-list" class="compare-rows-list"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Unified Multi-Source Font Manager Modal -->
+    <div id="sources-modal-backdrop" class="modal-backdrop hidden">
+        <div class="modal-card sources-modal-card">
+            <div class="modal-header">
+                <div>
+                    <h3>Manage Font Sources</h3>
+                    <p class="modal-sub">Connect multiple folders, multiple Telegram channels, and system font directories</p>
+                </div>
+                <button id="btn-close-sources" class="icon-btn" type="button">×</button>
+            </div>
+            <div class="modal-body sf-modal-body">
+                <!-- Source Group 1: Local Folders -->
+                <div class="source-group-card">
+                    <div class="setting-block-header">
+                        <div>
+                            <div class="setting-title">1. Local &amp; Cloud Library Folders</div>
+                            <div class="setting-desc">Link multiple folders (e.g. E:\Fonts, D:\BrandAssets). Auto-watches for new fonts &amp; showcase photos.</div>
+                        </div>
+                        <div style="display:flex;gap:6px;">
+                            <button id="btn-src-sync-folders" class="btn-outline btn-xs" type="button">↻ Sync All</button>
+                            <button id="btn-src-add-folders" class="btn-primary btn-xs" type="button">+ Add Folders…</button>
+                        </div>
+                    </div>
+                    <div id="sources-folders-list" class="watched-folders-list"></div>
+                </div>
+
+                <!-- Source Group 2: Multiple Telegram Channels -->
+                <div class="source-group-card">
+                    <div class="setting-block-header">
+                        <div>
+                            <div class="setting-title">2. Telegram Channels (<span id="src-tg-status-text">Not connected</span>)</div>
+                            <div class="setting-desc">Add multiple channels to scrape history and watch new posts simultaneously.</div>
+                        </div>
+                        <div style="display:flex;gap:6px;">
+                            <button id="btn-src-tg-sync-all" class="btn-outline btn-xs hidden" type="button">↻ Sync All Channels</button>
+                            <button id="btn-src-tg-setup" class="btn-outline btn-xs" type="button">Telegram Account…</button>
+                        </div>
+                    </div>
+                    <div id="src-tg-add-row" class="inline-row hidden">
+                        <input id="src-tg-channel-input" type="text" placeholder="@channelname or https://t.me/..." />
+                        <button id="btn-src-tg-add-channel" class="btn-primary btn-xs" type="button">+ Add Channel</button>
+                    </div>
+                    <div id="sources-channels-list" class="watched-folders-list"></div>
+                </div>
+
+                <!-- Source Group 3: Windows & Adobe Installed Fonts -->
+                <div class="source-group-card">
+                    <div class="setting-block-header">
+                        <div>
+                            <div class="setting-title">3. Installed Windows &amp; Creative Cloud Fonts</div>
+                            <div class="setting-desc">Scans C:\Windows\Fonts, User Windows Fonts &amp; Adobe CoreSync live type.</div>
+                        </div>
+                        <button id="btn-src-scan-pc" class="btn-outline btn-xs" type="button">⚡ Scan PC Fonts</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Right-Click Card Context Menu -->
+    <div id="card-context-menu" class="card-context-menu hidden" role="menu">
+        <button id="ctx-activate" type="button">Activate in Adobe</button>
+        <button id="ctx-open-drawer" type="button">Open Specimen &amp; Glyphs</button>
+        <button id="ctx-pin-compare" type="button">☆ Pin to Compare</button>
+        <button id="ctx-copy-name" type="button">Copy Family Name</button>
+        <button id="ctx-reveal" type="button">Show File in Explorer</button>
+        <hr class="ctx-sep" />
+        <button id="ctx-remove" class="danger-item" type="button">Remove from Vault…</button>
     </div>
 
     <div id="toast-container" class="toast-container"></div>
