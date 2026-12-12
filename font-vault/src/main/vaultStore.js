@@ -2179,6 +2179,159 @@ function deleteFamilyFromVault(familyId) {
     return { ok: true, deletedFamily: fam, families: db.families };
 }
 
+function previewSingleFontFile(filePath) {
+    if (!filePath || !fs.existsSync(filePath)) {
+        return { ok: false, error: "Font file not found." };
+    }
+    try {
+        const parsed = parseFontFile(filePath);
+        const autoStyles = autoTagFontStyles({
+            familyName: parsed.family,
+            caption: "",
+            weightClass: parsed.weightClass || 400,
+            contrast: parsed.contrast || "medium",
+            supportsArabic: Boolean(parsed.supports_arabic),
+            latinClasses: parsed.latinClasses || [],
+        });
+        return {
+            ok: true,
+            filePath: path.resolve(filePath),
+            fileName: path.basename(filePath),
+            family: parsed.family,
+            style: parsed.style,
+            postscript: parsed.postscript,
+            script: parsed.isIconFont ? "SYM" : parsed.script,
+            isIconFont: Boolean(parsed.isIconFont),
+            supports_arabic: parsed.supports_arabic,
+            supports_latin: parsed.supports_latin,
+            weightClass: parsed.weightClass || 400,
+            widthProportion: parsed.widthProportion || "normal",
+            contrast: parsed.contrast || "medium",
+            autoStyles,
+        };
+    } catch (err) {
+        return { ok: false, error: err?.message || "Could not parse font file." };
+    }
+}
+
+function commitSingleFontImport(payload) {
+    const {
+        filePath,
+        familyName,
+        script,
+        tagMode = "auto",
+        styles,
+        weightClass,
+        widthProportion,
+        contrast,
+        posterImagePath = "",
+        linkInPlace = false,
+    } = payload || {};
+
+    if (!filePath || !fs.existsSync(filePath)) {
+        return { ok: false, error: "Font file not found." };
+    }
+
+    paths.ensureVaultDirectories();
+    const resolvedSrc = path.resolve(filePath);
+    const parsed = parseFontFile(resolvedSrc);
+
+    const targetFamily = typeof familyName === "string" && familyName.trim()
+        ? familyName.trim()
+        : parsed.family;
+    parsed.family = targetFamily;
+
+    if (["AR", "AR/EN", "EN", "SYM"].includes(script)) {
+        parsed.script = script;
+        parsed.supports_arabic = script === "AR" || script === "AR/EN";
+        parsed.supports_latin = script === "EN" || script === "AR/EN";
+        parsed.isIconFont = script === "SYM";
+        if (parsed.capabilities) {
+            parsed.capabilities.isBilingual = script === "AR/EN";
+        }
+    }
+
+    if (linkInPlace) {
+        parsed.installedPath = resolvedSrc;
+    } else {
+        const famDir = path.join(paths.VAULT_FONTS_DIR, slugify(targetFamily));
+        paths.ensureDir(famDir);
+        const cleanName = path.basename(resolvedSrc).replace(/[<>:"/\\|?*]/g, "_");
+        const destPath = path.join(famDir, cleanName);
+        if (!fs.existsSync(destPath)) {
+            fs.copyFileSync(resolvedSrc, destPath);
+        }
+        parsed.installedPath = destPath;
+    }
+    parsed.sourcePath = resolvedSrc;
+    parsed.sourceFileName = path.basename(resolvedSrc);
+
+    const thumbs = [];
+    const posterSources = {};
+    if (posterImagePath && fs.existsSync(posterImagePath)) {
+        const copiedPoster = copyPosterToVault(posterImagePath, `single|${resolvedSrc}`);
+        if (copiedPoster) {
+            thumbs.push(copiedPoster);
+            posterSources[copiedPoster] = path.resolve(posterImagePath);
+        }
+    } else {
+        const localPkg = findLocalPostersForFont(resolvedSrc, path.dirname(resolvedSrc), null, targetFamily);
+        if (localPkg && Array.isArray(localPkg.thumbnails) && localPkg.thumbnails.length > 0) {
+            thumbs.push(...localPkg.thumbnails);
+            Object.assign(posterSources, localPkg.sourceMap || {});
+        }
+    }
+
+    const db = loadVaultDb();
+    const ctx = buildDbIndexContext(db);
+    const nowIso = new Date().toISOString();
+    const meta = {
+        caption: "",
+        posterPath: thumbs[0] || "",
+        thumbnails: thumbs,
+        posterSources,
+        linkInPlace: Boolean(linkInPlace),
+        source: "local",
+        sourceArchiveName: parsed.sourceFileName,
+        skipPosterDedup: true,
+    };
+
+    const famDoc = applyParsedFontToDb(db, parsed, meta, ctx, nowIso);
+    if (!famDoc) return { ok: false, error: "Could not add font family." };
+
+    if (tagMode === "manual") {
+        if (Array.isArray(styles)) {
+            famDoc.styles = Array.from(new Set(styles.map((s) => String(s || "").trim()).filter(Boolean)));
+        }
+        const wNum = Number(weightClass);
+        if (Number.isFinite(wNum) && wNum >= 100 && wNum <= 900) {
+            famDoc.weightClass = wNum;
+            famDoc.opticalWeight = wNum;
+            famDoc.minWeight = Math.min(famDoc.minWeight || wNum, wNum);
+            famDoc.maxWeight = Math.max(famDoc.maxWeight || wNum, wNum);
+        }
+        if (["condensed", "normal", "extended"].includes(widthProportion)) {
+            famDoc.widthProportion = widthProportion;
+        }
+        if (["low", "medium", "high"].includes(contrast)) {
+            famDoc.contrast = contrast;
+        }
+        famDoc.manualOverride = true;
+        famDoc.manualUpdatedAt = nowIso;
+    }
+
+    deduplicateVaultFonts(db);
+    deduplicatePackPosters(db);
+    saveVaultDb(db);
+
+    const savedFam = db.families.find((f) => f.id === famDoc.id) || famDoc;
+    return {
+        ok: true,
+        family: savedFam,
+        families: db.families,
+    };
+}
+
 function deduplicateLibrary() {
     const db = loadVaultDb();
     const res = deduplicateVaultFonts(db);
@@ -2207,6 +2360,8 @@ module.exports = {
     removeThumbnailFromFamily,
     saveManualFamilyOverride,
     deleteFamilyFromVault,
+    previewSingleFontFile,
+    commitSingleFontImport,
     linkWatchedFolder,
     unlinkWatchedFolder,
     buildDbIndexContext,

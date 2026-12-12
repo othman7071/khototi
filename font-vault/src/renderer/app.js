@@ -100,9 +100,35 @@
     const btnImportMenu = $("btn-import-menu");
     const importDropdown = $("import-dropdown");
     const btnImportFiles = $("btn-import-files");
+    const btnImportSingleFont = $("btn-import-single-font");
     const btnImportFolder = $("btn-import-folder");
     const btnImportWatchFolder = $("btn-import-watch-folder");
     const btnRescanPhotosPick = $("btn-rescan-photos-pick");
+
+    const dropOverlay = $("drop-overlay");
+    const singleFontModal = $("single-font-modal-backdrop");
+    const btnCloseSfModal = $("btn-close-sf-modal");
+    const btnSfCancel = $("btn-sf-cancel");
+    const btnSfSubmit = $("btn-sf-submit");
+    const sfFileSubtitle = $("sf-file-subtitle");
+    const sfLivePreview = $("sf-live-preview");
+    const sfPreviewInput = $("sf-preview-input");
+    const sfFamilyName = $("sf-family-name");
+    const sfScript = $("sf-script");
+    const sfWeight = $("sf-weight");
+    const sfWidth = $("sf-width");
+    const sfContrast = $("sf-contrast");
+    const btnSfModeAuto = $("btn-sf-mode-auto");
+    const btnSfModeManual = $("btn-sf-mode-manual");
+    const sfTagHint = $("sf-tag-hint");
+    const sfStyleChips = $("sf-style-chips");
+    const sfEnClass = $("sf-en-class");
+    const sfPosterName = $("sf-poster-name");
+    const sfPosterThumb = $("sf-poster-thumb");
+    const btnSfPickPoster = $("btn-sf-pick-poster");
+    const btnSfClearPoster = $("btn-sf-clear-poster");
+    const sfLinkInPlace = $("sf-link-in-place");
+    const sfActivateNow = $("sf-activate-now");
 
     const btnSurfaceToggle = $("btn-surface-toggle");
     const surfaceIcon = $("surface-icon");
@@ -2493,6 +2519,233 @@
     }
     btnImportFiles.addEventListener("click", () => runLocalImport("files"));
     btnImportFolder.addEventListener("click", () => runLocalImport("folder"));
+    if (btnImportSingleFont) {
+        btnImportSingleFont.addEventListener("click", async () => {
+            importDropdown.classList.add("hidden");
+            const pick = await window.fontVault.pickSingleFontFile();
+            if (pick && !pick.canceled && pick.filePath) {
+                openSingleFontModal(pick.filePath, "");
+            }
+        });
+    }
+
+    // -----------------------------------------------------------------
+    // SINGLE FONT INSPECTOR & DRAG-AND-DROP WORKFLOW
+    // -----------------------------------------------------------------
+    const sfState = {
+        filePath: "",
+        posterPath: "",
+        tagMode: "auto",
+        autoStyles: [],
+        autoEnClass: "",
+    };
+
+    function applySfTagMode(mode) {
+        sfState.tagMode = mode === "manual" ? "manual" : "auto";
+        btnSfModeAuto.classList.toggle("active", sfState.tagMode === "auto");
+        btnSfModeManual.classList.toggle("active", sfState.tagMode === "manual");
+        if (sfState.tagMode === "auto") {
+            sfTagHint.textContent = "Software automatically classifies calligraphy & Latin styles. Click any tag below to switch to Custom Tags.";
+            // Reset displayed chips back to auto-detected suggestions
+            sfStyleChips.querySelectorAll(".dev-style-toggle").forEach((c) => {
+                c.classList.toggle("active", sfState.autoStyles.includes(c.dataset.style));
+            });
+            sfEnClass.value = sfState.autoEnClass;
+        } else {
+            sfTagHint.textContent = "Custom Tags active — your selected styles and metadata will be locked when added.";
+        }
+    }
+
+    function updateSfPosterUI(imgPath) {
+        sfState.posterPath = imgPath || "";
+        if (sfState.posterPath) {
+            sfPosterName.textContent = sfState.posterPath.split(/[\\/]/).pop();
+            sfPosterThumb.src = toFileUrl(sfState.posterPath);
+            sfPosterThumb.classList.remove("hidden");
+            btnSfClearPoster.classList.remove("hidden");
+        } else {
+            sfPosterName.textContent = "None attached (or drop an image alongside the font)";
+            sfPosterThumb.src = "";
+            sfPosterThumb.classList.add("hidden");
+            btnSfClearPoster.classList.add("hidden");
+        }
+    }
+
+    async function openSingleFontModal(filePath, optionalPosterPath = "") {
+        if (!filePath || !window.fontVault.previewSingleFont) return;
+        const prev = await window.fontVault.previewSingleFont(filePath);
+        if (!prev || !prev.ok) {
+            showToast(prev?.error || "Could not inspect dropped font file", "error");
+            return;
+        }
+
+        sfState.filePath = prev.filePath;
+        const autoAll = Array.isArray(prev.autoStyles) ? prev.autoStyles : [];
+        sfState.autoStyles = autoAll.filter((s) => ARABIC_EDITABLE_STYLES.includes(s));
+        sfState.autoEnClass = ENGLISH_CLASS_STYLES.find((s) => autoAll.includes(s)) || "";
+
+        sfFileSubtitle.textContent = `${prev.fileName} · ${prev.style || "Regular"}`;
+        sfFamilyName.value = prev.family || "";
+        sfScript.value = prev.script || "AR";
+
+        const snappedW = Math.min(900, Math.max(100, Math.round((Number(prev.weightClass) || 400) / 100) * 100));
+        sfWeight.value = String(snappedW);
+        sfWidth.value = prev.widthProportion || "normal";
+        sfContrast.value = prev.contrast || "medium";
+
+        const faceAlias = ensureFontFaceLoaded({ ps: prev.postscript || prev.family, file_path: prev.filePath }, prev.family);
+        const initSample = prev.supports_arabic ? DEFAULT_AR_SAMPLE : DEFAULT_EN_SAMPLE;
+        sfPreviewInput.value = initSample;
+        sfLivePreview.style.fontFamily = `"${faceAlias}", sans-serif`;
+        sfLivePreview.dir = hasArabicChars(initSample) ? "rtl" : "ltr";
+        sfLivePreview.style.textAlign = hasArabicChars(initSample) ? "right" : "left";
+        sfLivePreview.textContent = initSample;
+
+        sfStyleChips.innerHTML = "";
+        for (const st of ARABIC_EDITABLE_STYLES) {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "dev-style-toggle" + (sfState.autoStyles.includes(st) ? " active" : "");
+            chip.dataset.style = st;
+            chip.textContent = STYLE_LABELS[st] || st;
+            chip.addEventListener("click", () => {
+                if (sfState.tagMode !== "manual") applySfTagMode("manual");
+                chip.classList.toggle("active");
+            });
+            sfStyleChips.appendChild(chip);
+        }
+        applySfTagMode("auto");
+        updateSfPosterUI(optionalPosterPath || "");
+        sfLinkInPlace.checked = Boolean(state.savedConfigHint?.settings?.linkImportedFoldersInPlace === true);
+        sfActivateNow.checked = false;
+
+        singleFontModal.classList.remove("hidden");
+    }
+
+    if (sfPreviewInput) {
+        sfPreviewInput.addEventListener("input", () => {
+            const txt = sfPreviewInput.value || " ";
+            const isRtl = hasArabicChars(txt);
+            sfLivePreview.dir = isRtl ? "rtl" : "ltr";
+            sfLivePreview.style.textAlign = isRtl ? "right" : "left";
+            sfLivePreview.textContent = txt;
+        });
+    }
+    if (btnSfModeAuto) btnSfModeAuto.addEventListener("click", () => applySfTagMode("auto"));
+    if (btnSfModeManual) btnSfModeManual.addEventListener("click", () => applySfTagMode("manual"));
+    if (sfEnClass) {
+        sfEnClass.addEventListener("change", () => {
+            if (sfState.tagMode !== "manual") applySfTagMode("manual");
+        });
+    }
+    if (btnSfPickPoster) {
+        btnSfPickPoster.addEventListener("click", async () => {
+            const res = await window.fontVault.pickSinglePosterFile();
+            if (res && !res.canceled && res.filePath) updateSfPosterUI(res.filePath);
+        });
+    }
+    if (btnSfClearPoster) btnSfClearPoster.addEventListener("click", () => updateSfPosterUI(""));
+    const closeSfModal = () => singleFontModal.classList.add("hidden");
+    if (btnCloseSfModal) btnCloseSfModal.addEventListener("click", closeSfModal);
+    if (btnSfCancel) btnSfCancel.addEventListener("click", closeSfModal);
+    if (singleFontModal) {
+        singleFontModal.addEventListener("click", (ev) => {
+            if (ev.target === singleFontModal) closeSfModal();
+        });
+    }
+    if (btnSfSubmit) {
+        btnSfSubmit.addEventListener("click", async () => {
+            if (!sfState.filePath) return;
+            btnSfSubmit.disabled = true;
+            try {
+                const pickedStyles = Array.from(sfStyleChips.querySelectorAll(".dev-style-toggle.active")).map(
+                    (c) => c.dataset.style
+                );
+                if (sfEnClass.value) pickedStyles.push(sfEnClass.value);
+                const res = await window.fontVault.commitSingleFont({
+                    filePath: sfState.filePath,
+                    familyName: sfFamilyName.value.trim(),
+                    script: sfScript.value,
+                    tagMode: sfState.tagMode,
+                    styles: pickedStyles,
+                    weightClass: Number(sfWeight.value),
+                    widthProportion: sfWidth.value,
+                    contrast: sfContrast.value,
+                    posterImagePath: sfState.posterPath,
+                    linkInPlace: sfLinkInPlace.checked,
+                    activateNow: sfActivateNow.checked,
+                });
+                if (res && res.ok) {
+                    state.families = res.families || state.families;
+                    if (res.activationMap) state.activationMap = res.activationMap;
+                    closeSfModal();
+                    renderMainViewport();
+                    if (res.family?.id) openDetailDrawer(res.family.id);
+                    showToast(`Added ${res.family?.family || "font"} (${sfState.tagMode === "manual" ? "Custom tags" : "Auto-tagged"}) ✓`, "success");
+                } else {
+                    showToast(res?.error || "Could not add font", "error");
+                }
+            } finally {
+                btnSfSubmit.disabled = false;
+            }
+        });
+    }
+
+    // Window-wide Drag & Drop handler (supports single font inspector + batch archive/folder drops)
+    let dragDepth = 0;
+    document.addEventListener("dragenter", (ev) => {
+        if (!ev.dataTransfer || !Array.from(ev.dataTransfer.types || []).includes("Files")) return;
+        ev.preventDefault();
+        dragDepth++;
+        if (dropOverlay) dropOverlay.classList.remove("hidden");
+    });
+    document.addEventListener("dragover", (ev) => {
+        if (!ev.dataTransfer || !Array.from(ev.dataTransfer.types || []).includes("Files")) return;
+        ev.preventDefault();
+        ev.dataTransfer.dropEffect = "copy";
+    });
+    document.addEventListener("dragleave", (ev) => {
+        if (dragDepth <= 0) return;
+        dragDepth--;
+        if (dragDepth === 0 && dropOverlay) dropOverlay.classList.add("hidden");
+    });
+    document.addEventListener("drop", async (ev) => {
+        ev.preventDefault();
+        dragDepth = 0;
+        if (dropOverlay) dropOverlay.classList.add("hidden");
+
+        const fileObjs = Array.from(ev.dataTransfer?.files || []);
+        if (fileObjs.length === 0) return;
+
+        const paths = fileObjs
+            .map((f) => (window.fontVault.getPathForFile ? window.fontVault.getPathForFile(f) : f.path || ""))
+            .filter(Boolean);
+        if (paths.length === 0) return;
+
+        const fontFiles = paths.filter((p) => /\.(ttf|otf)$/i.test(p));
+        const imageFiles = paths.filter((p) => /\.(jpg|jpeg|png|webp)$/i.test(p));
+        const otherPaths = paths.filter((p) => !/\.(ttf|otf|jpg|jpeg|png|webp)$/i.test(p));
+
+        // If user dropped 1 single font (+ optional showcase image), open Single Font Tagging Modal
+        if (fontFiles.length === 1 && otherPaths.length === 0) {
+            openSingleFontModal(fontFiles[0], imageFiles[0] || "");
+            return;
+        }
+
+        // Batch drop (folders, archives, or multiple fonts)
+        if (window.fontVault.importLocalPaths) {
+            const res = await window.fontVault.importLocalPaths(paths);
+            syncBanner.classList.add("hidden");
+            if (res && !res.canceled && res.ok) {
+                state.families = res.db.families || state.families;
+                const wfRes = await window.fontVault.listWatchedFolders();
+                if (wfRes && wfRes.ok) state.savedConfigHint.watchedFolders = wfRes.watchedFolders || [];
+                renderMainViewport();
+                runBackgroundVisualAnalysis();
+                showToast(`Imported ${res.parsedFaces} fonts (${res.importedFamilies} families) ✓`, "success");
+            }
+        }
+    });
     if (btnImportWatchFolder) {
         btnImportWatchFolder.addEventListener("click", async () => {
             importDropdown.classList.add("hidden");

@@ -1,9 +1,22 @@
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 contextBridge.exposeInMainWorld("fontVault", {
+    getPathForFile: (file) => {
+        try {
+            if (webUtils && typeof webUtils.getPathForFile === "function") {
+                return webUtils.getPathForFile(file) || file?.path || "";
+            }
+        } catch {}
+        return file?.path || "";
+    },
     // Vault & Local Import
     getState: () => ipcRenderer.invoke("vault:get-state"),
     importLocalDialog: (mode) => ipcRenderer.invoke("vault:import-local", mode),
+    importLocalPaths: (pathsList) => ipcRenderer.invoke("vault:import-local-paths", pathsList),
+    pickSingleFontFile: () => ipcRenderer.invoke("vault:pick-single-font"),
+    pickSinglePosterFile: () => ipcRenderer.invoke("vault:pick-single-poster"),
+    previewSingleFont: (filePath) => ipcRenderer.invoke("vault:preview-single-font", filePath),
+    commitSingleFont: (payload) => ipcRenderer.invoke("vault:commit-single-font", payload),
     rescanPhotos: (pickFolder) => ipcRenderer.invoke("vault:rescan-photos", pickFolder),
     reanalyzeLibrary: () => ipcRenderer.invoke("vault:reanalyze-library"),
     updateVisualMetrics: (updates) => ipcRenderer.invoke("vault:update-visual-metrics", updates),

@@ -18,6 +18,8 @@ const {
     removeThumbnailFromFamily,
     saveManualFamilyOverride,
     deleteFamilyFromVault,
+    previewSingleFontFile,
+    commitSingleFontImport,
     deduplicateLibrary,
 } = require("./vaultStore");
 const { inspectFontGlyphs } = require("./fontParser");
@@ -365,6 +367,9 @@ function createWindow(forceShow = null) {
                             const drawerDeleteVisibleInDev = getComputedStyle(document.getElementById("btn-drawer-delete")).display !== "none";
                             document.getElementById("btn-close-drawer").click();
                             const watchedListExists = Boolean(document.getElementById("settings-watched-list"));
+                            const dropOverlayExists = Boolean(document.getElementById("drop-overlay"));
+                            const singleFontModalExists = Boolean(document.getElementById("single-font-modal-backdrop"));
+                            const hasSingleFontBridge = typeof window.fontVault.commitSingleFont === "function" && typeof window.fontVault.getPathForFile === "function";
 
                             const startedLight = document.body.classList.contains("light-theme");
                             if (!startedLight) document.getElementById("btn-surface-toggle").click();
@@ -454,6 +459,9 @@ function createWindow(forceShow = null) {
                                 refreshVisibleInDev,
                                 hasRefreshIpc,
                                 watchedListExists,
+                                dropOverlayExists,
+                                singleFontModalExists,
+                                hasSingleFontBridge,
                             };
                         })();
                     `);
@@ -609,6 +617,66 @@ ipcMain.handle("vault:import-local", async (_ev, mode) => {
     }
     restartFolderWatchers();
     return res;
+});
+
+ipcMain.handle("vault:import-local-paths", async (_ev, pathsList) => {
+    const valid = Array.isArray(pathsList) ? pathsList.filter((p) => p && fs.existsSync(p)) : [];
+    if (valid.length === 0) return { ok: true, canceled: true };
+    const res = await importLocalSources(valid, (prog) => {
+        emitToRenderer("local-import-progress", prog);
+    });
+    for (const p of valid) {
+        try {
+            if (fs.existsSync(p) && fs.statSync(p).isDirectory()) {
+                seedSnapshotForFolder(p);
+            }
+        } catch {}
+    }
+    restartFolderWatchers();
+    return res;
+});
+
+ipcMain.handle("vault:pick-single-font", async () => {
+    const pick = await dialog.showOpenDialog(mainWindow, {
+        title: "Select a Font File (.ttf or .otf)",
+        properties: ["openFile"],
+        filters: [{ name: "OpenType / TrueType Fonts", extensions: ["ttf", "otf"] }],
+    });
+    if (pick.canceled || !pick.filePaths?.length) {
+        return { ok: true, canceled: true };
+    }
+    return { ok: true, filePath: pick.filePaths[0] };
+});
+
+ipcMain.handle("vault:pick-single-poster", async () => {
+    const pick = await dialog.showOpenDialog(mainWindow, {
+        title: "Select Showcase Poster Image (Optional)",
+        properties: ["openFile"],
+        filters: [{ name: "Images", extensions: ["jpg", "jpeg", "png", "webp"] }],
+    });
+    if (pick.canceled || !pick.filePaths?.length) {
+        return { ok: true, canceled: true };
+    }
+    return { ok: true, filePath: pick.filePaths[0] };
+});
+
+ipcMain.handle("vault:preview-single-font", async (_ev, filePath) => {
+    return previewSingleFontFile(filePath);
+});
+
+ipcMain.handle("vault:commit-single-font", async (_ev, payload) => {
+    const res = commitSingleFontImport(payload);
+    if (res && res.ok && payload?.activateNow && res.family) {
+        try {
+            await activateFontFaces(res.family, null);
+        } catch {}
+    }
+    const activation = getActivationStatusMap();
+    return {
+        ...res,
+        activationMap: activation.map,
+        adobeCommonWritable: activation.adobeCommonWritable,
+    };
 });
 
 ipcMain.handle("vault:list-watched-folders", async () => {

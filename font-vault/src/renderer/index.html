@@ -56,6 +56,7 @@
                         <span>+ Add Fonts</span>
                     </button>
                     <div id="import-dropdown" class="dropdown-menu hidden">
+                        <button id="btn-import-single-font">Add Single Font (.ttf / .otf)…</button>
                         <button id="btn-import-folder">Import Folder (incl. Subfolders)…</button>
                         <button id="btn-import-watch-folder">Link &amp; Watch Folder (Auto-Sync)…</button>
                         <button id="btn-import-files">Import Archives / Fonts / Export…</button>
@@ -919,6 +920,135 @@
                 </div>
                 <div class="modal-actions" style="margin-top:14px;">
                     <button id="btn-settings-save" class="btn-primary">Save Settings</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Full-Window Drag & Drop Overlay -->
+    <div id="drop-overlay" class="drop-overlay hidden" aria-hidden="true">
+        <div class="drop-overlay-card">
+            <div class="drop-overlay-glyph">أ</div>
+            <div class="drop-overlay-title">Drop Font File, Folder, or Archive</div>
+            <div class="drop-overlay-sub">Drop a single .ttf / .otf font to preview &amp; choose tags, or drop folders/archives to batch import.</div>
+        </div>
+    </div>
+
+    <!-- Single Font Add & Tagging Modal (Drag & Drop or Picker) -->
+    <div id="single-font-modal-backdrop" class="modal-backdrop hidden">
+        <div class="modal-card sf-modal-card">
+            <div class="modal-header">
+                <div>
+                    <h3>Add Single Font</h3>
+                    <p id="sf-file-subtitle" class="modal-sub">Inspect live preview and choose Auto or Manual tags</p>
+                </div>
+                <button id="btn-close-sf-modal" class="icon-btn" type="button">×</button>
+            </div>
+            <div class="modal-body sf-modal-body">
+                <div class="sf-preview-box">
+                    <div id="sf-live-preview" class="sf-live-preview">ولما كان تناسي حقوق الإنسان وازدراؤها قد أفضيا إلى أعمال همجية</div>
+                    <input id="sf-preview-input" type="text" placeholder="Type custom text to test this font…" spellcheck="false" />
+                </div>
+
+                <div class="dev-field-grid">
+                    <label class="dev-field">
+                        <span>Family Display Name</span>
+                        <input id="sf-family-name" type="text" placeholder="Font Family Name" />
+                    </label>
+                    <label class="dev-field">
+                        <span>Writing System</span>
+                        <select id="sf-script">
+                            <option value="AR">Arabic Only (AR)</option>
+                            <option value="AR/EN">AR + EN (Bilingual)</option>
+                            <option value="EN">Latin Only (EN)</option>
+                            <option value="SYM">Icon Font (SYM)</option>
+                        </select>
+                    </label>
+                </div>
+
+                <div class="dev-field-grid-3">
+                    <label class="dev-field">
+                        <span>Weight</span>
+                        <select id="sf-weight">
+                            <option value="100">100 Thin</option>
+                            <option value="200">200 ExtraLight</option>
+                            <option value="300">300 Light</option>
+                            <option value="400">400 Regular</option>
+                            <option value="500">500 Medium</option>
+                            <option value="600">600 SemiBold</option>
+                            <option value="700">700 Bold</option>
+                            <option value="800">800 ExtraBold</option>
+                            <option value="900">900 Black</option>
+                        </select>
+                    </label>
+                    <label class="dev-field">
+                        <span>Width</span>
+                        <select id="sf-width">
+                            <option value="condensed">Condensed</option>
+                            <option value="normal">Normal</option>
+                            <option value="extended">Extended</option>
+                        </select>
+                    </label>
+                    <label class="dev-field">
+                        <span>Contrast</span>
+                        <select id="sf-contrast">
+                            <option value="low">Low / Monoline</option>
+                            <option value="medium">Medium</option>
+                            <option value="high">High Contrast</option>
+                        </select>
+                    </label>
+                </div>
+
+                <div class="sf-tag-section">
+                    <div class="sf-tag-header">
+                        <span class="sf-tag-label">Tagging Mode</span>
+                        <div class="mode-switch" role="group">
+                            <button id="btn-sf-mode-auto" class="mode-btn active" type="button">✨ Auto-Detect</button>
+                            <button id="btn-sf-mode-manual" class="mode-btn" type="button">🏷️ Custom Tags</button>
+                        </div>
+                    </div>
+                    <div id="sf-tag-hint" class="sf-tag-hint">Software automatically classifies calligraphy &amp; Latin styles. Click any tag to customize manually.</div>
+                    <div id="sf-style-chips" class="dev-style-toggles"></div>
+                    <div class="dev-field" style="margin-top:6px;">
+                        <span>English Classification</span>
+                        <select id="sf-en-class">
+                            <option value="">None</option>
+                            <option value="sans">Sans Serif</option>
+                            <option value="serif">Serif</option>
+                            <option value="slab">Slab Serif</option>
+                            <option value="mono">Monospace</option>
+                            <option value="script">Script</option>
+                            <option value="blackletter">Blackletter</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="sf-poster-row">
+                    <div class="sf-poster-info">
+                        <span class="sf-tag-label">Showcase Poster (Optional)</span>
+                        <span id="sf-poster-name" class="sf-tag-hint">None attached (or drop an image alongside the font)</span>
+                    </div>
+                    <div style="display:flex;gap:6px;align-items:center;">
+                        <img id="sf-poster-thumb" class="sf-poster-thumb hidden" src="" alt="" />
+                        <button id="btn-sf-pick-poster" class="btn-outline btn-xs" type="button">Choose Image…</button>
+                        <button id="btn-sf-clear-poster" class="btn-outline btn-xs hidden" type="button">×</button>
+                    </div>
+                </div>
+
+                <div class="sf-options-row">
+                    <label class="wf-check-label">
+                        <input id="sf-link-in-place" type="checkbox" />
+                        <span>Reference in place (keep at original path)</span>
+                    </label>
+                    <label class="wf-check-label">
+                        <input id="sf-activate-now" type="checkbox" />
+                        <span>Activate in Adobe immediately</span>
+                    </label>
+                </div>
+
+                <div class="modal-actions">
+                    <button id="btn-sf-cancel" class="btn-outline" type="button">Cancel</button>
+                    <button id="btn-sf-submit" class="btn-primary" type="button">Add Font to Vault</button>
                 </div>
             </div>
         </div>
