@@ -18,7 +18,7 @@
     <meta charset="UTF-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; font-src 'self' file: data:; script-src 'self' 'unsafe-inline';" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Arabic Font Vault v6.2 — Adobe Fonts &amp; MyFonts Specimen Browser</title>
+    <title>Arabic Font Vault v6.3 — Adobe Fonts &amp; MyFonts Specimen Browser</title>
     <style id="vault-font-faces"></style>
     <link rel="stylesheet" href="./styles.css" />
 </head>
@@ -31,7 +31,7 @@
                 <div class="brand-text">
                     <div class="brand-title-row">
                         <span class="brand-title">Arabic Font Vault</span>
-                        <span class="version-badge">v6.2</span>
+                        <span class="version-badge">v6.3</span>
                     </div>
                     <span class="brand-sub">Arabic Typography &amp; Adobe Creative Cloud</span>
                 </div>
@@ -57,6 +57,7 @@
                     </button>
                     <div id="import-dropdown" class="dropdown-menu hidden">
                         <button id="btn-import-folder">Import Folder (incl. Subfolders)…</button>
+                        <button id="btn-import-watch-folder">Link &amp; Watch Folder (Auto-Sync)…</button>
                         <button id="btn-import-files">Import Archives / Fonts / Export…</button>
                         <button id="btn-rescan-photos-pick" class="dev-only">Pick Export Folder &amp; Match Photos…</button>
                     </div>
@@ -97,6 +98,7 @@
             </button>
             <button id="btn-sync-history" class="dev-btn hidden">↻ Sync Channel</button>
             <button id="btn-scan-system-fonts" class="dev-btn">Scan Installed Fonts</button>
+            <button id="btn-dev-refresh-folders" class="dev-btn" title="Delta-scan linked library folders for new, moved, or removed fonts &amp; showcase photos">🔄 Refresh Folders</button>
             <button id="btn-dev-only-system" class="dev-btn" title="Show only fonts installed on Windows / Adobe CoreSync">Only Installed Fonts</button>
             <button id="btn-rescan-photos" class="dev-btn">Re-Scan Local Photos</button>
             <button id="btn-batch-web-thumbs" class="dev-btn">Fetch Missing Web Thumbnails</button>
@@ -880,8 +882,35 @@
                 </div>
                 <div class="setting-row">
                     <div>
+                        <div class="setting-title">Auto-Watch Imported Folders</div>
+                        <div class="setting-desc">Automatically link imported folders for background delta sync &amp; live photo detection.</div>
+                    </div>
+                    <input id="set-auto-watch-folders" type="checkbox" checked />
+                </div>
+                <div class="setting-row">
+                    <div>
+                        <div class="setting-title">Reference Watched Folders in Place (Zero Duplicate Storage)</div>
+                        <div class="setting-desc">Index local fonts directly from your source folder instead of copying duplicates into Vault storage.</div>
+                    </div>
+                    <input id="set-link-in-place" type="checkbox" checked />
+                </div>
+                <div class="setting-block">
+                    <div class="setting-block-header">
+                        <div>
+                            <div class="setting-title">Linked Watch Folders</div>
+                            <div class="setting-desc">Watched live with fast size/timestamp delta scanning for fonts, archives, and photos.</div>
+                        </div>
+                        <div style="display:flex;gap:6px;">
+                            <button id="btn-settings-sync-watch" class="btn-outline btn-xs" type="button">Sync Now</button>
+                            <button id="btn-settings-add-watch" class="btn-outline btn-xs" type="button">+ Link Folder…</button>
+                        </div>
+                    </div>
+                    <div id="settings-watched-list" class="watched-folders-list"></div>
+                </div>
+                <div class="setting-row">
+                    <div>
                         <div class="setting-title">Software Updates</div>
-                        <div id="settings-update-status" class="setting-desc">Current version: v6.2.0</div>
+                        <div id="settings-update-status" class="setting-desc">Current version: v6.3.0</div>
                     </div>
                     <div style="display:flex;gap:8px;align-items:center;">
                         <button id="btn-check-updates" class="btn-outline">Check Now</button>

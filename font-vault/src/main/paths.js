@@ -65,6 +65,7 @@ function getPaths() {
         VAULT_POSTERS_DIR: path.join(activeDir, "posters"),
         VAULT_WEB_THUMBS_DIR: path.join(activeDir, "web_thumbnails"),
         VAULT_DOWNLOADS_DIR: path.join(activeDir, "downloads"),
+        VAULT_WATCH_STATE_FILE: path.join(activeDir, "watch_snapshots.json"),
     };
 }
 
@@ -106,6 +107,7 @@ for (const key of [
     "VAULT_POSTERS_DIR",
     "VAULT_WEB_THUMBS_DIR",
     "VAULT_DOWNLOADS_DIR",
+    "VAULT_WATCH_STATE_FILE",
 ]) {
     Object.defineProperty(exported, key, {
         enumerable: true,

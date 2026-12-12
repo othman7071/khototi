@@ -47,6 +47,7 @@ parentPort.on("message", (msg) => {
                 parsed.installedPath = task.srcPath;
             }
 
+            parsed.sourcePath = task.srcPath;
             parsed.sourceFileName = path.basename(task.srcPath);
             results.push({ ok: true, parsed, taskIndex: task.taskIndex });
         } catch (err) {

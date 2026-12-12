@@ -101,6 +101,7 @@
     const importDropdown = $("import-dropdown");
     const btnImportFiles = $("btn-import-files");
     const btnImportFolder = $("btn-import-folder");
+    const btnImportWatchFolder = $("btn-import-watch-folder");
     const btnRescanPhotosPick = $("btn-rescan-photos-pick");
 
     const btnSurfaceToggle = $("btn-surface-toggle");
@@ -121,6 +122,11 @@
     const setHideSysDefaults = $("set-hide-sys-defaults");
     const setThemeSelect = $("set-theme-select");
     const setAutoCheckUpdates = $("set-auto-check-updates");
+    const setAutoWatchFolders = $("set-auto-watch-folders");
+    const setLinkInPlace = $("set-link-in-place");
+    const settingsWatchedList = $("settings-watched-list");
+    const btnSettingsAddWatch = $("btn-settings-add-watch");
+    const btnSettingsSyncWatch = $("btn-settings-sync-watch");
     const settingsRootReadout = $("settings-root-readout");
     const settingsUpdateStatus = $("settings-update-status");
     const btnSettingsScanSystem = $("btn-settings-scan-system");
@@ -136,6 +142,7 @@
     const tgStatusLabel = $("tg-status-label");
     const btnSyncHistory = $("btn-sync-history");
     const btnScanSystemFonts = $("btn-scan-system-fonts");
+    const btnDevRefreshFolders = $("btn-dev-refresh-folders");
     const btnDevOnlySystem = $("btn-dev-only-system");
     const btnRescanPhotos = $("btn-rescan-photos");
     const btnBatchWebThumbs = $("btn-batch-web-thumbs");
@@ -1874,6 +1881,45 @@
         showToast(state.adobeCommonWritable ? "Unlocked Common Files\\Adobe\\Fonts ✓" : "Permission unchanged", state.adobeCommonWritable ? "success" : "info");
     });
 
+    function formatSyncSummary(sum) {
+        if (!sum) return "Watched folders synced ✓";
+        const parts = [];
+        if (sum.addedFontsCount > 0) parts.push(`+${sum.addedFontsCount} fonts`);
+        if (sum.addedPhotosCount > 0) parts.push(`+${sum.addedPhotosCount} photos`);
+        if (sum.movedFontsCount > 0) parts.push(`${sum.movedFontsCount} moved`);
+        if (sum.removedFontsCount > 0) parts.push(`${sum.removedFontsCount} removed`);
+        if (parts.length === 0) return "All watched folders up to date ✓";
+        return `Synced folders: ${parts.join(", ")} ✓`;
+    }
+
+    async function triggerRefreshWatchedFolders(btnToDisable) {
+        if (!window.fontVault.refreshWatchedFolders) return;
+        if (btnToDisable) btnToDisable.disabled = true;
+        showToast("Checking watched folders for changes…");
+        try {
+            const res = await window.fontVault.refreshWatchedFolders();
+            if (res && res.ok) {
+                state.families = res.families || state.families;
+                state.activationMap = res.activationMap || state.activationMap;
+                state.savedConfigHint.watchedFolders = res.watchedFolders || [];
+                renderWatchedFoldersList();
+                renderMainViewport();
+                if (res.summary?.offlineFolders?.length) {
+                    showToast(`Offline drive/folder skipped: ${res.summary.offlineFolders[0]}`, "info");
+                }
+                showToast(formatSyncSummary(res.summary), res.summary?.changed ? "success" : "info");
+            }
+        } catch (err) {
+            showToast(`Folder refresh failed: ${err.message}`, "error");
+        } finally {
+            if (btnToDisable) btnToDisable.disabled = false;
+        }
+    }
+
+    if (btnDevRefreshFolders) {
+        btnDevRefreshFolders.addEventListener("click", () => triggerRefreshWatchedFolders(btnDevRefreshFolders));
+    }
+
     btnScanSystemFonts.addEventListener("click", async () => {
         btnScanSystemFonts.disabled = true;
         showToast("Scanning system & Adobe fonts (Arabic + English)…");
@@ -2003,6 +2049,102 @@
         });
     }
 
+    function renderWatchedFoldersList() {
+        if (!settingsWatchedList) return;
+        const list = state.savedConfigHint?.watchedFolders || [];
+        settingsWatchedList.innerHTML = "";
+        if (list.length === 0) {
+            const empty = document.createElement("div");
+            empty.style.cssText = "font-size:11.5px;color:var(--text-dim);padding:6px 0;";
+            empty.textContent = "No linked folders yet. Import a folder or click '+ Link Folder…' (e.g. E:\\Othman\\fonts).";
+            settingsWatchedList.appendChild(empty);
+            return;
+        }
+        for (const wf of list) {
+            const row = document.createElement("div");
+            row.className = "watched-folder-row";
+
+            const info = document.createElement("div");
+            info.className = "wf-info";
+            const p = document.createElement("div");
+            p.className = "wf-path";
+            p.textContent = wf.path;
+            p.title = wf.path;
+            const meta = document.createElement("div");
+            meta.className = "wf-meta";
+            const syncLabel = wf.lastSyncedAt ? `Synced ${new Date(wf.lastSyncedAt).toLocaleTimeString()}` : "Pending initial scan";
+            meta.textContent = `${wf.linkInPlace !== false ? "In-Place (0 duplicate files)" : "Copied to Vault"} · ${syncLabel}`;
+            info.appendChild(p);
+            info.appendChild(meta);
+
+            const actions = document.createElement("div");
+            actions.className = "wf-actions";
+
+            const inPlaceLbl = document.createElement("label");
+            inPlaceLbl.className = "wf-check-label";
+            inPlaceLbl.title = "Reference fonts directly in this folder instead of copying duplicates into Vault";
+            const inPlaceChk = document.createElement("input");
+            inPlaceChk.type = "checkbox";
+            inPlaceChk.checked = wf.linkInPlace !== false;
+            inPlaceChk.addEventListener("change", async () => {
+                const res = await window.fontVault.toggleWatchedFolder({
+                    folderPath: wf.path,
+                    linkInPlace: inPlaceChk.checked,
+                    enabled: true,
+                });
+                if (res && res.ok) {
+                    state.savedConfigHint.watchedFolders = res.watchedFolders || [];
+                    renderWatchedFoldersList();
+                }
+            });
+            inPlaceLbl.appendChild(inPlaceChk);
+            inPlaceLbl.appendChild(document.createTextNode("In-Place"));
+
+            const rmBtn = document.createElement("button");
+            rmBtn.type = "button";
+            rmBtn.className = "btn-outline btn-xs";
+            rmBtn.textContent = "×";
+            rmBtn.title = "Unlink watched folder";
+            rmBtn.addEventListener("click", async () => {
+                const res = await window.fontVault.removeWatchedFolder(wf.path);
+                if (res && res.ok) {
+                    state.savedConfigHint.watchedFolders = res.watchedFolders || [];
+                    renderWatchedFoldersList();
+                    showToast("Unlinked watch folder", "info");
+                }
+            });
+
+            actions.appendChild(inPlaceLbl);
+            actions.appendChild(rmBtn);
+            row.appendChild(info);
+            row.appendChild(actions);
+            settingsWatchedList.appendChild(row);
+        }
+    }
+
+    if (btnSettingsAddWatch) {
+        btnSettingsAddWatch.addEventListener("click", async () => {
+            btnSettingsAddWatch.disabled = true;
+            try {
+                const res = await window.fontVault.addWatchedFolder({
+                    linkInPlace: setLinkInPlace ? setLinkInPlace.checked : true,
+                });
+                if (res && !res.canceled && res.ok) {
+                    state.savedConfigHint.watchedFolders = res.watchedFolders || [];
+                    state.families = res.families || state.families;
+                    renderWatchedFoldersList();
+                    renderMainViewport();
+                    showToast(formatSyncSummary(res.syncResult), "success");
+                }
+            } finally {
+                btnSettingsAddWatch.disabled = false;
+            }
+        });
+    }
+    if (btnSettingsSyncWatch) {
+        btnSettingsSyncWatch.addEventListener("click", () => triggerRefreshWatchedFolders(btnSettingsSyncWatch));
+    }
+
     btnOpenSettings.addEventListener("click", () => {
         const s = state.savedConfigHint?.settings || {};
         setMinimizeTray.checked = s.minimizeToTray !== false;
@@ -2011,8 +2153,11 @@
         setPluginAutolaunch.checked = s.autoLaunchWithAdobePlugin !== false;
         if (setHideSysDefaults) setHideSysDefaults.checked = state.hideSystemDefaultFonts;
         if (setAutoCheckUpdates) setAutoCheckUpdates.checked = s.autoCheckUpdates !== false;
+        if (setAutoWatchFolders) setAutoWatchFolders.checked = s.autoWatchImportedFolders !== false;
+        if (setLinkInPlace) setLinkInPlace.checked = s.linkImportedFoldersInPlace !== false;
         setThemeSelect.value = state.lightTheme ? "light" : "dark";
         settingsRootReadout.textContent = state.rootConfig?.activeDir || "AppData Default";
+        renderWatchedFoldersList();
         applyUpdateStatusUI(state.latestUpdateInfo);
         settingsModal.classList.remove("hidden");
     });
@@ -2020,7 +2165,7 @@
     function applyUpdateStatusUI(info) {
         if (!settingsUpdateStatus) return;
         if (!info) {
-            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v6.2.0).";
+            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v6.3.0).";
             if (btnInstallUpdate) btnInstallUpdate.classList.add("hidden");
             return;
         }
@@ -2124,6 +2269,8 @@
             autoLaunchWithAdobePlugin: setPluginAutolaunch.checked,
             hideSystemDefaultFonts: setHideSysDefaults ? setHideSysDefaults.checked : state.hideSystemDefaultFonts,
             autoCheckUpdates: setAutoCheckUpdates ? setAutoCheckUpdates.checked : true,
+            autoWatchImportedFolders: setAutoWatchFolders ? setAutoWatchFolders.checked : true,
+            linkImportedFoldersInPlace: setLinkInPlace ? setLinkInPlace.checked : true,
         };
         const nextLight = setThemeSelect.value === "light";
         applyTheme(nextLight, false);
@@ -2335,6 +2482,10 @@
         syncBanner.classList.add("hidden");
         if (res && !res.canceled && res.ok) {
             state.families = res.db.families || [];
+            if (window.fontVault.listWatchedFolders) {
+                const wfRes = await window.fontVault.listWatchedFolders();
+                if (wfRes && wfRes.ok) state.savedConfigHint.watchedFolders = wfRes.watchedFolders || [];
+            }
             renderMainViewport();
             runBackgroundVisualAnalysis();
             showToast(`Added ${res.parsedFaces} fonts (${res.importedFamilies} families) ✓`, "success");
@@ -2342,6 +2493,21 @@
     }
     btnImportFiles.addEventListener("click", () => runLocalImport("files"));
     btnImportFolder.addEventListener("click", () => runLocalImport("folder"));
+    if (btnImportWatchFolder) {
+        btnImportWatchFolder.addEventListener("click", async () => {
+            importDropdown.classList.add("hidden");
+            const res = await window.fontVault.addWatchedFolder({
+                linkInPlace: state.savedConfigHint?.settings?.linkImportedFoldersInPlace !== false,
+            });
+            if (res && !res.canceled && res.ok) {
+                state.savedConfigHint.watchedFolders = res.watchedFolders || [];
+                state.families = res.families || state.families;
+                renderWatchedFoldersList();
+                renderMainViewport();
+                showToast(formatSyncSummary(res.syncResult), "success");
+            }
+        });
+    }
     $("btn-empty-local").addEventListener("click", () => runLocalImport("files"));
     $("btn-empty-folder").addEventListener("click", () => runLocalImport("folder"));
 
@@ -2661,6 +2827,11 @@
         if (prog.total > 0) syncProgressFill.style.width = `${Math.round((prog.checked / prog.total) * 100)}%`;
     });
     window.fontVault.on("vault-updated-batch", () => refreshVaultState());
+    window.fontVault.on("watched-folders-synced", (sum) => {
+        if (sum && sum.changed) {
+            showToast(formatSyncSummary(sum), "success");
+        }
+    });
     window.fontVault.on("new-font-added", async (payload) => {
         await refreshVaultState();
         showToast(`New Font Added: ${(payload.families || []).map((f) => f.family).join(", ")} ✓`, "success");

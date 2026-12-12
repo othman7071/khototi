@@ -8,7 +8,9 @@ Connect directly to Telegram via **MTProto (GramJS)** or import local font folde
 
 ## Features
 
-- **MyFonts & Adobe Fonts Inspired UI (`v6.2`):**
+- **MyFonts & Adobe Fonts Inspired UI (`v6.3`):**
+  - **Linked Watch Folders & Delta Sync:** Real-time `fs.watch` monitoring + fast `size`/`mtimeMs` delta scanning for external library folders (`+ Add Fonts -> Link & Watch Folder…`, Developer **`🔄 Refresh Folders`** button, Settings **Reference in Place** toggle to avoid duplicate disk copies, automatic photo-only pairing, and move/deletion reconciliation).
+  - **OpenType Feature Glyphs Inspector & Specimen Presets:** Vector SVG `<path>` rendering for unencoded GSUB alternates/swashes/ligatures (`Copy character` / `Copy SVG`), Google Fonts Arabic specimen default & presets, and Developer manual metadata override (`manualOverride` lock).
   - Zero-flicker startup with inline synchronous pre-paint theme initialization (`<head>` inline script + `ready-to-show`).
   - Clean `300px` collapsible accordion filter sidebar (`Writing System & Language`, `Calligraphy & Styles`, `Visual Properties`, `English Classification`, `Advanced Typography & Features`) with `60px` monochrome Arabic specimen cards (`20px` connected calligraphy) and neutral range sliders for **Weight**, **Width**, and **Contrast**.
   - Dedicated **Icon Fonts** browse category separating symbol, dingbat, and PUA icon fonts out of normal font filtration while preserving clean glyph rendering.

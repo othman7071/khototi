@@ -31,6 +31,23 @@ const {
 const { TelegramService, parseProxyLink, fetchSoliSpiritProxies } = require("./telegramService");
 const { createSocks5HttpBridge } = require("./socksHttpBridge");
 const { checkForUpdates, downloadAndInstallUpdate } = require("./updaterService");
+const {
+    syncWatchedFolder,
+    syncAllWatchedFolders,
+    seedSnapshotForFolder,
+    startWatchingFolders,
+    stopAllFolderWatchers,
+    linkWatchedFolder,
+    unlinkWatchedFolder,
+} = require("./watchedFoldersService");
+
+function restartFolderWatchers() {
+    if (isSmokeTest) return;
+    startWatchingFolders((res) => {
+        emitToRenderer("watched-folders-synced", res);
+        emitToRenderer("vault-updated-batch", { watchedSync: res });
+    });
+}
 
 let mainWindow = null;
 let telegramService = null;
@@ -142,7 +159,7 @@ function createWindow(forceShow = null) {
         show: false,
         backgroundColor: cfg.lightTheme ? "#FFFFFF" : "#121214",
         icon: iconPath || undefined,
-        title: "Arabic Font Vault v6.2 — Adobe Fonts & MyFonts Specimen Browser",
+        title: "Arabic Font Vault v6.3 — Adobe Fonts & MyFonts Specimen Browser",
         autoHideMenuBar: true,
         webPreferences: {
             preload: path.join(__dirname, "preload.js"),
@@ -323,10 +340,12 @@ function createWindow(forceShow = null) {
                             const allCountAfterHide = Number(document.getElementById("count-all")?.textContent || "0");
                             hideChk.click();
 
-                            // Verify Part 1 + Part 2 + Part 3 in Family Detail Drawer
+                            // Verify Part 1 + Part 2 + Part 3 + Watched Folders Refresh UI
                             const defaultTesterText = document.getElementById("tester-text")?.value || "";
                             const presetCount = document.querySelectorAll("#sample-preset-select option").length;
                             document.getElementById("btn-mode-user").click();
+                            const refreshHiddenInUser = getComputedStyle(document.getElementById("btn-dev-refresh-folders")).display === "none";
+                            const hasRefreshIpc = typeof window.fontVault.refreshWatchedFolders === "function";
                             document.getElementById("btn-view-grid").click();
                             const firstCard = document.querySelector(".font-card");
                             if (firstCard) firstCard.click();
@@ -340,10 +359,12 @@ function createWindow(forceShow = null) {
                             const inspectorVisible = !document.getElementById("glyph-inspector-card").classList.contains("hidden");
                             const inspectorHasSvg = Boolean(document.querySelector("#gi-svg-wrap svg path"));
                             document.getElementById("btn-mode-dev").click();
+                            const refreshVisibleInDev = getComputedStyle(document.getElementById("btn-dev-refresh-folders")).display !== "none";
                             const drawerDevVisibleInDev = getComputedStyle(document.getElementById("drawer-dev-meta")).display !== "none";
                             const drawerOverrideHasNameInput = Boolean(document.getElementById("dev-edit-name")?.value);
                             const drawerDeleteVisibleInDev = getComputedStyle(document.getElementById("btn-drawer-delete")).display !== "none";
                             document.getElementById("btn-close-drawer").click();
+                            const watchedListExists = Boolean(document.getElementById("settings-watched-list"));
 
                             const startedLight = document.body.classList.contains("light-theme");
                             if (!startedLight) document.getElementById("btn-surface-toggle").click();
@@ -429,6 +450,10 @@ function createWindow(forceShow = null) {
                                 drawerDevVisibleInDev,
                                 drawerOverrideHasNameInput,
                                 drawerDeleteVisibleInDev,
+                                refreshHiddenInUser,
+                                refreshVisibleInDev,
+                                hasRefreshIpc,
+                                watchedListExists,
                             };
                         })();
                     `);
@@ -475,6 +500,16 @@ app.whenReady().then(async () => {
                     }
                 }
             } catch {}
+            // Start live fs.watch + run fast incremental delta check on linked watch folders
+            restartFolderWatchers();
+            syncAllWatchedFolders()
+                .then((sum) => {
+                    if (sum && sum.changed) {
+                        emitToRenderer("watched-folders-synced", sum);
+                        emitToRenderer("vault-updated-batch", { watchedSync: sum });
+                    }
+                })
+                .catch(() => {});
         }
     }, 1000);
 
@@ -498,12 +533,14 @@ app.whenReady().then(async () => {
 
 app.on("before-quit", () => {
     isQuitting = true;
+    stopAllFolderWatchers();
 });
 
 app.on("window-all-closed", () => {
     if (!isQuitting && tray && !isSmokeTest) {
         return; // Keep running quietly in system tray
     }
+    stopAllFolderWatchers();
     if (masterWatcher) {
         try {
             masterWatcher.close();
@@ -537,6 +574,7 @@ ipcMain.handle("vault:get-state", async () => {
             lightTheme: Boolean(cfg.lightTheme),
             devThumbHeight: Number(cfg.devThumbHeight) || 190,
             settings: cfg.settings || {},
+            watchedFolders: cfg.watchedFolders || [],
             proxy: cfg.proxy || {},
         },
     };
@@ -562,7 +600,76 @@ ipcMain.handle("vault:import-local", async (_ev, mode) => {
     const res = await importLocalSources(pick.filePaths, (prog) => {
         emitToRenderer("local-import-progress", prog);
     });
+    for (const p of pick.filePaths) {
+        try {
+            if (fs.existsSync(p) && fs.statSync(p).isDirectory()) {
+                seedSnapshotForFolder(p);
+            }
+        } catch {}
+    }
+    restartFolderWatchers();
     return res;
+});
+
+ipcMain.handle("vault:list-watched-folders", async () => {
+    const cfg = loadConfig();
+    return { ok: true, watchedFolders: cfg.watchedFolders || [] };
+});
+
+ipcMain.handle("vault:add-watched-folder", async (_ev, opts = {}) => {
+    let targetPath = opts?.path;
+    if (!targetPath) {
+        const pick = await dialog.showOpenDialog(mainWindow, {
+            title: "Select Library Folder to Link & Watch",
+            properties: ["openDirectory"],
+        });
+        if (pick.canceled || !pick.filePaths?.length) {
+            return { ok: true, canceled: true };
+        }
+        targetPath = pick.filePaths[0];
+    }
+    const linkRes = linkWatchedFolder(targetPath, {
+        linkInPlace: opts?.linkInPlace,
+        enabled: true,
+    });
+    if (!linkRes.ok) return linkRes;
+    const syncResult = await syncWatchedFolder(targetPath, { linkInPlace: opts?.linkInPlace });
+    restartFolderWatchers();
+    const db = loadVaultDb();
+    const cfg = loadConfig();
+    return {
+        ok: true,
+        watchedFolders: cfg.watchedFolders || [],
+        syncResult,
+        families: db.families,
+    };
+});
+
+ipcMain.handle("vault:remove-watched-folder", async (_ev, folderPath) => {
+    const res = unlinkWatchedFolder(folderPath);
+    restartFolderWatchers();
+    return res;
+});
+
+ipcMain.handle("vault:toggle-watched-folder", async (_ev, { folderPath, linkInPlace, enabled }) => {
+    const res = linkWatchedFolder(folderPath, { linkInPlace, enabled });
+    restartFolderWatchers();
+    return res;
+});
+
+ipcMain.handle("vault:refresh-watched-folders", async () => {
+    const summary = await syncAllWatchedFolders();
+    restartFolderWatchers();
+    const db = loadVaultDb();
+    const cfg = loadConfig();
+    const activation = getActivationStatusMap();
+    return {
+        ok: true,
+        summary,
+        watchedFolders: cfg.watchedFolders || [],
+        families: db.families,
+        activationMap: activation.map,
+    };
 });
 
 ipcMain.handle("vault:delete-family", async (_ev, familyId) => {

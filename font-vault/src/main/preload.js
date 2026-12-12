@@ -22,6 +22,11 @@ contextBridge.exposeInMainWorld("fontVault", {
     getRootConfig: () => ipcRenderer.invoke("vault:get-root-config"),
     pickCustomRootFolder: () => ipcRenderer.invoke("vault:pick-custom-root"),
     changeRootFolder: (opts) => ipcRenderer.invoke("vault:change-root-folder", opts),
+    listWatchedFolders: () => ipcRenderer.invoke("vault:list-watched-folders"),
+    addWatchedFolder: (opts) => ipcRenderer.invoke("vault:add-watched-folder", opts),
+    removeWatchedFolder: (folderPath) => ipcRenderer.invoke("vault:remove-watched-folder", folderPath),
+    toggleWatchedFolder: (opts) => ipcRenderer.invoke("vault:toggle-watched-folder", opts),
+    refreshWatchedFolders: () => ipcRenderer.invoke("vault:refresh-watched-folders"),
 
     // Adobe Live Bridge
     activateFont: (familyId, facePostscripts) =>
@@ -64,6 +69,7 @@ contextBridge.exposeInMainWorld("fontVault", {
             "adobe-activation-changed",
             "local-import-progress",
             "web-fetch-progress",
+            "watched-folders-synced",
             "api-keys-captured",
             "update-status",
             "update-download-progress",

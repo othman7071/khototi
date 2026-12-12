@@ -432,13 +432,25 @@ function isGenericFontSubdirName(dirName) {
  *  - Multi-image showcase sets (returns up to 10 posters sorted with Poster/Cover/01 first)
  * Safeguards against shared collection-level covers (`vol.8/Back.jpg`) poisoning unrelated fonts.
  */
-function findLocalPostersForFont(fontFilePath, rootFolder, folderCache = null) {
+function stripFontWeightTokens(name) {
+    return String(name || "")
+        .replace(/[-_\s]+(regular|roman|normal|book|medium|semibold|demibold|bold|extrabold|ultrabold|black|heavy|thin|extralight|ultralight|light|italic|oblique|vf|variable|unicode|webfont)$/gi, "")
+        .replace(/\.[a-z0-9]{2,4}$/i, "")
+        .trim();
+}
+
+function findLocalPostersForFont(fontFilePath, rootFolder, folderCache = null, hintFamilyName = "") {
     try {
         const fontDir = path.dirname(fontFilePath);
-        const fontStem = path
-            .basename(fontFilePath, path.extname(fontFilePath))
-            .toLowerCase()
-            .replace(/[^a-z0-9\u0600-\u06ff]/gi, "");
+        const rawBase = path.basename(fontFilePath, path.extname(fontFilePath));
+        const normClean = (s) =>
+            String(s || "")
+                .toLowerCase()
+                .replace(/[^a-z0-9\u0600-\u06ff]/gi, "");
+        const fontStem = normClean(rawBase);
+        const baseFontStem = normClean(stripFontWeightTokens(rawBase));
+        const famStem = normClean(hintFamilyName);
+        const stemsToMatch = Array.from(new Set([fontStem, baseFontStem, famStem].filter((s) => s.length >= 3)));
 
         const normRoot = rootFolder ? path.resolve(rootFolder).toLowerCase() : "";
         let cur = fontDir;
@@ -460,6 +472,7 @@ function findLocalPostersForFont(fontFilePath, rootFolder, folderCache = null) {
                         packageDir: cached.packageDir,
                         packageName: cached.packageName || resolvedPackageName,
                         thumbnails: cached.thumbnails,
+                        sourceMap: cached.sourceMap || {},
                     };
                 }
             }
@@ -470,14 +483,20 @@ function findLocalPostersForFont(fontFilePath, rootFolder, folderCache = null) {
             // 1. Collect direct images in `cur`
             const directImgs = collectValidImagesInDir(cur);
             if (multiPack) {
-                // On shared container directories, only accept images whose filename explicitly matches the font
-                if (fontStem.length >= 3) {
+                // On shared container directories, only accept images matching font/family stem cleanly
+                if (stemsToMatch.length > 0) {
                     for (const imgPath of directImgs) {
-                        const imgStem = path
-                            .basename(imgPath, path.extname(imgPath))
-                            .toLowerCase()
-                            .replace(/[^a-z0-9\u0600-\u06ff]/gi, "");
-                        if (imgStem.includes(fontStem) || fontStem.includes(imgStem)) {
+                        const imgRaw = path.basename(imgPath, path.extname(imgPath));
+                        const imgStem = normClean(imgRaw);
+                        const imgBase = normClean(stripFontWeightTokens(imgRaw));
+                        const matched = stemsToMatch.some(
+                            (st) =>
+                                imgStem === st ||
+                                imgBase === st ||
+                                (st.length >= 4 && (imgStem.includes(st) || st.includes(imgStem))) ||
+                                (imgBase.length >= 4 && st.includes(imgBase))
+                        );
+                        if (matched) {
                             candidateImages.push(imgPath);
                         }
                     }
@@ -501,11 +520,17 @@ function findLocalPostersForFont(fontFilePath, rootFolder, folderCache = null) {
 
             if (candidateImages.length > 0) {
                 const uniqueSrc = Array.from(new Set(candidateImages)).slice(0, 5);
-                const copied = uniqueSrc
-                    .map((srcImg, idx) => copyPosterToVault(srcImg, `${normCur}|${idx}`))
-                    .filter(Boolean);
+                const copied = [];
+                const sourceMap = {};
+                uniqueSrc.forEach((srcImg, idx) => {
+                    const destImg = copyPosterToVault(srcImg, `${normCur}|${idx}`);
+                    if (destImg) {
+                        copied.push(destImg);
+                        sourceMap[destImg] = path.resolve(srcImg);
+                    }
+                });
                 const pkgName = !isGenericFontSubdirName(curName) ? curName : resolvedPackageName;
-                const payload = { packageDir: cur, packageName: pkgName, thumbnails: copied };
+                const payload = { packageDir: cur, packageName: pkgName, thumbnails: copied, sourceMap };
                 if (folderCache && !multiPack) {
                     folderCache.set(normCur, payload);
                     folderCache.set(path.resolve(fontDir).toLowerCase(), payload);
@@ -523,11 +548,12 @@ function findLocalPostersForFont(fontFilePath, rootFolder, folderCache = null) {
                 packageDir: "",
                 packageName: resolvedPackageName,
                 thumbnails: [],
+                sourceMap: {},
             });
         }
-        return { packageDir: "", packageName: resolvedPackageName, thumbnails: [] };
+        return { packageDir: "", packageName: resolvedPackageName, thumbnails: [], sourceMap: {} };
     } catch {
-        return { packageDir: "", packageName: "", thumbnails: [] };
+        return { packageDir: "", packageName: "", thumbnails: [], sourceMap: {} };
     }
 }
 

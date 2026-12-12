@@ -74,7 +74,22 @@ function loadConfig() {
         hideSystemDefaultFonts: false,
         autoCheckUpdates: true,
         updateRepo: "",
+        autoWatchImportedFolders: true,
+        linkImportedFoldersInPlace: true,
     };
+    const normalizeWatched = (arr) =>
+        Array.isArray(arr)
+            ? arr
+                  .filter((w) => w && w.path)
+                  .map((w) => ({
+                      path: path.resolve(String(w.path)),
+                      linkInPlace: w.linkInPlace !== false,
+                      enabled: w.enabled !== false,
+                      addedAt: w.addedAt || new Date().toISOString(),
+                      lastSyncedAt: w.lastSyncedAt || null,
+                      lastStats: w.lastStats || null,
+                  }))
+            : [];
     if (!fs.existsSync(paths.VAULT_CONFIG_FILE)) {
         return {
             apiId: "",
@@ -86,6 +101,7 @@ function loadConfig() {
             channelId: "",
             lastSyncedMsgId: 0,
             lastImportRoots: [],
+            watchedFolders: [],
             appMode: "user",
             lightTheme: false,
             devThumbHeight: 190,
@@ -107,6 +123,7 @@ function loadConfig() {
             channelId: raw.channelId || "",
             lastSyncedMsgId: raw.lastSyncedMsgId || 0,
             lastImportRoots: Array.isArray(raw.lastImportRoots) ? raw.lastImportRoots : [],
+            watchedFolders: normalizeWatched(raw.watchedFolders),
             appMode: raw.appMode === "developer" ? "developer" : "user",
             lightTheme: Boolean(raw.lightTheme),
             devThumbHeight: Number(raw.devThumbHeight) || 190,
@@ -118,6 +135,8 @@ function loadConfig() {
                 hideSystemDefaultFonts: Boolean(s.hideSystemDefaultFonts),
                 autoCheckUpdates: s.autoCheckUpdates !== false,
                 updateRepo: typeof s.updateRepo === "string" ? s.updateRepo : "",
+                autoWatchImportedFolders: s.autoWatchImportedFolders !== false,
+                linkImportedFoldersInPlace: s.linkImportedFoldersInPlace !== false,
             },
             proxy: {
                 enabled: Boolean(p.enabled),
@@ -141,6 +160,7 @@ function loadConfig() {
             channelId: "",
             lastSyncedMsgId: 0,
             lastImportRoots: [],
+            watchedFolders: [],
             appMode: "user",
             lightTheme: false,
             devThumbHeight: 190,
@@ -171,6 +191,7 @@ function saveConfig(patch) {
         channelId: merged.channelId || "",
         lastSyncedMsgId: merged.lastSyncedMsgId || 0,
         lastImportRoots: Array.isArray(merged.lastImportRoots) ? merged.lastImportRoots : [],
+        watchedFolders: Array.isArray(merged.watchedFolders) ? merged.watchedFolders : [],
         appMode: merged.appMode === "developer" ? "developer" : "user",
         lightTheme: Boolean(merged.lightTheme),
         devThumbHeight: Number(merged.devThumbHeight) || 190,
@@ -182,6 +203,8 @@ function saveConfig(patch) {
             hideSystemDefaultFonts: Boolean(merged.settings?.hideSystemDefaultFonts),
             autoCheckUpdates: merged.settings?.autoCheckUpdates !== false,
             updateRepo: typeof merged.settings?.updateRepo === "string" ? merged.settings.updateRepo : "",
+            autoWatchImportedFolders: merged.settings?.autoWatchImportedFolders !== false,
+            linkImportedFoldersInPlace: merged.settings?.linkImportedFoldersInPlace !== false,
         },
         proxy: {
             enabled: Boolean(p.enabled),
@@ -208,6 +231,47 @@ function recordImportRoot(rootDir) {
     const cfg = loadConfig();
     const set = new Set([rootDir, ...(cfg.lastImportRoots || [])]);
     saveConfig({ lastImportRoots: Array.from(set).slice(0, 10) });
+}
+
+function linkWatchedFolder(dirPath, opts = {}) {
+    if (!dirPath) return { ok: false, error: "Folder path required." };
+    const resolved = path.resolve(String(dirPath));
+    if (!fs.existsSync(resolved)) return { ok: false, error: "Folder does not exist." };
+    const cfg = loadConfig();
+    const linkInPlace = opts.linkInPlace !== undefined
+        ? Boolean(opts.linkInPlace)
+        : cfg.settings?.linkImportedFoldersInPlace !== false;
+    const list = [...(cfg.watchedFolders || [])];
+    const idx = list.findIndex((w) => path.resolve(w.path).toLowerCase() === resolved.toLowerCase());
+    if (idx >= 0) {
+        list[idx] = {
+            ...list[idx],
+            linkInPlace: opts.linkInPlace !== undefined ? linkInPlace : list[idx].linkInPlace,
+            enabled: opts.enabled !== undefined ? Boolean(opts.enabled) : true,
+        };
+    } else {
+        list.unshift({
+            path: resolved,
+            linkInPlace,
+            enabled: true,
+            addedAt: new Date().toISOString(),
+            lastSyncedAt: null,
+            lastStats: null,
+        });
+    }
+    const saved = saveConfig({ watchedFolders: list });
+    return { ok: true, watchedFolders: saved.watchedFolders };
+}
+
+function unlinkWatchedFolder(dirPath) {
+    if (!dirPath) return { ok: false };
+    const resolvedLow = path.resolve(String(dirPath)).toLowerCase();
+    const cfg = loadConfig();
+    const filtered = (cfg.watchedFolders || []).filter(
+        (w) => path.resolve(w.path).toLowerCase() !== resolvedLow
+    );
+    const saved = saveConfig({ watchedFolders: filtered });
+    return { ok: true, watchedFolders: saved.watchedFolders };
 }
 
 // -----------------------------------------------------------------
@@ -315,6 +379,7 @@ async function runFontImportWorkerPool(tasks, { fontsDir = "", copyFiles = true,
                 } else {
                     parsed.installedPath = t.srcPath;
                 }
+                parsed.sourcePath = t.srcPath;
                 parsed.sourceFileName = path.basename(t.srcPath);
                 inlineResults.push({ ok: true, parsed, taskIndex: t.taskIndex });
             } catch {}
@@ -362,6 +427,7 @@ async function runFontImportWorkerPool(tasks, { fontsDir = "", copyFiles = true,
                     } else {
                         parsed.installedPath = t.srcPath;
                     }
+                    parsed.sourcePath = t.srcPath;
                     parsed.sourceFileName = path.basename(t.srcPath);
                     const okItem = { ok: true, parsed, taskIndex: t.taskIndex };
                     allResults.push(okItem);
@@ -771,6 +837,9 @@ function applyParsedFontToDb(db, item, meta = {}, ctx = null, nowIso = new Date(
         widthProportion: item.widthProportion || "normal",
         contrast: item.contrast || "medium",
         file_path: item.installedPath,
+        sourcePath: item.sourcePath || item.installedPath,
+        watchedRoot: meta.watchedRoot || "",
+        inPlaceLinked: Boolean(meta.linkInPlace),
         sourceFileName: item.sourceFileName || path.basename(item.installedPath || ""),
         fileHash: item.fileHash,
         ext: item.ext,
@@ -804,6 +873,7 @@ function applyParsedFontToDb(db, item, meta = {}, ctx = null, nowIso = new Date(
             caption: meta.caption || "",
             posterPath: validIncomingThumbs[0] || "",
             thumbnails: validIncomingThumbs,
+            posterSources: meta.posterSources ? { ...meta.posterSources } : {},
             webLookupStatus: "",
             webSource: "",
             channel: meta.channel || "",
@@ -869,6 +939,9 @@ function applyParsedFontToDb(db, item, meta = {}, ctx = null, nowIso = new Date(
             const mergedThumbs = Array.from(new Set([...filteredIncoming, ...existingValid]));
             famDoc.thumbnails = mergedThumbs;
             famDoc.posterPath = mergedThumbs[0] || "";
+        }
+        if (meta.posterSources && Object.keys(meta.posterSources).length > 0) {
+            famDoc.posterSources = { ...(famDoc.posterSources || {}), ...meta.posterSources };
         }
         if (meta.isSystemInstalled || item.isSystemInstalled) {
             famDoc.isSystemInstalled = true;
@@ -1009,8 +1082,13 @@ function collectFilesRecursive(targetPath, acc = [], skipWebFontSubdirs = true) 
  *  - Telegram Desktop HTML (`messages*.html`) & JSON (`result.json`) exports with Multi-Rule Photo Matching
  *  - Local folder(s) (recursively across all subfolders) / .zip / .rar / .7z / .ttf / .otf files
  */
-async function importLocalSources(inputPaths, onProgress = null) {
+async function importLocalSources(inputPaths, onProgress = null, opts = {}) {
     const SUPPORTED = new Set([".zip", ".rar", ".7z", ".ttf", ".otf"]);
+    const cfgAtImport = loadConfig();
+    const useLinkInPlace = opts.linkInPlace !== undefined
+        ? Boolean(opts.linkInPlace)
+        : cfgAtImport.settings?.linkImportedFoldersInPlace !== false;
+    const importedDirs = [];
     let parsedFaces = 0;
 
     const telegramExports = [];
@@ -1022,6 +1100,7 @@ async function importLocalSources(inputPaths, onProgress = null) {
 
         if (stat.isDirectory()) {
             recordImportRoot(p);
+            importedDirs.push(path.resolve(p));
             const tgExport = loadTelegramExportFromDir(p);
             if (tgExport) {
                 telegramExports.push(tgExport);
@@ -1114,11 +1193,14 @@ async function importLocalSources(inputPaths, onProgress = null) {
             caption: folderHint,
             posterPath: pkgMatch.thumbnails[0] || "",
             thumbnails: pkgMatch.thumbnails,
+            posterSources: pkgMatch.sourceMap || {},
+            watchedRoot: path.resolve(item.root),
+            linkInPlace: useLinkInPlace,
             source: "local",
             sourceArchiveName: path.basename(item.file),
         };
         if (FONT_ONLY.has(ext)) {
-            directFontTasks.push({ srcPath: item.file, caption: folderHint, meta });
+            directFontTasks.push({ srcPath: item.file, caption: folderHint, meta, copyFile: !useLinkInPlace });
         } else if (ARCHIVES.has(ext)) {
             archiveQueue.push({ archivePath: item.file, meta });
         }
@@ -1201,51 +1283,59 @@ async function importLocalSources(inputPaths, onProgress = null) {
             await Promise.all(Array.from({ length: extractConcurrency }, extractWorker));
         }
 
-        // Phase B: Parse + copy ALL direct and extracted fonts in parallel across all CPU cores
-        const allFontTasks = [...directFontTasks, ...extractedFontTasks].map((t, i) => ({
-            ...t,
-            taskIndex: i,
-        }));
-        const taskMetaLookup = allFontTasks;
+        // Phase B: Parse + optionally copy direct fonts vs copy extracted fonts across CPU cores
+        const effectiveTotal = archiveQueue.length + directFontTasks.length + extractedFontTasks.length;
         const seenWorkerHashes = new Set();
-
-        const effectiveTotal = archiveQueue.length + allFontTasks.length;
-        // Process in waves of 1,500 tasks so peak heap stays low even at 10,000+ fonts
         const WAVE_SIZE = 1500;
-        for (let wStart = 0; wStart < allFontTasks.length; wStart += WAVE_SIZE) {
-            const waveSlice = allFontTasks.slice(wStart, wStart + WAVE_SIZE);
-            await runFontImportWorkerPool(waveSlice, {
-                fontsDir: paths.VAULT_FONTS_DIR,
-                copyFiles: true,
-                onBatchDone: (results) => {
-                    let lastLabel = "";
-                    for (const r of results) {
-                        processedUnits++;
-                        const taskObj = taskMetaLookup[r.taskIndex];
-                        const meta = taskObj?.meta || { source: "local" };
-                        if (!r.ok || !r.parsed) continue;
-                        if (seenWorkerHashes.has(r.parsed.fileHash)) continue;
-                        seenWorkerHashes.add(r.parsed.fileHash);
 
-                        const famDoc = applyParsedFontToDb(db, r.parsed, meta, ctx, nowIso);
-                        if (famDoc) {
-                            touchedSet.add(famDoc.id);
-                            parsedFaces++;
-                            lastLabel = famDoc.family;
+        const processWorkerBatchGroup = async (tasksGroup, shouldCopyFiles) => {
+            const indexed = tasksGroup.map((t, i) => ({ ...t, taskIndex: i }));
+            for (let wStart = 0; wStart < indexed.length; wStart += WAVE_SIZE) {
+                const waveSlice = indexed.slice(wStart, wStart + WAVE_SIZE);
+                await runFontImportWorkerPool(waveSlice, {
+                    fontsDir: paths.VAULT_FONTS_DIR,
+                    copyFiles: shouldCopyFiles,
+                    onBatchDone: (results) => {
+                        let lastLabel = "";
+                        for (const r of results) {
+                            processedUnits++;
+                            const taskObj = indexed[r.taskIndex];
+                            const meta = taskObj?.meta || { source: "local" };
+                            if (!r.ok || !r.parsed) continue;
+                            if (seenWorkerHashes.has(r.parsed.fileHash)) continue;
+                            seenWorkerHashes.add(r.parsed.fileHash);
+
+                            const famDoc = applyParsedFontToDb(db, r.parsed, meta, ctx, nowIso);
+                            if (famDoc) {
+                                touchedSet.add(famDoc.id);
+                                parsedFaces++;
+                                lastLabel = famDoc.family;
+                            }
+                            if (meta.messageId && !db.processedMessageIds.includes(meta.messageId)) {
+                                db.processedMessageIds.push(meta.messageId);
+                            }
                         }
-                        if (meta.messageId && !db.processedMessageIds.includes(meta.messageId)) {
-                            db.processedMessageIds.push(meta.messageId);
-                        }
-                    }
-                    emitProgress(lastLabel || "Importing fonts…", effectiveTotal);
-                },
-            });
-        }
+                        emitProgress(lastLabel || "Importing fonts…", effectiveTotal);
+                    },
+                });
+            }
+        };
+
+        const inPlaceTasks = directFontTasks.filter((t) => t.copyFile === false);
+        const copyDirectTasks = directFontTasks.filter((t) => t.copyFile !== false);
+        await processWorkerBatchGroup(inPlaceTasks, false);
+        await processWorkerBatchGroup([...copyDirectTasks, ...extractedFontTasks], true);
 
         // Deduplicate & persist DB ONCE at the end instead of per-file O(N^2) serialization
         deduplicateVaultFonts(db);
         deduplicatePackPosters(db);
         saveVaultDb(db);
+
+        if (cfgAtImport.settings?.autoWatchImportedFolders !== false && importedDirs.length > 0) {
+            for (const dirP of importedDirs) {
+                linkWatchedFolder(dirP, { linkInPlace: useLinkInPlace });
+            }
+        }
     } finally {
         for (const td of tempDirs) {
             try {
@@ -1378,9 +1468,10 @@ async function rescanAndMatchPhotos(extraDirs = [], onProgress = null) {
 
     db = loadVaultDb();
 
-    // Step 3: Match indexed font families to their Telegram poster + caption + style tags
+    // Step 3: Match indexed font families to their Telegram OR plain local folder posters
     const normStr = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]/gi, "");
     const allEntries = Array.from(byFileName.values());
+    const localFolderPosterCache = new Map();
 
     let matchedCount = 0;
     for (const fam of db.families) {
@@ -1448,6 +1539,28 @@ async function rescanAndMatchPhotos(extraDirs = [], onProgress = null) {
             if (hit.isoDate) fam.messageDate = hit.isoDate;
             if (hit.kind) fam.source = hit.kind;
             if (hit.channel) fam.channel = hit.channel;
+        } else {
+            // Plain local / watched folder fallback: check if a new showcase image now exists near sourcePath
+            const blockedSet = new Set(fam.removedThumbnails || []);
+            for (const fc of fam.faces || []) {
+                const srcFile = fc.sourcePath || fc.file_path;
+                if (!srcFile || !fs.existsSync(srcFile)) continue;
+                const rootDir = fc.watchedRoot || dirs.find((d) => path.resolve(srcFile).toLowerCase().startsWith(path.resolve(d).toLowerCase())) || "";
+                if (!rootDir && !srcFile) continue;
+                const pkg = findLocalPostersForFont(srcFile, rootDir, localFolderPosterCache, fam.family);
+                const validFound = (pkg.thumbnails || []).filter((tp) => tp && fs.existsSync(tp) && !blockedSet.has(tp));
+                if (validFound.length > 0) {
+                    const existingValid = (fam.thumbnails || []).filter((tp) => tp && fs.existsSync(tp) && !blockedSet.has(tp));
+                    const merged = Array.from(new Set([...validFound, ...existingValid]));
+                    if (merged.length > existingValid.length || !fam.posterPath) {
+                        fam.thumbnails = merged;
+                        fam.posterPath = merged[0] || "";
+                        fam.posterSources = { ...(fam.posterSources || {}), ...(pkg.sourceMap || {}) };
+                        matchedCount++;
+                    }
+                    break;
+                }
+            }
         }
     }
 
@@ -2094,6 +2207,13 @@ module.exports = {
     removeThumbnailFromFamily,
     saveManualFamilyOverride,
     deleteFamilyFromVault,
+    linkWatchedFolder,
+    unlinkWatchedFolder,
+    buildDbIndexContext,
+    applyParsedFontToDb,
+    runFontImportWorkerPool,
+    deduplicatePackPosters,
+    collectFilesRecursive,
     deduplicateVaultFonts,
     deduplicateLibrary,
 };
