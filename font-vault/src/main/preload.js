@@ -22,6 +22,8 @@ contextBridge.exposeInMainWorld("fontVault", {
     updateVisualMetrics: (updates) => ipcRenderer.invoke("vault:update-visual-metrics", updates),
     fetchWebForFamily: (familyId, force) => ipcRenderer.invoke("vault:fetch-web-family", { familyId, force }),
     batchFetchWebThumbnails: () => ipcRenderer.invoke("vault:batch-fetch-web"),
+    cancelWebFetch: () => ipcRenderer.invoke("vault:cancel-web-fetch"),
+    relocateSystemCopies: () => ipcRenderer.invoke("vault:relocate-system-copies"),
     setAppMode: (mode) => ipcRenderer.invoke("vault:set-app-mode", mode),
     savePreferences: (patch) => ipcRenderer.invoke("vault:save-preferences", patch),
     openVaultDataFolder: () => ipcRenderer.invoke("vault:open-data-folder"),

@@ -19,6 +19,19 @@ function ensureDir(dirPath) {
     }
 }
 
+const SYSTEM_PATH_MARKERS = [
+    path.join(process.env.WINDIR || "C:\\Windows", "Fonts").toLowerCase(),
+    path.join(process.env.LOCALAPPDATA || "", "Microsoft", "Windows", "Fonts").toLowerCase(),
+    path.join(process.env.APPDATA || "", "Adobe", "CoreSync", "plugins", "livetype").toLowerCase(),
+    path.join(process.env.ProgramFiles || "C:\\Program Files", "Common Files", "Adobe", "Fonts").toLowerCase(),
+].filter((p) => p && !p.startsWith("\\"));
+
+function isProtectedSystemFontPath(filePath) {
+    if (!filePath) return false;
+    const norm = path.resolve(String(filePath)).toLowerCase();
+    return SYSTEM_PATH_MARKERS.some((marker) => marker && (norm.startsWith(marker + path.sep) || norm === marker));
+}
+
 parentPort.on("message", (msg) => {
     const { batchId, tasks, fontsDir, copyFiles } = msg;
     const results = [];
@@ -34,7 +47,8 @@ parentPort.on("message", (msg) => {
                 enLetterCount: parsed.capabilities?.enLetterCount || 0,
             });
 
-            if (copyFiles && fontsDir) {
+            const shouldCopy = Boolean(copyFiles && fontsDir && !isProtectedSystemFontPath(task.srcPath) && task.copyFile !== false);
+            if (shouldCopy) {
                 const famDir = path.join(fontsDir, slugify(parsed.family));
                 ensureDir(famDir);
                 const cleanFileName = path.basename(task.srcPath).replace(/[<>:"/\\|?*]/g, "_");

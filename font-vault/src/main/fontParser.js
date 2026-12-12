@@ -402,6 +402,75 @@ function autoTagFontStyles({
     return Array.from(tags);
 }
 
+const STANDARD_AXIS_NAMES = {
+    wght: "Weight",
+    wdth: "Width",
+    slnt: "Slant",
+    ital: "Italic",
+    opsz: "Optical Size",
+    GRAD: "Grade",
+    CASL: "Casual",
+    CRSV: "Cursive",
+    MONO: "Monospace",
+    SOFT: "Softness",
+    WONK: "Wonky",
+    XOPQ: "Thick Stroke",
+    YOPQ: "Thin Stroke",
+    XTRA: "Counter Width",
+    YTAS: "Ascender Height",
+    YTDE: "Descender Depth",
+    YTLC: "Lowercase Height",
+    YTUC: "Uppercase Height",
+};
+
+function extractVariableAxes(font) {
+    const rawAxes = font?.tables?.fvar?.axes;
+    if (!Array.isArray(rawAxes) || rawAxes.length === 0) return [];
+    const axes = [];
+    for (const ax of rawAxes) {
+        if (!ax || !ax.tag) continue;
+        const tag = String(ax.tag).slice(0, 4);
+        const minValue = Number(ax.minValue);
+        const defaultValue = Number(ax.defaultValue);
+        const maxValue = Number(ax.maxValue);
+        if (!Number.isFinite(minValue) || !Number.isFinite(maxValue)) continue;
+        const axisName =
+            pickLocalizedName(ax.name) ||
+            STANDARD_AXIS_NAMES[tag] ||
+            tag.toUpperCase();
+        axes.push({
+            tag,
+            name: axisName,
+            minValue,
+            defaultValue: Number.isFinite(defaultValue) ? defaultValue : minValue,
+            maxValue,
+        });
+    }
+    return axes;
+}
+
+function extractVariableInstances(font) {
+    const rawInstances = font?.tables?.fvar?.instances;
+    if (!Array.isArray(rawInstances) || rawInstances.length === 0) return [];
+    const out = [];
+    const seen = new Set();
+    for (const inst of rawInstances) {
+        if (!inst || !inst.coordinates || typeof inst.coordinates !== "object") continue;
+        const name = pickLocalizedName(inst.name) || "";
+        const coords = {};
+        for (const [k, v] of Object.entries(inst.coordinates)) {
+            const num = Number(v);
+            if (Number.isFinite(num)) coords[String(k).slice(0, 4)] = num;
+        }
+        if (Object.keys(coords).length === 0) continue;
+        const label = name || Object.entries(coords).map(([k, v]) => `${k}:${v}`).join(" ");
+        if (seen.has(label)) continue;
+        seen.add(label);
+        out.push({ name: label, coordinates: coords });
+    }
+    return out;
+}
+
 function parseFontFile(filePath) {
     const buf = fs.readFileSync(filePath);
     const hash = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16);
@@ -440,6 +509,11 @@ function parseFontFile(filePath) {
         enLetterCount: capabilities.enLetterCount || 0,
     });
     const glyphSample = extractSupportedGlyphSample(font);
+    const variableAxes = extractVariableAxes(font);
+    const variableInstances = extractVariableInstances(font);
+    if (variableAxes.length > 0) {
+        capabilities.isVariable = true;
+    }
 
     return {
         family: familyRaw,
@@ -456,6 +530,8 @@ function parseFontFile(filePath) {
         supports_latin: script === "EN" || script === "AR/EN",
         glyphCount: font.numGlyphs || 0,
         glyphSample,
+        variableAxes,
+        variableInstances,
         fileHash: hash,
         ext: path.extname(filePath).toLowerCase(),
         fileSize: buf.length,
@@ -651,6 +727,8 @@ function inspectFontGlyphs(filePath, opts = {}) {
         availableFeatures,
         unicodeGlyphs,
         featureGlyphs,
+        variableAxes: extractVariableAxes(font),
+        variableInstances: extractVariableInstances(font),
     };
 }
 
@@ -661,4 +739,6 @@ module.exports = {
     inferWeightClass,
     detectIconOrSymbolPack,
     inspectFontGlyphs,
+    extractVariableAxes,
+    extractVariableInstances,
 };

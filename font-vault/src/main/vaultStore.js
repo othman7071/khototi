@@ -28,6 +28,33 @@ function slugify(name) {
     );
 }
 
+function isSystemOrInstalledFontPath(filePath) {
+    if (!filePath) return false;
+    const norm = path.resolve(String(filePath)).toLowerCase();
+    const roots = [
+        paths.SYSTEM_WIN_FONTS_DIR,
+        paths.USER_WIN_FONTS_DIR,
+        paths.ADOBE_CORESYNC_DIR,
+        paths.ADOBE_COMMON_FONTS_DIR,
+    ].filter(Boolean);
+    return roots.some((r) => {
+        const rNorm = path.resolve(String(r)).toLowerCase();
+        return norm === rNorm || norm.startsWith(rNorm + path.sep);
+    });
+}
+
+let activeWebFetchController = null;
+
+function cancelBatchWebFetch() {
+    if (activeWebFetchController) {
+        try {
+            activeWebFetchController.abort();
+        } catch {}
+        return { ok: true, cancelled: true };
+    }
+    return { ok: true, cancelled: false };
+}
+
 // -----------------------------------------------------------------
 // ENCRYPTED / SAFE CONFIG STORAGE
 // -----------------------------------------------------------------
@@ -359,9 +386,11 @@ function loadVaultDb({ validateThumbs = false } = {}) {
             processedArchives: Array.isArray(parsed.processedArchives) ? parsed.processedArchives : [],
             systemScannedAt: parsed.systemScannedAt || null,
             systemAllScriptsScannedAt: parsed.systemAllScriptsScannedAt || null,
+            systemCopiesRelocatedAt: parsed.systemCopiesRelocatedAt || null,
+            variableAxesExtractedAt: parsed.variableAxesExtractedAt || null,
         };
     } catch {
-        return { version: 4, families: [], processedMessageIds: [], processedArchives: [], systemScannedAt: null, systemAllScriptsScannedAt: null };
+        return { version: 4, families: [], processedMessageIds: [], processedArchives: [], systemScannedAt: null, systemAllScriptsScannedAt: null, systemCopiesRelocatedAt: null, variableAxesExtractedAt: null };
     }
 }
 
@@ -411,7 +440,7 @@ async function runFontImportWorkerPool(tasks, { fontsDir = "", copyFiles = true,
                     puaCount: parsed.capabilities?.puaCount || 0,
                     enLetterCount: parsed.capabilities?.enLetterCount || 0,
                 });
-                if (copyFiles && fontsDir) {
+                if (copyFiles && fontsDir && !isSystemOrInstalledFontPath(t.srcPath) && t.copyFile !== false) {
                     const famDir = path.join(fontsDir, slugify(parsed.family));
                     paths.ensureDir(famDir);
                     const cleanName = path.basename(t.srcPath).replace(/[<>:"/\\|?*]/g, "_");
@@ -887,6 +916,8 @@ function applyParsedFontToDb(db, item, meta = {}, ctx = null, nowIso = new Date(
         ext: item.ext,
         fileSize: item.fileSize,
         glyphCount: item.glyphCount,
+        isVariable: Boolean(item.variableAxes?.length > 0),
+        variableAxes: Array.isArray(item.variableAxes) ? item.variableAxes : [],
     };
 
     if (!famDoc) {
@@ -927,6 +958,8 @@ function applyParsedFontToDb(db, item, meta = {}, ctx = null, nowIso = new Date(
             systemOrigin: meta.systemOrigin || item.systemOrigin || "",
             sourceFileNames: [meta.sourceArchiveName || faceObj.sourceFileName].filter(Boolean),
             glyphSample: item.glyphSample || { ar: [], en: [] },
+            variableAxes: Array.isArray(item.variableAxes) ? item.variableAxes : [],
+            variableInstances: Array.isArray(item.variableInstances) ? item.variableInstances : [],
             faces: [faceObj],
         };
         db.families.push(famDoc);
@@ -1004,6 +1037,12 @@ function applyParsedFontToDb(db, item, meta = {}, ctx = null, nowIso = new Date(
 
         if (item.glyphSample && (!famDoc.glyphSample || (item.glyphSample.ar?.length || 0) > (famDoc.glyphSample.ar?.length || 0))) {
             famDoc.glyphSample = item.glyphSample;
+        }
+        if (Array.isArray(item.variableAxes) && item.variableAxes.length > 0 && (!Array.isArray(famDoc.variableAxes) || famDoc.variableAxes.length === 0)) {
+            famDoc.variableAxes = item.variableAxes;
+        }
+        if (Array.isArray(item.variableInstances) && item.variableInstances.length > 0 && (!Array.isArray(famDoc.variableInstances) || famDoc.variableInstances.length === 0)) {
+            famDoc.variableInstances = item.variableInstances;
         }
         recomputeFamilySummaryMetrics(famDoc);
     }
@@ -1214,7 +1253,13 @@ async function importLocalSources(inputPaths, onProgress = null, opts = {}) {
                 sourceArchiveName: path.basename(entry.filePath || entry.fileName || ""),
             };
             if (FONT_ONLY.has(ext)) {
-                directFontTasks.push({ srcPath: entry.filePath, caption: meta.caption || "", meta });
+                const isSysPath = isSystemOrInstalledFontPath(entry.filePath);
+                directFontTasks.push({
+                    srcPath: entry.filePath,
+                    caption: meta.caption || "",
+                    meta: isSysPath ? { ...meta, linkInPlace: true, isSystemInstalled: true } : meta,
+                    copyFile: !useLinkInPlace && !isSysPath,
+                });
             } else if (ARCHIVES.has(ext)) {
                 archiveQueue.push({ archivePath: entry.filePath, meta });
             }
@@ -1243,7 +1288,13 @@ async function importLocalSources(inputPaths, onProgress = null, opts = {}) {
             sourceArchiveName: path.basename(item.file),
         };
         if (FONT_ONLY.has(ext)) {
-            directFontTasks.push({ srcPath: item.file, caption: folderHint, meta, copyFile: !useLinkInPlace });
+            const isSysPath = isSystemOrInstalledFontPath(item.file);
+            directFontTasks.push({
+                srcPath: item.file,
+                caption: folderHint,
+                meta: isSysPath ? { ...meta, linkInPlace: true, isSystemInstalled: true } : meta,
+                copyFile: !useLinkInPlace && !isSysPath,
+            });
         } else if (ARCHIVES.has(ext)) {
             archiveQueue.push({ archivePath: item.file, meta });
         }
@@ -1647,6 +1698,8 @@ function reanalyzeLibraryOpenType() {
                 face.widthProportion = parsed.widthProportion;
                 face.contrast = parsed.contrast;
                 face.glyphCount = parsed.glyphCount;
+                face.isVariable = Boolean(parsed.variableAxes?.length > 0);
+                face.variableAxes = Array.isArray(parsed.variableAxes) ? parsed.variableAxes : [];
                 for (const lc of parsed.latinClasses || []) latinClassesSet.add(lc);
                 fam.capabilities = {
                     isVariable: Boolean(fam.capabilities?.isVariable || parsed.capabilities.isVariable),
@@ -1662,6 +1715,10 @@ function reanalyzeLibraryOpenType() {
                     enLetterCount: parsed.capabilities.enLetterCount || 0,
                 };
                 if (parsed.glyphSample) fam.glyphSample = parsed.glyphSample;
+                if (Array.isArray(parsed.variableAxes) && parsed.variableAxes.length > 0) {
+                    fam.variableAxes = parsed.variableAxes;
+                    fam.variableInstances = parsed.variableInstances || [];
+                }
                 updated++;
             } catch {}
         }
@@ -1726,17 +1783,57 @@ function updateVisualMetricsBatch(updates) {
     return { ok: true };
 }
 
+function extractMissingVariableAxesInDb(existingDb = null) {
+    const db = existingDb || loadVaultDb();
+    let updatedCount = 0;
+    for (const fam of db.families || []) {
+        const looksVar = Boolean(fam.capabilities?.isVariable || /variable|\bvf\b/i.test(fam.family || ""));
+        if (!looksVar) continue;
+        if (Array.isArray(fam.variableAxes) && fam.variableAxes.length > 0) continue;
+        let foundAxes = [];
+        let foundInstances = [];
+        for (const face of fam.faces || []) {
+            if (!face.file_path || !fs.existsSync(face.file_path)) continue;
+            try {
+                const parsed = parseFontFile(face.file_path);
+                if (Array.isArray(parsed.variableAxes) && parsed.variableAxes.length > 0) {
+                    face.isVariable = true;
+                    face.variableAxes = parsed.variableAxes;
+                    if (foundAxes.length === 0) {
+                        foundAxes = parsed.variableAxes;
+                        foundInstances = parsed.variableInstances || [];
+                    }
+                }
+            } catch {}
+        }
+        if (foundAxes.length > 0) {
+            fam.variableAxes = foundAxes;
+            fam.variableInstances = foundInstances;
+            updatedCount++;
+        }
+    }
+    db.variableAxesExtractedAt = new Date().toISOString();
+    if (!existingDb) saveVaultDb(db);
+    return { ok: true, updatedCount };
+}
+
 /**
  * Priority 2 Web Lookup (Per-Font or Batch).
  * Strictly enforces Local-First Priority: skips fonts that already have valid local thumbnails unless forced.
  */
-async function fetchWebThumbnailsForFamily(familyId, force = false) {
+async function fetchWebThumbnailsForFamily(familyId, force = false, signal = null) {
     const db = loadVaultDb();
     const fam = db.families.find((f) => f.id === familyId);
     if (!fam) throw new Error("Font family not found.");
 
-    const localThumbs = (fam.thumbnails || []).filter(
-        (tp) => !tp.includes("web_thumbnails") && !String(tp).toLowerCase().includes("generated_thumbnails") && fs.existsSync(tp)
+    const isValidLocalThumb = (tp) =>
+        Boolean(tp) &&
+        !String(tp).includes("web_thumbnails") &&
+        !String(tp).toLowerCase().includes("generated_thumbnails") &&
+        fs.existsSync(tp);
+
+    const localThumbs = Array.from(
+        new Set([...(fam.thumbnails || []), fam.posterPath].filter(isValidLocalThumb))
     );
     if (!force && localThumbs.length > 0) {
         return {
@@ -1748,7 +1845,28 @@ async function fetchWebThumbnailsForFamily(familyId, force = false) {
         };
     }
 
-    const res = await findVerifiedWebThumbnails(fam);
+    const res = await findVerifiedWebThumbnails(fam, { signal });
+    if (res.cancelled) {
+        if (res.thumbnails && res.thumbnails.length > 0) {
+            fam.thumbnails = Array.from(new Set([...localThumbs, ...res.thumbnails]));
+            fam.posterPath = fam.thumbnails[0] || "";
+            fam.webLookupStatus = "verified";
+            if (res.source) fam.webSource = res.source;
+            deduplicateFamilyThumbnails(fam);
+            saveVaultDb(db);
+        }
+        return {
+            ok: true,
+            cancelled: true,
+            verified: Boolean(res.thumbnails?.length),
+            source: res.source,
+            matchedTitle: res.matchedTitle,
+            addedCount: res.thumbnails?.length || 0,
+            thumbnails: fam.thumbnails,
+            families: db.families,
+        };
+    }
+
     fam.webLookupCheckedAt = new Date().toISOString();
 
     if (res.verified && res.thumbnails.length > 0) {
@@ -1756,6 +1874,7 @@ async function fetchWebThumbnailsForFamily(familyId, force = false) {
         fam.posterPath = fam.thumbnails[0] || "";
         fam.webLookupStatus = "verified";
         fam.webSource = res.source;
+        deduplicateFamilyThumbnails(fam);
     } else {
         fam.webLookupStatus = "unverified_not_found";
     }
@@ -1773,32 +1892,79 @@ async function fetchWebThumbnailsForFamily(familyId, force = false) {
 }
 
 async function batchFetchMissingWebThumbnails(onProgress = null) {
+    if (activeWebFetchController) {
+        try { activeWebFetchController.abort(); } catch {}
+    }
+    const ctrl = new AbortController();
+    activeWebFetchController = ctrl;
+
     let db = loadVaultDb();
-    // Strict Local-First Rule: ONLY check fonts with zero real local/web thumbnails
+    const isValidThumbPath = (tp) =>
+        Boolean(tp) &&
+        !String(tp).toLowerCase().includes("generated_thumbnails") &&
+        fs.existsSync(tp);
+
+    // Strict Local-First Rule: ONLY check non-icon, non-OS-default fonts with zero existing thumbnails
     const targets = db.families.filter((f) => {
-        const hasAnyValid = (f.thumbnails || []).some(
-            (tp) => !String(tp).toLowerCase().includes("generated_thumbnails") && fs.existsSync(tp)
-        );
-        return !hasAnyValid && f.webLookupStatus !== "unverified_not_found";
+        if (f.isIconFont) return false;
+        if (f.systemOrigin === "windows" && f.source === "system") return false;
+        if (f.webLookupStatus === "unverified_not_found" || f.webLookupCheckedAt) return false;
+        const hasAnyValid =
+            (Array.isArray(f.thumbnails) && f.thumbnails.some(isValidThumbPath)) ||
+            isValidThumbPath(f.posterPath);
+        return !hasAnyValid;
     });
 
     let checked = 0;
     let verifiedCount = 0;
+    let cancelled = false;
 
-    for (const fam of targets) {
-        checked++;
-        if (onProgress) {
-            onProgress({ checked, total: targets.length, verifiedCount, current: fam.family });
+    try {
+        for (const fam of targets) {
+            if (ctrl.signal.aborted) {
+                cancelled = true;
+                break;
+            }
+            checked++;
+            if (onProgress) {
+                onProgress({
+                    phase: "fetching",
+                    checked,
+                    total: targets.length,
+                    verifiedCount,
+                    current: fam.family,
+                });
+            }
+            try {
+                const r = await fetchWebThumbnailsForFamily(fam.id, false, ctrl.signal);
+                if (r.verified && r.addedCount > 0) verifiedCount++;
+                if (r.cancelled || ctrl.signal.aborted) {
+                    cancelled = true;
+                    break;
+                }
+            } catch {}
         }
-        try {
-            const r = await fetchWebThumbnailsForFamily(fam.id, false);
-            if (r.verified && r.addedCount > 0) verifiedCount++;
-        } catch {}
+    } finally {
+        if (activeWebFetchController === ctrl) {
+            activeWebFetchController = null;
+        }
+    }
+
+    if (onProgress) {
+        onProgress({
+            phase: "complete",
+            cancelled,
+            checked,
+            total: targets.length,
+            verifiedCount,
+            current: cancelled ? "Stopped" : "Done",
+        });
     }
 
     db = loadVaultDb();
     return {
         ok: true,
+        cancelled,
         checked,
         total: targets.length,
         verifiedCount,
@@ -1832,12 +1998,128 @@ function isExtensionlessSfntFont(filePath) {
     return isTtf || isOtf || isTrue;
 }
 
+function relocateSystemFontCopiesFromVault(existingDb = null) {
+    const db = existingDb || loadVaultDb();
+    const vaultFontsNorm = path.resolve(paths.VAULT_FONTS_DIR).toLowerCase();
+
+    const vaultFaces = [];
+    const targetSizes = new Set();
+    for (const fam of db.families || []) {
+        for (const fc of fam.faces || []) {
+            if (!fc.file_path) continue;
+            const fpNorm = path.resolve(String(fc.file_path)).toLowerCase();
+            if (fpNorm.startsWith(vaultFontsNorm + path.sep)) {
+                vaultFaces.push({ fam, fc, resolved: path.resolve(String(fc.file_path)) });
+                if (fc.fileSize) targetSizes.add(Number(fc.fileSize));
+            }
+        }
+    }
+
+    if (vaultFaces.length === 0) {
+        db.systemCopiesRelocatedAt = new Date().toISOString();
+        if (!existingDb) saveVaultDb(db);
+        return { ok: true, relocatedFacesCount: 0, deletedVaultFilesCount: 0 };
+    }
+
+    const sysEntries = [];
+    const addSysDir = (dirPath, origin, extensionless = false) => {
+        if (!dirPath || !fs.existsSync(dirPath)) return;
+        try {
+            for (const ent of fs.readdirSync(dirPath, { withFileTypes: true })) {
+                if (!ent.isFile() || ent.name.startsWith(".")) continue;
+                if (!extensionless && !/\.(ttf|otf)$/i.test(ent.name)) continue;
+                const fp = path.join(dirPath, ent.name);
+                if (extensionless && !isExtensionlessSfntFont(fp)) continue;
+                try {
+                    const st = fs.statSync(fp);
+                    sysEntries.push({ filePath: fp, origin, size: st.size });
+                } catch {}
+            }
+        } catch {}
+    };
+
+    addSysDir(paths.SYSTEM_WIN_FONTS_DIR, "windows", false);
+    addSysDir(paths.USER_WIN_FONTS_DIR, "user", false);
+    if (paths.ADOBE_CORESYNC_DIR && fs.existsSync(paths.ADOBE_CORESYNC_DIR)) {
+        for (const sub of ["w", "r"]) {
+            addSysDir(path.join(paths.ADOBE_CORESYNC_DIR, sub), "adobe-coresync", true);
+        }
+    }
+
+    const sysByHash = new Map();
+    for (const entry of sysEntries) {
+        if (targetSizes.size > 0 && !targetSizes.has(entry.size)) continue;
+        try {
+            const buf = fs.readFileSync(entry.filePath);
+            const h = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16);
+            if (!sysByHash.has(h)) sysByHash.set(h, entry);
+        } catch {}
+    }
+
+    let relocatedFacesCount = 0;
+    const oldVaultFiles = new Set();
+    for (const { fam, fc, resolved } of vaultFaces) {
+        let hash = fc.fileHash;
+        if (!hash && fs.existsSync(resolved)) {
+            try {
+                const buf = fs.readFileSync(resolved);
+                hash = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16);
+            } catch {}
+        }
+        const sysMatch = hash ? sysByHash.get(hash) : null;
+        if (!sysMatch) continue;
+        oldVaultFiles.add(resolved);
+        fc.file_path = sysMatch.filePath;
+        fc.sourcePath = sysMatch.filePath;
+        fc.inPlaceLinked = true;
+        fam.isSystemInstalled = true;
+        if (!fam.systemOrigin) fam.systemOrigin = sysMatch.origin;
+        relocatedFacesCount++;
+    }
+
+    const stillReferenced = new Set();
+    for (const fam of db.families || []) {
+        for (const fc of fam.faces || []) {
+            if (fc.file_path) stillReferenced.add(path.resolve(String(fc.file_path)).toLowerCase());
+        }
+    }
+
+    let deletedVaultFilesCount = 0;
+    const dirsToPrune = new Set();
+    for (const oldPath of oldVaultFiles) {
+        if (stillReferenced.has(oldPath.toLowerCase())) continue;
+        if (path.resolve(oldPath).toLowerCase().startsWith(vaultFontsNorm + path.sep) && fs.existsSync(oldPath)) {
+            try {
+                fs.unlinkSync(oldPath);
+                deletedVaultFilesCount++;
+                dirsToPrune.add(path.dirname(oldPath));
+            } catch {}
+        }
+    }
+    for (const d of dirsToPrune) {
+        try {
+            if (path.resolve(d).toLowerCase() !== vaultFontsNorm && fs.existsSync(d) && fs.readdirSync(d).length === 0) {
+                fs.rmdirSync(d);
+            }
+        } catch {}
+    }
+
+    db.systemCopiesRelocatedAt = new Date().toISOString();
+    if (!existingDb && (relocatedFacesCount > 0 || deletedVaultFilesCount > 0)) {
+        saveVaultDb(db);
+    } else if (!existingDb) {
+        saveVaultDb(db);
+    }
+    return { ok: true, relocatedFacesCount, deletedVaultFilesCount };
+}
+
 /**
  * Scans Windows System Fonts, User Fonts, and Adobe CoreSync LiveType fonts
  * and indexes Arabic and English/Latin fonts (excluding symbol/icon/emoji packs).
  */
 function scanSystemArabicFonts(onProgress = null) {
     const db = loadVaultDb();
+    const relocateRes = relocateSystemFontCopiesFromVault(db);
     const existingByHash = new Map();
     const existingPathToFam = new Map();
 
@@ -1953,7 +2235,7 @@ function scanSystemArabicFonts(onProgress = null) {
     db.systemAllScriptsScannedAt = db.systemScannedAt;
     db.iconsCategorizedAt = db.systemScannedAt;
     categorizeIconFontsInDb(db);
-    if (markedExisting > 0 || newItems.length === 0) {
+    if (relocateRes.relocatedFacesCount > 0 || markedExisting > 0 || newItems.length === 0) {
         saveVaultDb(db);
     }
 
@@ -2297,7 +2579,8 @@ function commitSingleFontImport(payload) {
         }
     }
 
-    if (linkInPlace) {
+    const useLinkInPlace = Boolean(linkInPlace || isSystemOrInstalledFontPath(resolvedSrc));
+    if (useLinkInPlace) {
         parsed.installedPath = resolvedSrc;
     } else {
         const famDir = path.join(paths.VAULT_FONTS_DIR, slugify(targetFamily));
@@ -2311,6 +2594,9 @@ function commitSingleFontImport(payload) {
     }
     parsed.sourcePath = resolvedSrc;
     parsed.sourceFileName = path.basename(resolvedSrc);
+    if (isSystemOrInstalledFontPath(resolvedSrc)) {
+        parsed.isSystemInstalled = true;
+    }
 
     const thumbs = [];
     const posterSources = {};
@@ -2336,8 +2622,9 @@ function commitSingleFontImport(payload) {
         posterPath: thumbs[0] || "",
         thumbnails: thumbs,
         posterSources,
-        linkInPlace: Boolean(linkInPlace),
-        source: "local",
+        linkInPlace: Boolean(useLinkInPlace),
+        isSystemInstalled: isSystemOrInstalledFontPath(resolvedSrc),
+        source: isSystemOrInstalledFontPath(resolvedSrc) ? "system" : "local",
         sourceArchiveName: parsed.sourceFileName,
         skipPosterDedup: true,
     };
@@ -2415,7 +2702,11 @@ module.exports = {
     updateVisualMetricsBatch,
     fetchWebThumbnailsForFamily,
     batchFetchMissingWebThumbnails,
+    cancelBatchWebFetch,
     scanSystemArabicFonts,
+    relocateSystemFontCopiesFromVault,
+    extractMissingVariableAxesInDb,
+    isSystemOrInstalledFontPath,
     changeRootDirectory,
     removeThumbnailFromFamily,
     saveManualFamilyOverride,

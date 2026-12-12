@@ -18,7 +18,7 @@
     <meta charset="UTF-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; font-src 'self' file: data:; script-src 'self' 'unsafe-inline';" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Arabic Font Vault v6.4.5 — Adobe Fonts &amp; MyFonts Specimen Browser</title>
+    <title>Arabic Font Vault v6.5 — Adobe Fonts &amp; MyFonts Specimen Browser</title>
     <style id="vault-font-faces"></style>
     <link rel="stylesheet" href="./styles.css" />
 </head>
@@ -31,7 +31,7 @@
                 <div class="brand-text">
                     <div class="brand-title-row">
                         <span class="brand-title">Arabic Font Vault</span>
-                        <span class="version-badge">v6.4.5</span>
+                        <span class="version-badge">v6.5</span>
                     </div>
                     <span class="brand-sub">Arabic Typography &amp; Adobe Creative Cloud</span>
                 </div>
@@ -678,6 +678,18 @@
                         </div>
                     </div>
 
+                    <!-- Variable Font Axes Sliders (shown when font has OpenType fvar axes) -->
+                    <div id="drawer-variable-axes" class="drawer-var-axes hidden">
+                        <div class="var-axes-header">
+                            <span class="section-label">Variable Font Axes</span>
+                            <div style="display:flex;gap:6px;align-items:center;">
+                                <select id="var-axes-instance-select" class="hidden" title="Named Variable Instances" style="height:26px;font-size:11px;border-radius:6px;border:1px solid var(--border-strong);background:var(--bg-panel);color:var(--text-main);padding:0 6px;"></select>
+                                <button id="btn-var-axes-reset" class="btn-outline btn-xs" type="button">Reset</button>
+                            </div>
+                        </div>
+                        <div id="var-axes-list" class="var-axes-list"></div>
+                    </div>
+
                     <div class="drawer-section">
                         <div class="section-header-row">
                             <span class="section-label">Typeface Styles</span>
@@ -967,7 +979,7 @@
                 <div class="setting-row">
                     <div>
                         <div class="setting-title">Software Updates</div>
-                        <div id="settings-update-status" class="setting-desc">Current version: v6.4.5</div>
+                        <div id="settings-update-status" class="setting-desc">Current version: v6.5</div>
                     </div>
                     <div style="display:flex;gap:8px;align-items:center;">
                         <button id="btn-check-updates" class="btn-outline">Check Now</button>

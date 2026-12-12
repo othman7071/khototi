@@ -1078,10 +1078,14 @@ body.light-theme .cap-check.mf-check input[type="checkbox"] {
     border-color: #C4C9D2;
     background: #FFFFFF;
 }
+:root[data-theme="light"] .cap-check.mf-check input[type="checkbox"]:checked,
+body.light-theme .cap-check.mf-check input[type="checkbox"]:checked,
 .cap-check.mf-check input[type="checkbox"]:checked {
     background: var(--accent-btn);
     border-color: var(--accent-btn);
 }
+:root[data-theme="light"] .cap-check.mf-check input[type="checkbox"]:checked::before,
+body.light-theme .cap-check.mf-check input[type="checkbox"]:checked::before,
 .cap-check.mf-check input[type="checkbox"]:checked::before {
     content: "";
     width: 9px;
@@ -2793,4 +2797,48 @@ body.light-theme .cap-check.mf-check input[type="checkbox"] {
     border: none;
     border-top: 1px solid var(--border);
     margin: 4px 2px;
+}
+
+/* Variable Font Axes Controls in Drawer */
+.drawer-var-axes {
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.var-axes-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.var-axes-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+.var-axis-row {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.var-axis-label-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--text-muted);
+}
+.var-axis-val {
+    font-family: Consolas, monospace;
+    font-size: 11px;
+    color: var(--text-main);
+    font-weight: 600;
+}
+.var-axis-slider {
+    width: 100%;
+    accent-color: var(--neutral-fill);
 }

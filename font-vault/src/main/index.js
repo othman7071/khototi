@@ -13,7 +13,10 @@ const {
     updateVisualMetricsBatch,
     fetchWebThumbnailsForFamily,
     batchFetchMissingWebThumbnails,
+    cancelBatchWebFetch,
     scanSystemArabicFonts,
+    relocateSystemFontCopiesFromVault,
+    extractMissingVariableAxesInDb,
     changeRootDirectory,
     removeThumbnailFromFamily,
     saveManualFamilyOverride,
@@ -162,7 +165,7 @@ function createWindow(forceShow = null) {
         show: false,
         backgroundColor: cfg.lightTheme ? "#FFFFFF" : "#121214",
         icon: iconPath || undefined,
-        title: "Arabic Font Vault v6.4.5 — Adobe Fonts & MyFonts Specimen Browser",
+        title: "Arabic Font Vault v6.5 — Adobe Fonts & MyFonts Specimen Browser",
         autoHideMenuBar: true,
         webPreferences: {
             preload: path.join(__dirname, "preload.js"),
@@ -380,9 +383,30 @@ function createWindow(forceShow = null) {
                             const drawerMoreBtnExists = Boolean(document.getElementById("btn-drawer-more"));
                             const dedupPhotosBtnExists = Boolean(document.getElementById("btn-dedup-photos"));
                             const hasDedupPhotosBridge = typeof window.fontVault.deduplicatePhotos === "function";
+                            const hasCancelWebFetch = typeof window.fontVault.cancelWebFetch === "function";
 
                             const startedLight = document.body.classList.contains("light-theme");
                             if (!startedLight) document.getElementById("btn-surface-toggle").click();
+                            const capVar = document.getElementById("cap-variable");
+                            const capAcc = document.getElementById("acc-capabilities");
+                            if (capAcc) capAcc.open = true;
+                            const uncheckedCbBg = capVar ? getComputedStyle(capVar).backgroundColor : null;
+                            if (capVar) capVar.click();
+                            await new Promise((r) => setTimeout(r, 150));
+                            const checkedCbBg = capVar ? getComputedStyle(capVar).backgroundColor : null;
+                            const varCard = document.querySelector(".font-card");
+                            let varAxesVisible = false;
+                            let varSliderCount = 0;
+                            if (varCard) {
+                                varCard.click();
+                                await new Promise((r) => setTimeout(r, 650));
+                                const axesPanel = document.getElementById("drawer-variable-axes");
+                                varAxesVisible = axesPanel ? !axesPanel.classList.contains("hidden") : false;
+                                varSliderCount = document.querySelectorAll("#var-axes-list .var-axis-slider").length;
+                                document.getElementById("btn-close-drawer").click();
+                            }
+                            if (capVar && capVar.checked) capVar.click();
+                            if (capAcc) capAcc.open = false;
                             const lightSidebarBg = getComputedStyle(document.getElementById("sidebar")).backgroundColor;
                             document.getElementById("btn-surface-toggle").click();
                             const darkSidebarBg = getComputedStyle(document.getElementById("sidebar")).backgroundColor;
@@ -481,6 +505,11 @@ function createWindow(forceShow = null) {
                                 drawerMoreBtnExists,
                                 dedupPhotosBtnExists,
                                 hasDedupPhotosBridge,
+                                hasCancelWebFetch,
+                                uncheckedCbBg,
+                                checkedCbBg,
+                                varAxesVisible,
+                                varSliderCount,
                             };
                         })();
                     `);
@@ -518,6 +547,20 @@ app.whenReady().then(async () => {
                     const dedupRes = deduplicateLibrary();
                     if (dedupRes && (dedupRes.removedFacesCount > 0 || dedupRes.removedFamiliesCount > 0)) {
                         emitToRenderer("vault-updated-batch", { dedup: dedupRes });
+                    }
+                }
+                if (!db.systemCopiesRelocatedAt) {
+                    const reloc = relocateSystemFontCopiesFromVault(db);
+                    if (reloc && reloc.relocatedFacesCount > 0) {
+                        saveVaultDb(db);
+                        emitToRenderer("vault-updated-batch", { relocatedSystemCopies: reloc });
+                    }
+                }
+                if (!db.variableAxesExtractedAt) {
+                    const vRes = extractMissingVariableAxesInDb(db);
+                    saveVaultDb(db);
+                    if (vRes && vRes.updatedCount > 0) {
+                        emitToRenderer("vault-updated-batch", { variableAxes: vRes });
                     }
                 }
                 if (!db.systemScannedAt || !db.systemAllScriptsScannedAt || !db.iconsCategorizedAt) {
@@ -853,6 +896,14 @@ ipcMain.handle("vault:batch-fetch-web", async () => {
     return await batchFetchMissingWebThumbnails((prog) => {
         emitToRenderer("web-fetch-progress", prog);
     });
+});
+
+ipcMain.handle("vault:cancel-web-fetch", async () => {
+    return cancelBatchWebFetch();
+});
+
+ipcMain.handle("vault:relocate-system-copies", async () => {
+    return relocateSystemFontCopiesFromVault();
 });
 
 ipcMain.handle("vault:set-app-mode", async (_ev, mode) => {

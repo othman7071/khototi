@@ -339,6 +339,10 @@
     const drawerTesterText = $("drawer-tester-text");
     const drawerSizeSlider = $("drawer-size-slider");
     const drawerSizeVal = $("drawer-size-val");
+    const drawerVariableAxes = $("drawer-variable-axes");
+    const varAxesInstanceSelect = $("var-axes-instance-select");
+    const btnVarAxesReset = $("btn-var-axes-reset");
+    const varAxesList = $("var-axes-list");
     const drawerWeightsList = $("drawer-weights-list");
     const drawerGlyphStatus = $("drawer-glyph-status");
     const drawerGlyphFaceTabs = $("drawer-glyph-face-tabs");
@@ -465,15 +469,20 @@
         if (ev.target === lightboxBackdrop) lightboxBackdrop.classList.add("hidden");
     });
 
-    function ensureFontFaceLoaded(face, familyName) {
+    function ensureFontFaceLoaded(face, familyName, opts = {}) {
         const psKey = (face?.ps || familyName || "font").replace(/[^a-zA-Z0-9_-]/g, "_");
+        const isVar = Boolean(opts?.isVariable || face?.variableAxes?.length > 0);
         const alias = `VaultFace_${psKey}`;
-        if (state.registeredFonts.has(alias)) return alias;
+        if (!state.registeredVariableFonts) state.registeredVariableFonts = new Set();
+        const needsVarUpgrade = isVar && !state.registeredVariableFonts.has(alias);
+        if (state.registeredFonts.has(alias) && !needsVarUpgrade) return alias;
         state.registeredFonts.add(alias);
+        if (isVar) state.registeredVariableFonts.add(alias);
 
         if (face?.file_path) {
             const url = toFileUrl(face.file_path);
-            const rule = `@font-face { font-family: "${alias}"; src: url("${url}"); font-display: swap; }\n`;
+            const extraVar = isVar ? " font-weight: 100 900; font-stretch: 50% 200%;" : "";
+            const rule = `@font-face { font-family: "${alias}"; src: url("${url}");${extraVar} font-display: swap; }\n`;
             fontFacesEl.appendChild(document.createTextNode(rule));
         }
         return alias;
@@ -635,7 +644,7 @@
         const customTxt = compareTesterText.value || state.testerText;
         for (const fam of pinnedFams) {
             const { face } = getDisplayFace(fam);
-            const alias = ensureFontFaceLoaded(face, fam.family);
+            const alias = ensureFontFaceLoaded(face, fam.family, { isVariable: Boolean(fam.capabilities?.isVariable || fam.variableAxes?.length) });
             const active = isFamilyActivated(fam);
             const sample = getSampleForFont(fam, customTxt);
             const isRtl = hasArabicChars(sample);
@@ -1204,7 +1213,7 @@
 
     function buildGridCardElement(fam) {
         const { face: primary, styleBadge } = getDisplayFace(fam);
-        const alias = ensureFontFaceLoaded(primary, fam.family);
+        const alias = ensureFontFaceLoaded(primary, fam.family, { isVariable: Boolean(fam.capabilities?.isVariable || fam.variableAxes?.length) });
         const activated = isFamilyActivated(fam);
         const sample = getSampleForFont(fam, state.testerText);
         const isRtl = hasArabicChars(sample);
@@ -1377,7 +1386,7 @@
 
     function buildTesterRowElement(fam) {
         const { face: primary, styleBadge } = getDisplayFace(fam);
-        const alias = ensureFontFaceLoaded(primary, fam.family);
+        const alias = ensureFontFaceLoaded(primary, fam.family, { isVariable: Boolean(fam.capabilities?.isVariable || fam.variableAxes?.length) });
         const activated = isFamilyActivated(fam);
         const sample = getSampleForFont(fam, state.testerText);
         const isRtl = hasArabicChars(sample);
@@ -1477,7 +1486,7 @@
     function buildGalleryCardElement(fam) {
         const thumbs = getFamilyThumbnails(fam);
         const { face: primary } = getDisplayFace(fam);
-        const alias = ensureFontFaceLoaded(primary, fam.family);
+        const alias = ensureFontFaceLoaded(primary, fam.family, { isVariable: Boolean(fam.capabilities?.isVariable || fam.variableAxes?.length) });
         const activated = isFamilyActivated(fam);
         const sample = getSampleForFont(fam, state.testerText);
         const isRtl = hasArabicChars(sample);
@@ -1689,9 +1698,146 @@
         }
     }
 
+    let activeDrawerAxes = [];
+    let activeDrawerAxisValues = {};
+    let activeDrawerInstances = [];
+
+    function applyDrawerVariationSettings() {
+        const pairs = Object.entries(activeDrawerAxisValues)
+            .filter(([, val]) => Number.isFinite(Number(val)))
+            .map(([tag, val]) => `"${tag}" ${val}`);
+        const cssVal = pairs.length > 0 ? pairs.join(", ") : "normal";
+        drawerWeightsList?.querySelectorAll(".weight-specimen").forEach((spec) => {
+            spec.style.fontVariationSettings = cssVal;
+        });
+    }
+
+    function renderDrawerVariableAxes(axes = [], instances = []) {
+        if (!drawerVariableAxes || !varAxesList) return;
+        activeDrawerAxes = Array.isArray(axes) ? axes : [];
+        activeDrawerInstances = Array.isArray(instances) ? instances : [];
+        activeDrawerAxisValues = {};
+        varAxesList.innerHTML = "";
+
+        if (activeDrawerAxes.length === 0) {
+            drawerVariableAxes.classList.add("hidden");
+            if (varAxesInstanceSelect) varAxesInstanceSelect.classList.add("hidden");
+            applyDrawerVariationSettings();
+            return;
+        }
+
+        drawerVariableAxes.classList.remove("hidden");
+        for (const ax of activeDrawerAxes) {
+            activeDrawerAxisValues[ax.tag] = Number(ax.defaultValue ?? ax.minValue ?? 400);
+        }
+
+        if (varAxesInstanceSelect) {
+            varAxesInstanceSelect.innerHTML = "";
+            if (activeDrawerInstances.length > 0) {
+                const defOpt = document.createElement("option");
+                defOpt.value = "";
+                defOpt.textContent = "Named Instances…";
+                varAxesInstanceSelect.appendChild(defOpt);
+                activeDrawerInstances.forEach((inst, idx) => {
+                    const opt = document.createElement("option");
+                    opt.value = String(idx);
+                    opt.textContent = inst.name || `Instance ${idx + 1}`;
+                    varAxesInstanceSelect.appendChild(opt);
+                });
+                varAxesInstanceSelect.classList.remove("hidden");
+            } else {
+                varAxesInstanceSelect.classList.add("hidden");
+            }
+        }
+
+        const sliderInputs = new Map();
+        const valueReadouts = new Map();
+
+        for (const ax of activeDrawerAxes) {
+            const row = document.createElement("div");
+            row.className = "var-axis-row";
+
+            const labelRow = document.createElement("div");
+            labelRow.className = "var-axis-label-row";
+            const nameSpan = document.createElement("span");
+            nameSpan.textContent = `${ax.name || ax.tag} (${ax.tag})`;
+            const valSpan = document.createElement("span");
+            valSpan.className = "var-axis-val";
+            const initVal = Number(ax.defaultValue ?? ax.minValue ?? 400);
+            valSpan.textContent = String(Math.round(initVal * 100) / 100);
+            labelRow.appendChild(nameSpan);
+            labelRow.appendChild(valSpan);
+
+            const slider = document.createElement("input");
+            slider.type = "range";
+            slider.className = "var-axis-slider";
+            slider.dataset.axis = ax.tag;
+            slider.min = String(ax.minValue);
+            slider.max = String(ax.maxValue);
+            const span = Math.abs(Number(ax.maxValue) - Number(ax.minValue));
+            const isSmallOrFloat =
+                span <= 10 ||
+                !Number.isInteger(ax.minValue) ||
+                !Number.isInteger(ax.maxValue) ||
+                !Number.isInteger(ax.defaultValue);
+            slider.step = isSmallOrFloat ? "0.1" : "1";
+            slider.value = String(initVal);
+
+            slider.addEventListener("input", () => {
+                const v = Number(slider.value);
+                activeDrawerAxisValues[ax.tag] = v;
+                valSpan.textContent = String(Math.round(v * 100) / 100);
+                if (varAxesInstanceSelect) varAxesInstanceSelect.value = "";
+                applyDrawerVariationSettings();
+            });
+
+            sliderInputs.set(ax.tag, slider);
+            valueReadouts.set(ax.tag, valSpan);
+            row.appendChild(labelRow);
+            row.appendChild(slider);
+            varAxesList.appendChild(row);
+        }
+
+        if (varAxesInstanceSelect) {
+            varAxesInstanceSelect.onchange = () => {
+                const idx = varAxesInstanceSelect.value;
+                if (idx === "") return;
+                const inst = activeDrawerInstances[Number(idx)];
+                if (!inst || !inst.coordinates) return;
+                for (const [tag, coordVal] of Object.entries(inst.coordinates)) {
+                    activeDrawerAxisValues[tag] = coordVal;
+                    const s = sliderInputs.get(tag);
+                    const r = valueReadouts.get(tag);
+                    if (s) s.value = String(coordVal);
+                    if (r) r.textContent = String(Math.round(Number(coordVal) * 100) / 100);
+                }
+                applyDrawerVariationSettings();
+            };
+        }
+
+        if (btnVarAxesReset) {
+            btnVarAxesReset.onclick = () => {
+                for (const ax of activeDrawerAxes) {
+                    const defVal = Number(ax.defaultValue ?? ax.minValue ?? 400);
+                    activeDrawerAxisValues[ax.tag] = defVal;
+                    const s = sliderInputs.get(ax.tag);
+                    const r = valueReadouts.get(ax.tag);
+                    if (s) s.value = String(defVal);
+                    if (r) r.textContent = String(Math.round(defVal * 100) / 100);
+                }
+                if (varAxesInstanceSelect) varAxesInstanceSelect.value = "";
+                applyDrawerVariationSettings();
+            };
+        }
+
+        applyDrawerVariationSettings();
+    }
+
     async function loadDrawerGlyphsForFace(face, fam) {
         const reqId = ++drawerGlyphRequestId;
-        const primaryAlias = ensureFontFaceLoaded(face, fam.family);
+        const primaryAlias = ensureFontFaceLoaded(face, fam.family, {
+            isVariable: Boolean(fam.capabilities?.isVariable || fam.variableAxes?.length),
+        });
         drawerGlyphStatus.textContent = "Inspecting OpenType tables…";
         drawerGlyphsUnicode.innerHTML = "";
         drawerGlyphsFeatures.innerHTML = "";
@@ -1706,6 +1852,39 @@
             if (reqId !== drawerGlyphRequestId) return;
 
             if (res && res.ok) {
+                if (Array.isArray(res.variableAxes) && res.variableAxes.length > 0) {
+                    face.isVariable = true;
+                    face.variableAxes = res.variableAxes;
+                    if (!fam.variableAxes || fam.variableAxes.length === 0) {
+                        fam.variableAxes = res.variableAxes;
+                        fam.variableInstances = res.variableInstances || [];
+                        renderDrawerVariableAxes(fam.variableAxes, fam.variableInstances);
+                    }
+                } else if (fam.capabilities?.isVariable && (!fam.variableAxes || fam.variableAxes.length === 0) && Array.isArray(fam.faces) && fam.faces.length > 1) {
+                    // Mixed static + variable font family (e.g., VariableFont_wght.ttf + static Regular.ttf): find VF face
+                    const candidates = [
+                        ...fam.faces.filter((fc) => fc !== face && /variable|\bvf\b|\bvar\b/i.test(`${fc.file_path || ""} ${fc.style || ""} ${fc.ps || ""}`)),
+                        ...fam.faces.filter((fc) => fc !== face),
+                    ];
+                    for (const cand of candidates) {
+                        if (!cand?.file_path) continue;
+                        let vfRes = GLYPH_INSPECT_CACHE.get(cand.file_path);
+                        if (!vfRes) {
+                            vfRes = await window.fontVault.inspectGlyphs(cand.file_path);
+                            if (vfRes && vfRes.ok) GLYPH_INSPECT_CACHE.set(cand.file_path, vfRes);
+                        }
+                        if (reqId !== drawerGlyphRequestId) return;
+                        if (vfRes?.ok && Array.isArray(vfRes.variableAxes) && vfRes.variableAxes.length > 0) {
+                            cand.isVariable = true;
+                            cand.variableAxes = vfRes.variableAxes;
+                            fam.variableAxes = vfRes.variableAxes;
+                            fam.variableInstances = vfRes.variableInstances || [];
+                            ensureFontFaceLoaded(cand, fam.family, { isVariable: true });
+                            renderDrawerVariableAxes(fam.variableAxes, fam.variableInstances);
+                            break;
+                        }
+                    }
+                }
                 const uList = res.unicodeGlyphs || [];
                 const fList = res.featureGlyphs || [];
                 glyphUnicodeCount.textContent = res.unicodeTotal > uList.length
@@ -2002,9 +2181,10 @@
         drawerWeightsList.innerHTML = "";
         const sample = getSampleForFont(fam, state.testerText);
         const isRtl = hasArabicChars(sample);
+        const isVarFam = Boolean(fam.capabilities?.isVariable || (fam.variableAxes && fam.variableAxes.length > 0));
 
         for (const face of fam.faces || []) {
-            const alias = ensureFontFaceLoaded(face, fam.family);
+            const alias = ensureFontFaceLoaded(face, fam.family, { isVariable: isVarFam });
             const faceActive = isFaceActivated(fam, face.ps);
 
             const item = document.createElement("div");
@@ -2014,7 +2194,8 @@
             top.className = "weight-item-top";
 
             const info = document.createElement("div");
-            info.innerHTML = `<div class="weight-title">${face.style || "Regular"}</div><div class="weight-ps dev-only">${face.ps}</div>`;
+            const isVarStyle = Boolean(face.isVariable || face.variableAxes?.length > 0 || (isVarFam && /variable|\bvf\b|\bvar\b/i.test(`${face.file_path || ""} ${face.style || ""} ${face.ps || ""}`)));
+            info.innerHTML = `<div class="weight-title">${face.style || "Regular"}${isVarStyle ? ' <span class="badge-pill" style="font-size:9.5px;padding:1px 6px;margin-left:5px;">Variable</span>' : ""}</div><div class="weight-ps dev-only">${face.ps}</div>`;
 
             const btn = document.createElement("button");
             btn.className = "btn-activate" + (faceActive ? " is-active" : "");
@@ -2035,6 +2216,8 @@
             item.appendChild(spec);
             drawerWeightsList.appendChild(item);
         }
+
+        renderDrawerVariableAxes(fam.variableAxes || [], fam.variableInstances || []);
 
         // OpenType Feature Glyphs & Character Glyph Map (with weight/style tabs)
         const faces = fam.faces || [];
@@ -2146,7 +2329,13 @@
             if (res && res.ok) {
                 state.families = res.families || state.families;
                 renderMainViewport();
-                showToast(`Web lookup complete: ${res.verifiedCount} verified out of ${res.checked} missing local thumbnails ✓`, "success");
+                if (res.cancelled) {
+                    showToast(`Web lookup stopped (${res.verifiedCount} verified out of ${res.checked} checked)`, "info");
+                } else if (res.total === 0) {
+                    showToast("All fonts already have thumbnails or were previously checked ✓", "info");
+                } else {
+                    showToast(`Web lookup complete: ${res.verifiedCount} verified out of ${res.checked} missing thumbnails ✓`, "success");
+                }
             }
         } finally {
             syncBanner.classList.add("hidden");
@@ -2453,7 +2642,7 @@
     function applyUpdateStatusUI(info) {
         if (!settingsUpdateStatus) return;
         if (!info) {
-            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v6.4.5).";
+            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v6.5).";
             if (btnInstallUpdate) btnInstallUpdate.classList.add("hidden");
             return;
         }
@@ -2756,7 +2945,11 @@
     btnTgConnectOnly.addEventListener("click", () => handleConnectChannel(false));
     btnTgConnectAndSync.addEventListener("click", () => handleConnectChannel(true));
     btnSyncHistory.addEventListener("click", () => window.fontVault.tgSyncHistory({ maxMessages: 400 }));
-    btnCancelSync.addEventListener("click", () => window.fontVault.tgCancelSync());
+    btnCancelSync.addEventListener("click", () => {
+        syncBannerText.textContent = "Stopping…";
+        if (window.fontVault.tgCancelSync) window.fontVault.tgCancelSync();
+        if (window.fontVault.cancelWebFetch) window.fontVault.cancelWebFetch();
+    });
 
     // -----------------------------------------------------------------
     // IMPORTS, RESCAN & RE-ANALYZE
@@ -2878,7 +3071,7 @@
         }
         applySfTagMode("auto");
         updateSfPosterUI(optionalPosterPath || "");
-        sfLinkInPlace.checked = Boolean(state.savedConfigHint?.settings?.linkImportedFoldersInPlace === true);
+        sfLinkInPlace.checked = state.savedConfigHint?.settings?.linkImportedFoldersInPlace !== false;
         sfActivateNow.checked = false;
 
         singleFontModal.classList.remove("hidden");
@@ -3362,6 +3555,11 @@
         if (prog.total > 0) syncProgressFill.style.width = `${Math.round((prog.processed / prog.total) * 100)}%`;
     });
     window.fontVault.on("web-fetch-progress", (prog) => {
+        if (prog.phase === "complete" || prog.cancelled) {
+            syncBanner.classList.add("hidden");
+            if (btnBatchWebThumbs) btnBatchWebThumbs.disabled = false;
+            return;
+        }
         syncBanner.classList.remove("hidden");
         syncBannerText.textContent = `Web Lookup ${prog.checked}/${prog.total}: ${prog.current} (${prog.verifiedCount} verified)…`;
         if (prog.total > 0) syncProgressFill.style.width = `${Math.round((prog.checked / prog.total) * 100)}%`;
