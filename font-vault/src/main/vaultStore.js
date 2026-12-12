@@ -16,6 +16,7 @@ const {
     copyPosterToVault,
 } = require("./telegramExportParser");
 const { findVerifiedWebThumbnails } = require("./webThumbnailService");
+const { deduplicateFamilyThumbnails, deduplicateDatabasePhotos } = require("./photoDeduplicator");
 
 function slugify(name) {
     return (
@@ -980,6 +981,7 @@ function applyParsedFontToDb(db, item, meta = {}, ctx = null, nowIso = new Date(
             const mergedThumbs = Array.from(new Set([...filteredIncoming, ...existingValid]));
             famDoc.thumbnails = mergedThumbs;
             famDoc.posterPath = mergedThumbs[0] || "";
+            deduplicateFamilyThumbnails(famDoc);
         }
         if (meta.posterSources && Object.keys(meta.posterSources).length > 0) {
             famDoc.posterSources = { ...(famDoc.posterSources || {}), ...meta.posterSources };
@@ -1608,12 +1610,15 @@ async function rescanAndMatchPhotos(extraDirs = [], onProgress = null) {
     const categorizedIcons = categorizeIconFontsInDb(db);
     const dedupFonts = deduplicateVaultFonts(db);
     const deduplicatedCount = deduplicatePackPosters(db);
+    const photoDedup = deduplicateDatabasePhotos(db, paths.VAULT_DATA_DIR);
+    db.photosDeduplicatedAt = new Date().toISOString();
     saveVaultDb(db);
     return {
         ok: true,
         clearedBroken,
         matchedCount,
         deduplicatedCount,
+        removedDuplicatePhotos: photoDedup.removedCount,
         removedDuplicateFaces: dedupFonts.removedFacesCount,
         removedDuplicateFamilies: dedupFonts.removedFamiliesCount,
         removedIconsCount: 0,
@@ -2384,6 +2389,20 @@ function deduplicateLibrary() {
     };
 }
 
+function deduplicateLibraryPhotos() {
+    const db = loadVaultDb();
+    const packDedup = deduplicatePackPosters(db);
+    const photoDedup = deduplicateDatabasePhotos(db, paths.VAULT_DATA_DIR);
+    db.photosDeduplicatedAt = new Date().toISOString();
+    saveVaultDb(db);
+    return {
+        ok: true,
+        ...photoDedup,
+        packDedupCount: packDedup,
+        families: db.families,
+    };
+}
+
 module.exports = {
     loadConfig,
     saveConfig,
@@ -2412,4 +2431,5 @@ module.exports = {
     collectFilesRecursive,
     deduplicateVaultFonts,
     deduplicateLibrary,
+    deduplicateLibraryPhotos,
 };

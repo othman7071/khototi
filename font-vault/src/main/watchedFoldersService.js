@@ -16,6 +16,7 @@ const {
 } = require("./vaultStore");
 const { extractFontArchiveWithMedia } = require("./archiveExtractor");
 const { findLocalPostersForFont, copyPosterToVault } = require("./telegramExportParser");
+const { deduplicateDatabasePhotos } = require("./photoDeduplicator");
 const { deactivateFontFaces } = require("./adobeBridge");
 
 const FONT_EXTS = new Set([".ttf", ".otf"]);
@@ -428,6 +429,9 @@ async function syncWatchedFolder(folderPath, opts = {}) {
 
             deduplicateVaultFonts(db);
             deduplicatePackPosters(db);
+            if (addedPhotosCount > 0 || addedFontsCount > 0) {
+                deduplicateDatabasePhotos(db, paths.VAULT_DATA_DIR);
+            }
             saveVaultDb(db);
         } finally {
             for (const td of tempDirs) {

@@ -21,6 +21,7 @@ const {
     previewSingleFontFile,
     commitSingleFontImport,
     deduplicateLibrary,
+    deduplicateLibraryPhotos,
 } = require("./vaultStore");
 const { inspectFontGlyphs } = require("./fontParser");
 const {
@@ -161,7 +162,7 @@ function createWindow(forceShow = null) {
         show: false,
         backgroundColor: cfg.lightTheme ? "#FFFFFF" : "#121214",
         icon: iconPath || undefined,
-        title: "Arabic Font Vault v6.4 — Adobe Fonts & MyFonts Specimen Browser",
+        title: "Arabic Font Vault v6.4.5 — Adobe Fonts & MyFonts Specimen Browser",
         autoHideMenuBar: true,
         webPreferences: {
             preload: path.join(__dirname, "preload.js"),
@@ -377,6 +378,8 @@ function createWindow(forceShow = null) {
                             const compareModalExists = Boolean(document.getElementById("compare-modal-backdrop"));
                             const welcomeCardsCount = document.querySelectorAll(".welcome-step-card").length;
                             const drawerMoreBtnExists = Boolean(document.getElementById("btn-drawer-more"));
+                            const dedupPhotosBtnExists = Boolean(document.getElementById("btn-dedup-photos"));
+                            const hasDedupPhotosBridge = typeof window.fontVault.deduplicatePhotos === "function";
 
                             const startedLight = document.body.classList.contains("light-theme");
                             if (!startedLight) document.getElementById("btn-surface-toggle").click();
@@ -476,6 +479,8 @@ function createWindow(forceShow = null) {
                                 compareModalExists,
                                 welcomeCardsCount,
                                 drawerMoreBtnExists,
+                                dedupPhotosBtnExists,
+                                hasDedupPhotosBridge,
                             };
                         })();
                     `);
@@ -520,6 +525,16 @@ app.whenReady().then(async () => {
                     if (sysRes && (sysRes.newFamiliesCount > 0 || sysRes.markedExisting > 0 || db.families.some((f) => f.isIconFont))) {
                         emitToRenderer("vault-updated-batch", { systemScan: sysRes });
                     }
+                }
+                if (!db.photosDeduplicatedAt) {
+                    setTimeout(() => {
+                        try {
+                            const photoRes = deduplicateLibraryPhotos();
+                            if (photoRes && photoRes.removedCount > 0) {
+                                emitToRenderer("vault-updated-batch", { photoDedup: photoRes });
+                            }
+                        } catch {}
+                    }, 1800);
                 }
             } catch {}
             // Start live fs.watch + run fast incremental delta check on linked watch folders
@@ -883,6 +898,10 @@ ipcMain.handle("vault:scan-system-fonts", async () => {
 
 ipcMain.handle("vault:deduplicate-fonts", async () => {
     return deduplicateLibrary();
+});
+
+ipcMain.handle("vault:deduplicate-photos", async () => {
+    return deduplicateLibraryPhotos();
 });
 
 ipcMain.handle("vault:get-root-config", async () => {

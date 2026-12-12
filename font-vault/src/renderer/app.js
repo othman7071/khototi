@@ -224,6 +224,7 @@
     const btnBatchWebThumbs = $("btn-batch-web-thumbs");
     const btnReanalyzeLib = $("btn-reanalyze-lib");
     const btnDedupFonts = $("btn-dedup-fonts");
+    const btnDedupPhotos = $("btn-dedup-photos");
     const btnOpenCache = $("btn-open-cache");
     const btnGrantCommon = $("btn-grant-common");
     const devStatsReadout = $("dev-stats-readout");
@@ -2452,7 +2453,7 @@
     function applyUpdateStatusUI(info) {
         if (!settingsUpdateStatus) return;
         if (!info) {
-            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v6.4.0).";
+            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v6.4.5).";
             if (btnInstallUpdate) btnInstallUpdate.classList.add("hidden");
             return;
         }
@@ -3068,6 +3069,31 @@
             btnDedupFonts.disabled = false;
         }
     });
+
+    if (btnDedupPhotos) {
+        btnDedupPhotos.addEventListener("click", async () => {
+            btnDedupPhotos.disabled = true;
+            showToast("Scanning thumbnails for exact & visually identical duplicate photos…");
+            try {
+                const res = await window.fontVault.deduplicatePhotos();
+                if (res && res.ok) {
+                    state.families = res.families || state.families;
+                    renderMainViewport();
+                    if (state.selectedFamilyId) openDetailDrawer(state.selectedFamilyId);
+                    showToast(
+                        res.removedCount > 0
+                            ? `Removed ${res.removedCount} duplicate photos across ${res.touchedFamilies} families (${res.deletedOrphanFiles} cache files freed) ✓`
+                            : "No duplicate photos found — all posters are unique ✓",
+                        "success"
+                    );
+                }
+            } catch (err) {
+                showToast(`Photo deduplication failed: ${err.message}`, "error");
+            } finally {
+                btnDedupPhotos.disabled = false;
+            }
+        });
+    }
 
     // -----------------------------------------------------------------
     // VIEW SWITCHER, SPECIMEN CONTROLS & SIDEBAR LISTENERS

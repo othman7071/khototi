@@ -8,7 +8,8 @@ Connect directly to Telegram via **MTProto (GramJS)** or import local font folde
 
 ## Features
 
-- **MyFonts & Adobe Fonts Inspired UI (`v6.4`):**
+- **MyFonts & Adobe Fonts Inspired UI (`v6.4.5`):**
+  - **Smart Duplicate Photo Detection & Cleanup:** Automatically detects and removes both byte-identical renamed copies and visually identical re-encoded/resized duplicate photos (JPG vs PNG, different compression or size) via two-stage `16×16` + `64×64` perceptual pixel verification, preserving the highest-resolution local copy and freeing orphaned cache files.
   - **Multi-Source Library Manager (`Sources`):** Connect multiple local/cloud folders (`multiSelections`, live `fs.watch`, fast size+mtimeMs delta sync, Reference-in-Place), multiple Telegram channels simultaneously, and Windows/Adobe CoreSync installed fonts in one place.
   - **Effortless Usability:** Guided 3-step Welcome Screen, Drag & Drop Single-Font Tagging Modal (Auto-Detect vs. Custom Tags), Right-Click Card Context Menu, Side-by-Side Font Compare Bar/Modal, Keyboard Navigation (`Ctrl+K`, `/`, Arrows, `Enter`, `Space`, `Esc`), Clickable Adobe Creative Cloud Guide Pill, Drawer `⋯` Actions in User Mode, and **English / العربية** UI switch.
   - **OpenType Feature Glyphs Inspector & Specimen Presets:** Vector SVG `<path>` rendering for unencoded GSUB alternates/swashes/ligatures (`Copy character` / `Copy SVG`), Google Fonts Arabic specimen default & presets, and Developer manual metadata override (`manualOverride` lock).

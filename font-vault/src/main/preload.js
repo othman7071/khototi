@@ -32,6 +32,7 @@ contextBridge.exposeInMainWorld("fontVault", {
         ipcRenderer.invoke("vault:remove-thumbnail", { familyId, thumbPath }),
     scanSystemFonts: () => ipcRenderer.invoke("vault:scan-system-fonts"),
     deduplicateFonts: () => ipcRenderer.invoke("vault:deduplicate-fonts"),
+    deduplicatePhotos: () => ipcRenderer.invoke("vault:deduplicate-photos"),
     getRootConfig: () => ipcRenderer.invoke("vault:get-root-config"),
     pickCustomRootFolder: () => ipcRenderer.invoke("vault:pick-custom-root"),
     changeRootFolder: (opts) => ipcRenderer.invoke("vault:change-root-folder", opts),
