@@ -425,13 +425,10 @@
                     <div class="specimen-bar-main">
                         <div class="sample-control-wrap">
                             <select id="sample-preset-select" title="Sample text presets">
-                                <option value="أبجد هوز حطي كلمن — تصميم موشن جرافيك ١٢٣">Headline (AR)</option>
-                                <option value="خطوط عربية احترافية للموشن جرافيك والتصميم الإعلاني ٢٠٢٦">Paragraph (AR)</option>
-                                <option value="٠١٢٣٤٥٦٧٨٩ · 0123456789">Numerals (١٢٣)</option>
-                                <option value="إبداع بصري · Creative Studio">Brand Name</option>
-                                <option value="The quick brown fox jumps over the lazy dog 0123">English (EN)</option>
+                                <option value="ولما كان تناسي حقوق الإنسان وازدراؤها قد أفضيا إلى أعمال همجية">Google Fonts Standard (AR)</option>
                             </select>
-                            <input id="tester-text" type="text" value="أبجد هوز حطي كلمن — تصميم موشن جرافيك ١٢٣" placeholder="Type custom sample text…" spellcheck="false" />
+                            <input id="tester-text" type="text" value="ولما كان تناسي حقوق الإنسان وازدراؤها قد أفضيا إلى أعمال همجية" placeholder="Type custom sample text…" spellcheck="false" />
+                            <button id="btn-save-phrase" class="btn-save-phrase" type="button" title="Save custom phrase to presets">+ Save Phrase</button>
                         </div>
 
                         <div class="inline-slider-group">
@@ -501,12 +498,20 @@
                 <div class="drawer-master-actions">
                     <button id="btn-drawer-activate-all" class="btn-primary flex-1">Activate Family</button>
                     <button id="btn-drawer-web-fetch" class="btn-outline dev-only" title="Find verified web specimen images">🔍 Find Web Images</button>
-                    <button id="btn-drawer-reveal" class="btn-outline dev-only" title="Show in Explorer">📁</button>
-                    <button id="btn-drawer-delete" class="btn-danger-ghost dev-only" title="Remove from Vault">🗑</button>
+                    <button id="btn-drawer-reveal" class="btn-outline dev-only" title="Open Source Folder in Explorer">📁 Folder</button>
+                    <button id="btn-drawer-delete" class="btn-danger-ghost dev-only" title="Delete Font from Vault">🗑 Delete Font</button>
+                </div>
+
+                <!-- Developer-Only Delete Confirmation Bar -->
+                <div id="drawer-delete-confirm" class="drawer-delete-confirm hidden dev-only">
+                    <span>Remove from vault, delete cached files &amp; deactivate in Adobe?</span>
+                    <div class="drawer-delete-actions">
+                        <button id="btn-drawer-confirm-delete" class="btn-danger-solid" type="button">Confirm Delete</button>
+                        <button id="btn-drawer-cancel-delete" class="btn-outline" type="button">Cancel</button>
+                    </div>
                 </div>
 
                 <div class="drawer-scroll">
-                    <!-- Interactive Specimen Controls inside Drawer -->
                     <div id="drawer-thumbs-wrap" class="drawer-thumbs-wrap hidden">
                         <div class="section-label">Showcase Posters</div>
                         <div id="drawer-thumbs-strip" class="drawer-thumbs-strip"></div>
@@ -519,10 +524,99 @@
                         <p id="drawer-caption-text"></p>
                     </div>
 
-                    <!-- Developer-Only Technical Metadata Inspector -->
+                    <!-- Developer-Only Manual Metadata Override & Technical Inspector -->
                     <div id="drawer-dev-meta" class="drawer-dev-meta dev-only">
-                        <div class="section-label">Developer Metadata</div>
-                        <pre id="drawer-dev-json" class="dev-json-box"></pre>
+                        <div class="dev-override-header">
+                            <span class="section-label">Developer Metadata &amp; Filter Override</span>
+                            <span id="dev-override-lock-badge" class="subtle-tag">Auto-Detected</span>
+                        </div>
+                        <div id="dev-override-form" class="dev-override-form">
+                            <label class="dev-field">
+                                <span>Display Family Name</span>
+                                <input id="dev-edit-name" type="text" placeholder="Clean display family name" />
+                            </label>
+                            <div class="dev-field-grid">
+                                <label class="dev-field">
+                                    <span>Writing System</span>
+                                    <select id="dev-edit-script">
+                                        <option value="AR">Arabic Only (AR)</option>
+                                        <option value="AR/EN">AR + EN (Bilingual)</option>
+                                        <option value="EN">Latin Only (EN)</option>
+                                        <option value="SYM">Icon Font (SYM)</option>
+                                    </select>
+                                </label>
+                                <label class="dev-field">
+                                    <span>English Classification</span>
+                                    <select id="dev-edit-en-class">
+                                        <option value="">None</option>
+                                        <option value="sans">Sans Serif</option>
+                                        <option value="serif">Serif</option>
+                                        <option value="slab">Slab Serif</option>
+                                        <option value="mono">Monospace</option>
+                                        <option value="script">Script</option>
+                                        <option value="blackletter">Blackletter</option>
+                                    </select>
+                                </label>
+                            </div>
+                            <div class="dev-field-grid-3">
+                                <label class="dev-field">
+                                    <span>Weight</span>
+                                    <select id="dev-edit-weight">
+                                        <option value="100">100 Thin</option>
+                                        <option value="200">200 ExtraLight</option>
+                                        <option value="300">300 Light</option>
+                                        <option value="400">400 Regular</option>
+                                        <option value="500">500 Medium</option>
+                                        <option value="600">600 SemiBold</option>
+                                        <option value="700">700 Bold</option>
+                                        <option value="800">800 ExtraBold</option>
+                                        <option value="900">900 Black</option>
+                                    </select>
+                                </label>
+                                <label class="dev-field">
+                                    <span>Width</span>
+                                    <select id="dev-edit-width">
+                                        <option value="condensed">Condensed</option>
+                                        <option value="normal">Normal</option>
+                                        <option value="extended">Extended</option>
+                                    </select>
+                                </label>
+                                <label class="dev-field">
+                                    <span>Contrast</span>
+                                    <select id="dev-edit-contrast">
+                                        <option value="low">Low / Monoline</option>
+                                        <option value="medium">Medium</option>
+                                        <option value="high">High Contrast</option>
+                                    </select>
+                                </label>
+                            </div>
+                            <div class="dev-field">
+                                <span>Calligraphy &amp; Style Tags</span>
+                                <div id="dev-edit-styles-ar" class="dev-style-toggles"></div>
+                            </div>
+                            <div class="dev-override-actions">
+                                <button id="btn-dev-save-override" class="btn-primary" type="button">Save Override (Lock Manual)</button>
+                                <button id="btn-dev-unlock-override" class="dev-btn hidden" type="button">Unlock &amp; Auto-Detect</button>
+                            </div>
+                        </div>
+                        <details class="dev-raw-details">
+                            <summary>Raw Inspector JSON</summary>
+                            <pre id="drawer-dev-json" class="dev-json-box"></pre>
+                        </details>
+                    </div>
+
+                    <!-- Interactive Specimen Controls inside Family Detail Drawer -->
+                    <div id="drawer-specimen-controls" class="drawer-specimen-controls">
+                        <div class="drawer-preset-row">
+                            <select id="drawer-preset-select" title="Specimen phrase presets"></select>
+                            <button id="btn-drawer-save-phrase" class="btn-outline btn-xs" type="button" title="Save custom phrase to presets">+ Save Phrase</button>
+                        </div>
+                        <input id="drawer-tester-text" type="text" placeholder="Type custom specimen text to test all weights…" spellcheck="false" />
+                        <div class="drawer-size-row">
+                            <span class="inline-label">Preview Size</span>
+                            <input id="drawer-size-slider" type="range" min="18" max="72" value="28" />
+                            <span id="drawer-size-val" class="slider-val">28px</span>
+                        </div>
                     </div>
 
                     <div class="drawer-section">
@@ -532,9 +626,43 @@
                         <div id="drawer-weights-list" class="drawer-weights-list"></div>
                     </div>
 
-                    <div class="drawer-section">
-                        <div class="section-label">Character Glyph Waterfall</div>
-                        <div id="drawer-glyphs" class="drawer-glyphs"></div>
+                    <!-- Adobe Fonts Style Glyph Map + OpenType Feature Glyphs Inspector -->
+                    <div id="drawer-glyphs-section" class="drawer-section">
+                        <div class="section-header-row">
+                            <span class="section-label">Glyph &amp; OpenType Feature Inspector</span>
+                            <span id="drawer-glyph-status" class="sidebar-range-val"></span>
+                        </div>
+                        <div id="drawer-glyph-face-tabs" class="drawer-glyph-face-tabs"></div>
+
+                        <!-- Selected Large Glyph Inspector Card -->
+                        <div id="glyph-inspector-card" class="glyph-inspector-card hidden">
+                            <div id="gi-svg-wrap" class="gi-svg-wrap"></div>
+                            <div class="gi-meta">
+                                <div id="gi-name" class="gi-name">glyph</div>
+                                <div id="gi-sub" class="gi-sub">GID #0</div>
+                                <div id="gi-features" class="gi-features"></div>
+                                <div class="gi-actions">
+                                    <button id="btn-gi-copy-char" class="btn-outline btn-xs" type="button">Copy character</button>
+                                    <button id="btn-gi-copy-svg" class="btn-outline btn-xs" type="button">Copy SVG</button>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="glyph-group-block">
+                            <div class="glyph-group-header">
+                                <span class="glyph-group-title">Character Glyph Map</span>
+                                <span id="glyph-unicode-count" class="sidebar-range-val">0</span>
+                            </div>
+                            <div id="drawer-glyphs-unicode" class="drawer-glyphs"></div>
+                        </div>
+
+                        <div class="glyph-group-block">
+                            <div class="glyph-group-header">
+                                <span class="glyph-group-title">OpenType feature glyphs</span>
+                                <span id="glyph-feature-count" class="sidebar-range-val">0</span>
+                            </div>
+                            <div id="drawer-glyphs-features" class="drawer-glyphs"></div>
+                        </div>
                     </div>
                 </div>
             </aside>

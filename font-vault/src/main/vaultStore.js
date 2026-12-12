@@ -518,6 +518,10 @@ function deduplicatePackPosters(db) {
 function categorizeIconFontsInDb(db) {
     const categorized = [];
     for (const fam of db.families || []) {
+        if (fam.manualOverride) {
+            if (fam.isIconFont) categorized.push(fam.family);
+            continue;
+        }
         const isIcon = Boolean(
             detectIconOrSymbolPack({
                 familyName: fam.family,
@@ -1474,6 +1478,7 @@ function reanalyzeLibraryOpenType() {
     const db = loadVaultDb();
     let updated = 0;
     for (const fam of db.families) {
+        if (fam.manualOverride) continue;
         const latinClassesSet = new Set();
         for (const face of fam.faces || []) {
             if (!face.file_path || !fs.existsSync(face.file_path)) continue;
@@ -1535,7 +1540,7 @@ function updateVisualMetricsBatch(updates) {
 
     for (const u of updates) {
         const fam = byId.get(u.id);
-        if (!fam) continue;
+        if (!fam || fam.manualOverride) continue;
         if (typeof u.opticalWeight === "number") {
             fam.opticalWeight = u.opticalWeight;
             if (fam.faces && fam.faces.length === 1 && fam.faces[0].weightClass === 400) {
@@ -1933,6 +1938,134 @@ function removeThumbnailFromFamily(familyId, thumbPath) {
     return { ok: true, family: fam, families: db.families };
 }
 
+function saveManualFamilyOverride(payload) {
+    const {
+        familyId,
+        familyName,
+        script,
+        styles,
+        weightClass,
+        widthProportion,
+        contrast,
+        manualOverride = true,
+    } = payload || {};
+    const db = loadVaultDb();
+    const fam = db.families.find((f) => f.id === familyId);
+    if (!fam) return { ok: false, error: "Font family not found." };
+
+    if (manualOverride === false) {
+        fam.manualOverride = false;
+        const primary = (fam.faces || [])[0];
+        if (primary && primary.file_path && fs.existsSync(primary.file_path)) {
+            try {
+                const parsed = parseFontFile(primary.file_path);
+                fam.script = parsed.script;
+                fam.supports_arabic = parsed.supports_arabic;
+                fam.supports_latin = parsed.supports_latin;
+                fam.isIconFont = Boolean(parsed.isIconFont);
+                fam.weightClass = parsed.weightClass;
+                fam.opticalWeight = parsed.weightClass;
+                fam.widthProportion = parsed.widthProportion;
+                fam.contrast = parsed.contrast;
+                fam.styles = autoTagFontStyles({
+                    familyName: fam.family,
+                    caption: fam.caption || "",
+                    weightClass: fam.weightClass || 400,
+                    contrast: fam.contrast || "medium",
+                    supportsArabic: Boolean(fam.supports_arabic),
+                    latinClasses: parsed.latinClasses || [],
+                });
+                recomputeFamilySummaryMetrics(fam);
+            } catch {}
+        }
+        saveVaultDb(db);
+        return { ok: true, family: fam, families: db.families };
+    }
+
+    if (typeof familyName === "string" && familyName.trim()) {
+        fam.family = familyName.trim();
+    }
+    if (["AR", "AR/EN", "EN", "SYM"].includes(script)) {
+        fam.script = script;
+        fam.supports_arabic = script === "AR" || script === "AR/EN";
+        fam.supports_latin = script === "EN" || script === "AR/EN";
+        fam.isIconFont = script === "SYM";
+        fam.capabilities = fam.capabilities || {};
+        fam.capabilities.isBilingual = script === "AR/EN";
+    }
+    if (Array.isArray(styles)) {
+        fam.styles = Array.from(new Set(styles.map((s) => String(s || "").trim()).filter(Boolean)));
+    }
+    const wNum = Number(weightClass);
+    if (Number.isFinite(wNum) && wNum >= 100 && wNum <= 900) {
+        fam.weightClass = wNum;
+        fam.opticalWeight = wNum;
+        fam.minWeight = Math.min(fam.minWeight || wNum, wNum);
+        fam.maxWeight = Math.max(fam.maxWeight || wNum, wNum);
+        if ((fam.faces || []).length === 1) {
+            fam.faces[0].weightClass = wNum;
+            fam.faces[0].opticalWeight = wNum;
+        }
+    }
+    if (["condensed", "normal", "extended"].includes(widthProportion)) {
+        fam.widthProportion = widthProportion;
+    }
+    if (["low", "medium", "high"].includes(contrast)) {
+        fam.contrast = contrast;
+    }
+    fam.manualOverride = true;
+    fam.visualAnalyzed = true;
+    fam.manualUpdatedAt = new Date().toISOString();
+
+    saveVaultDb(db);
+    return { ok: true, family: fam, families: db.families };
+}
+
+function isPathInsideVaultData(targetPath) {
+    if (!targetPath) return false;
+    try {
+        const resolvedRoot = path.resolve(paths.VAULT_DATA_DIR);
+        const resolvedTarget = path.resolve(targetPath);
+        return resolvedTarget.toLowerCase().startsWith((resolvedRoot + path.sep).toLowerCase());
+    } catch {
+        return false;
+    }
+}
+
+function deleteFamilyFromVault(familyId) {
+    const db = loadVaultDb();
+    const fam = db.families.find((f) => f.id === familyId);
+    if (!fam) return { ok: false, error: "Font family not found." };
+
+    const candidatesToRemove = new Set();
+    for (const face of fam.faces || []) {
+        if (face.file_path) candidatesToRemove.add(face.file_path);
+    }
+    for (const t of fam.thumbnails || []) {
+        candidatesToRemove.add(t);
+    }
+    if (fam.posterPath) candidatesToRemove.add(fam.posterPath);
+    if (fam.packPosterPath) candidatesToRemove.add(fam.packPosterPath);
+
+    for (const p of candidatesToRemove) {
+        if (!isPathInsideVaultData(p)) continue;
+        // Avoid deleting a shared pack poster still referenced by another family
+        const stillUsed = db.families.some(
+            (other) =>
+                other.id !== familyId &&
+                ((other.thumbnails || []).includes(p) || other.posterPath === p || other.packPosterPath === p)
+        );
+        if (stillUsed) continue;
+        try {
+            if (fs.existsSync(p)) fs.unlinkSync(p);
+        } catch {}
+    }
+
+    db.families = db.families.filter((f) => f.id !== familyId);
+    saveVaultDb(db);
+    return { ok: true, deletedFamily: fam, families: db.families };
+}
+
 function deduplicateLibrary() {
     const db = loadVaultDb();
     const res = deduplicateVaultFonts(db);
@@ -1959,6 +2092,8 @@ module.exports = {
     scanSystemArabicFonts,
     changeRootDirectory,
     removeThumbnailFromFamily,
+    saveManualFamilyOverride,
+    deleteFamilyFromVault,
     deduplicateVaultFonts,
     deduplicateLibrary,
 };

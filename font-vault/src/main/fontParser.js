@@ -462,10 +462,203 @@ function parseFontFile(filePath) {
     };
 }
 
+function expandCoverageGlyphs(cov) {
+    if (!cov) return [];
+    if (Array.isArray(cov.glyphs)) return cov.glyphs;
+    if (Array.isArray(cov.ranges)) {
+        const out = [];
+        for (const r of cov.ranges) {
+            const start = Number(r.start) || 0;
+            const end = Number(r.end) || start;
+            for (let g = start; g <= end && out.length < 4096; g++) out.push(g);
+        }
+        return out;
+    }
+    return [];
+}
+
+function buildGsubFeatureMap(font) {
+    const map = new Map();
+    const availableFeatures = new Set();
+    const gsub = font?.tables?.gsub;
+    if (!gsub || !Array.isArray(gsub.features) || !Array.isArray(gsub.lookups)) {
+        return { map, availableFeatures: [] };
+    }
+
+    const addTag = (gid, tag) => {
+        if (typeof gid !== "number" || gid <= 0 || !Number.isFinite(gid)) return;
+        let set = map.get(gid);
+        if (!set) {
+            set = new Set();
+            map.set(gid, set);
+        }
+        set.add(tag);
+    };
+
+    for (const feat of gsub.features) {
+        const tag = String(feat?.tag || "").trim();
+        if (!tag) continue;
+        availableFeatures.add(tag);
+        const lookupIndexes = feat?.feature?.lookupListIndexes || [];
+        for (const lIdx of lookupIndexes) {
+            const lookup = gsub.lookups[lIdx];
+            if (!lookup || !Array.isArray(lookup.subtables)) continue;
+            for (const rawSub of lookup.subtables) {
+                const sub = rawSub?.extension || rawSub;
+                if (!sub) continue;
+                try {
+                    if (typeof sub.deltaGlyphId === "number" && sub.coverage) {
+                        for (const g of expandCoverageGlyphs(sub.coverage)) {
+                            addTag((g + sub.deltaGlyphId) & 0xffff, tag);
+                        }
+                    } else if (Array.isArray(sub.substitute)) {
+                        for (const g of sub.substitute) addTag(g, tag);
+                    } else if (Array.isArray(sub.alternateSets)) {
+                        for (const set of sub.alternateSets) {
+                            for (const g of set || []) addTag(g, tag);
+                        }
+                    } else if (Array.isArray(sub.alternates)) {
+                        for (const set of sub.alternates) {
+                            for (const g of set || []) addTag(g, tag);
+                        }
+                    } else if (Array.isArray(sub.sequences)) {
+                        for (const seq of sub.sequences) {
+                            for (const g of seq || []) addTag(g, tag);
+                        }
+                    } else if (Array.isArray(sub.ligatureSets)) {
+                        for (const ligSet of sub.ligatureSets) {
+                            for (const lig of ligSet || []) {
+                                if (typeof lig?.ligGlyph === "number") addTag(lig.ligGlyph, tag);
+                            }
+                        }
+                    }
+                } catch {}
+            }
+        }
+    }
+    return { map, availableFeatures: Array.from(availableFeatures).sort() };
+}
+
+function glyphPriorityUnicode(cp) {
+    if (cp >= 0x0600 && cp <= 0x06ff) return 0; // Arabic core
+    if (cp >= 0xfb50 && cp <= 0xfdff) return 1; // Arabic Presentation Forms-A
+    if (cp >= 0xfe70 && cp <= 0xfeff) return 1; // Arabic Presentation Forms-B
+    if (cp >= 0xe000 && cp <= 0xf8ff) return 2; // PUA icons/ornaments
+    if (cp >= 0x0021 && cp <= 0x007e) return 3; // Basic Latin
+    return 4;
+}
+
+const FEATURE_PRIORITY_TAGS = new Set([
+    "swsh", "cswh", "salt", "ornm", "titl", "dlig", "liga", "aalt",
+    "ss01", "ss02", "ss03", "ss04", "ss05", "ss06", "ss07", "ss08",
+    "ss09", "ss10", "ss11", "ss12", "ss13", "ss14", "ss15", "ss16",
+    "ss17", "ss18", "ss19", "ss20", "frac", "calt", "rlig",
+]);
+
+function glyphToVectorRecord(glyph, gid, features) {
+    if (!glyph) return null;
+    try {
+        const pathObj = glyph.getPath(0, 0, 100);
+        const cmds = pathObj?.commands;
+        if (!cmds || cmds.length === 0) return null;
+        const bb = pathObj.getBoundingBox();
+        const bw = bb.x2 - bb.x1;
+        const bh = bb.y2 - bb.y1;
+        if (!Number.isFinite(bw) || !Number.isFinite(bh) || bw <= 0.1 || bh <= 0.1) {
+            return null;
+        }
+        const pad = Math.max(4, Math.round(Math.max(bw, bh) * 0.12));
+        const viewBox = `${(bb.x1 - pad).toFixed(1)} ${(bb.y1 - pad).toFixed(1)} ${(bw + pad * 2).toFixed(1)} ${(bh + pad * 2).toFixed(1)}`;
+        const pathData = pathObj.toPathData(2);
+        if (!pathData) return null;
+
+        const hasUnicode = typeof glyph.unicode === "number" && Number.isFinite(glyph.unicode) && glyph.unicode >= 0x20;
+        let charStr = "";
+        if (hasUnicode) {
+            try { charStr = String.fromCodePoint(glyph.unicode); } catch {}
+        }
+        return {
+            gid,
+            name: glyph.name || `gid_${gid}`,
+            unicode: hasUnicode ? glyph.unicode : null,
+            unicodeHex: hasUnicode ? `U+${glyph.unicode.toString(16).toUpperCase().padStart(4, "0")}` : null,
+            char: charStr,
+            features: features || [],
+            viewBox,
+            pathData,
+        };
+    } catch {
+        return null;
+    }
+}
+
+function inspectFontGlyphs(filePath, opts = {}) {
+    const unicodeLimit = opts.unicodeLimit || 220;
+    const featureLimit = opts.featureLimit || 320;
+    const buf = fs.readFileSync(filePath);
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    const font = opentype.parse(ab);
+
+    const { map: gsubMap, availableFeatures } = buildGsubFeatureMap(font);
+    const totalGlyphs = font.glyphs?.length || 0;
+
+    const unicodeCandidates = [];
+    const featureCandidates = [];
+
+    for (let gid = 1; gid < totalGlyphs; gid++) {
+        const glyph = font.glyphs.get(gid);
+        if (!glyph) continue;
+        const tags = gsubMap.has(gid) ? Array.from(gsubMap.get(gid)) : [];
+        const hasUnicode = typeof glyph.unicode === "number" && glyph.unicode >= 0x20;
+        const hasPriorityFeature = tags.some((t) => FEATURE_PRIORITY_TAGS.has(t));
+
+        if (hasUnicode) {
+            unicodeCandidates.push({ glyph, gid, tags, prio: glyphPriorityUnicode(glyph.unicode) });
+        }
+        if (!hasUnicode || hasPriorityFeature) {
+            const nameLower = String(glyph.name || "").toLowerCase();
+            if (/^(\.null|nonmarkingreturn|space|uni00a0|cr)$/i.test(nameLower)) continue;
+            const featScore =
+                (tags.some((t) => /^(swsh|cswh|salt|ornm|titl|ss\d+|dlig)$/.test(t)) ? 0 :
+                    tags.some((t) => /^(liga|rlig|calt|aalt)$/.test(t)) ? 1 :
+                        tags.length > 0 ? 2 : 3);
+            featureCandidates.push({ glyph, gid, tags, prio: featScore });
+        }
+    }
+
+    unicodeCandidates.sort((a, b) => a.prio - b.prio || a.glyph.unicode - b.glyph.unicode);
+    featureCandidates.sort((a, b) => a.prio - b.prio || a.gid - b.gid);
+
+    const unicodeGlyphs = [];
+    for (const c of unicodeCandidates) {
+        if (unicodeGlyphs.length >= unicodeLimit) break;
+        const rec = glyphToVectorRecord(c.glyph, c.gid, c.tags);
+        if (rec) unicodeGlyphs.push(rec);
+    }
+
+    const featureGlyphs = [];
+    for (const c of featureCandidates) {
+        if (featureGlyphs.length >= featureLimit) break;
+        const rec = glyphToVectorRecord(c.glyph, c.gid, c.tags);
+        if (rec) featureGlyphs.push(rec);
+    }
+
+    return {
+        ok: true,
+        totalGlyphs,
+        unicodeTotal: unicodeCandidates.length,
+        featureTotal: featureCandidates.length,
+        availableFeatures,
+        unicodeGlyphs,
+        featureGlyphs,
+    };
+}
+
 module.exports = {
     STYLE_RULES,
     parseFontFile,
     autoTagFontStyles,
     inferWeightClass,
     detectIconOrSymbolPack,
+    inspectFontGlyphs,
 };

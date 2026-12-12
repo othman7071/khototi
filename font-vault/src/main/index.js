@@ -16,8 +16,11 @@ const {
     scanSystemArabicFonts,
     changeRootDirectory,
     removeThumbnailFromFamily,
+    saveManualFamilyOverride,
+    deleteFamilyFromVault,
     deduplicateLibrary,
 } = require("./vaultStore");
+const { inspectFontGlyphs } = require("./fontParser");
 const {
     getActivationStatusMap,
     activateFontFaces,
@@ -319,6 +322,29 @@ function createWindow(forceShow = null) {
                             hideChk.click();
                             const allCountAfterHide = Number(document.getElementById("count-all")?.textContent || "0");
                             hideChk.click();
+
+                            // Verify Part 1 + Part 2 + Part 3 in Family Detail Drawer
+                            const defaultTesterText = document.getElementById("tester-text")?.value || "";
+                            const presetCount = document.querySelectorAll("#sample-preset-select option").length;
+                            document.getElementById("btn-mode-user").click();
+                            document.getElementById("btn-view-grid").click();
+                            const firstCard = document.querySelector(".font-card");
+                            if (firstCard) firstCard.click();
+                            await new Promise((r) => setTimeout(r, 450));
+                            const drawerOpen = !document.getElementById("detail-drawer").classList.contains("hidden");
+                            const drawerDevHiddenInUser = getComputedStyle(document.getElementById("drawer-dev-meta")).display === "none";
+                            const drawerDeleteHiddenInUser = getComputedStyle(document.getElementById("btn-drawer-delete")).display === "none";
+                            const drawerHasCustomInput = Boolean(document.getElementById("drawer-tester-text"));
+                            const unicodeSvgCount = document.querySelectorAll("#drawer-glyphs-unicode .glyph-svg-cell svg path").length;
+                            const featureSvgCount = document.querySelectorAll("#drawer-glyphs-features .glyph-svg-cell svg path").length;
+                            const inspectorVisible = !document.getElementById("glyph-inspector-card").classList.contains("hidden");
+                            const inspectorHasSvg = Boolean(document.querySelector("#gi-svg-wrap svg path"));
+                            document.getElementById("btn-mode-dev").click();
+                            const drawerDevVisibleInDev = getComputedStyle(document.getElementById("drawer-dev-meta")).display !== "none";
+                            const drawerOverrideHasNameInput = Boolean(document.getElementById("dev-edit-name")?.value);
+                            const drawerDeleteVisibleInDev = getComputedStyle(document.getElementById("btn-drawer-delete")).display !== "none";
+                            document.getElementById("btn-close-drawer").click();
+
                             const startedLight = document.body.classList.contains("light-theme");
                             if (!startedLight) document.getElementById("btn-surface-toggle").click();
                             const lightSidebarBg = getComputedStyle(document.getElementById("sidebar")).backgroundColor;
@@ -390,6 +416,19 @@ function createWindow(forceShow = null) {
                                 darkSidebarBg,
                                 allCountBeforeHide,
                                 allCountAfterHide,
+                                defaultTesterText,
+                                presetCount,
+                                drawerOpen,
+                                drawerDevHiddenInUser,
+                                drawerDeleteHiddenInUser,
+                                drawerHasCustomInput,
+                                unicodeSvgCount,
+                                featureSvgCount,
+                                inspectorVisible,
+                                inspectorHasSvg,
+                                drawerDevVisibleInDev,
+                                drawerOverrideHasNameInput,
+                                drawerDeleteVisibleInDev,
                             };
                         })();
                     `);
@@ -528,9 +567,35 @@ ipcMain.handle("vault:import-local", async (_ev, mode) => {
 
 ipcMain.handle("vault:delete-family", async (_ev, familyId) => {
     const db = loadVaultDb();
-    db.families = db.families.filter((f) => f.id !== familyId);
-    saveVaultDb(db);
-    return { ok: true, families: db.families };
+    const fam = db.families.find((f) => f.id === familyId);
+    if (fam) {
+        try {
+            await deactivateFontFaces(fam, null, true);
+        } catch {}
+    }
+    const delRes = deleteFamilyFromVault(familyId);
+    const activation = getActivationStatusMap();
+    return {
+        ok: delRes.ok,
+        error: delRes.error,
+        families: delRes.families || db.families,
+        activationMap: activation.map,
+    };
+});
+
+ipcMain.handle("vault:inspect-glyphs", async (_ev, filePath) => {
+    if (!filePath || !fs.existsSync(filePath)) {
+        return { ok: false, error: "Font file not found." };
+    }
+    try {
+        return inspectFontGlyphs(filePath);
+    } catch (err) {
+        return { ok: false, error: err.message };
+    }
+});
+
+ipcMain.handle("vault:save-manual-override", async (_ev, payload) => {
+    return saveManualFamilyOverride(payload);
 });
 
 ipcMain.handle("vault:rescan-photos", async (_ev, pickFolder) => {

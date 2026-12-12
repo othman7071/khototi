@@ -13,6 +13,8 @@ contextBridge.exposeInMainWorld("fontVault", {
     savePreferences: (patch) => ipcRenderer.invoke("vault:save-preferences", patch),
     openVaultDataFolder: () => ipcRenderer.invoke("vault:open-data-folder"),
     deleteFamily: (familyId) => ipcRenderer.invoke("vault:delete-family", familyId),
+    inspectGlyphs: (filePath) => ipcRenderer.invoke("vault:inspect-glyphs", filePath),
+    saveManualOverride: (payload) => ipcRenderer.invoke("vault:save-manual-override", payload),
     removeThumbnail: (familyId, thumbPath) =>
         ipcRenderer.invoke("vault:remove-thumbnail", { familyId, thumbPath }),
     scanSystemFonts: () => ipcRenderer.invoke("vault:scan-system-fonts"),

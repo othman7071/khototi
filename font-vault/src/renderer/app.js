@@ -1,8 +1,24 @@
 (function () {
     "use strict";
 
-    const DEFAULT_AR_SAMPLE = "أبجد هوز حطي كلمن — تصميم موشن جرافيك ١٢٣";
-    const DEFAULT_EN_SAMPLE = "The quick brown fox jumps over the lazy dog 0123";
+    const DEFAULT_AR_SAMPLE = "ولما كان تناسي حقوق الإنسان وازدراؤها قد أفضيا إلى أعمال همجية";
+    const DEFAULT_EN_SAMPLE = "Whereas disregard and contempt for human rights have resulted in barbarous acts";
+
+    const BUILT_IN_PRESETS = [
+        { label: "Google Fonts Standard (Default)", text: DEFAULT_AR_SAMPLE },
+        { label: "Classic Arabic Pangram (All 28 Letters)", text: "صِف خَلقَ خَودٍ كَمِثلِ الشَمسِ إِذ بَزَغَت — يَحظى الضَجيعُ بِها نَجلاءَ مِعطارِ" },
+        { label: "Modern Pangram (Adobe / Monotype)", text: "نص حكيم له سر قاطع وذو شأن عظيم مكتوب على ثوب أخضر ومغلف بجلد أزرق" },
+        { label: "Abjad & Numerals (أبجد هوز)", text: "أبجد هوز حطي كلمن سعفص قرشت ثخذ ضظغ — ٠١٢٣٤٥٦٧٨٩" },
+        { label: "Editorial Paragraph (Body Test)", text: "ولما كان تناسي حقوق الإنسان وازدراؤها قد أفضيا إلى أعمال همجية آذت الضمير الإنساني، وكان غاية ما يرنو إليه عامة البشر انبثاق عالم يتمتع فيه الفرد بحرية القول والعقيدة." },
+        { label: "English Standard (Google Fonts)", text: DEFAULT_EN_SAMPLE },
+    ];
+    const CUSTOM_PHRASES_KEY = "afv_custom_phrases";
+
+    const ARABIC_EDITABLE_STYLES = [
+        "kufic", "naskh", "ruqaa", "diwani", "thuluth",
+        "handwritten", "geometric", "display", "editorial",
+    ];
+    const ENGLISH_CLASS_STYLES = ["sans", "serif", "slab", "mono", "script", "blackletter"];
 
     const STYLE_LABELS = {
         kufic: "كوفي · Kufic",
@@ -182,6 +198,7 @@
 
     const samplePresetSelect = $("sample-preset-select");
     const testerTextEl = $("tester-text");
+    const btnSavePhrase = $("btn-save-phrase");
     const sliderSize = $("slider-size");
     const valSize = $("val-size");
     const visibleCountLabel = $("visible-count-label");
@@ -207,14 +224,44 @@
     const btnDrawerWebFetch = $("btn-drawer-web-fetch");
     const btnDrawerReveal = $("btn-drawer-reveal");
     const btnDrawerDelete = $("btn-drawer-delete");
+    const drawerDeleteConfirm = $("drawer-delete-confirm");
+    const btnDrawerConfirmDelete = $("btn-drawer-confirm-delete");
+    const btnDrawerCancelDelete = $("btn-drawer-cancel-delete");
     const drawerThumbsWrap = $("drawer-thumbs-wrap");
     const drawerThumbsStrip = $("drawer-thumbs-strip");
     const drawerTagsEl = $("drawer-tags");
     const drawerCaptionBox = $("drawer-caption-box");
     const drawerCaptionText = $("drawer-caption-text");
+    const devOverrideLockBadge = $("dev-override-lock-badge");
+    const devEditName = $("dev-edit-name");
+    const devEditScript = $("dev-edit-script");
+    const devEditEnClass = $("dev-edit-en-class");
+    const devEditWeight = $("dev-edit-weight");
+    const devEditWidth = $("dev-edit-width");
+    const devEditContrast = $("dev-edit-contrast");
+    const devEditStylesAr = $("dev-edit-styles-ar");
+    const btnDevSaveOverride = $("btn-dev-save-override");
+    const btnDevUnlockOverride = $("btn-dev-unlock-override");
     const drawerDevJson = $("drawer-dev-json");
+    const drawerPresetSelect = $("drawer-preset-select");
+    const btnDrawerSavePhrase = $("btn-drawer-save-phrase");
+    const drawerTesterText = $("drawer-tester-text");
+    const drawerSizeSlider = $("drawer-size-slider");
+    const drawerSizeVal = $("drawer-size-val");
     const drawerWeightsList = $("drawer-weights-list");
-    const drawerGlyphsEl = $("drawer-glyphs");
+    const drawerGlyphStatus = $("drawer-glyph-status");
+    const drawerGlyphFaceTabs = $("drawer-glyph-face-tabs");
+    const glyphInspectorCard = $("glyph-inspector-card");
+    const giSvgWrap = $("gi-svg-wrap");
+    const giName = $("gi-name");
+    const giSub = $("gi-sub");
+    const giFeatures = $("gi-features");
+    const btnGiCopyChar = $("btn-gi-copy-char");
+    const btnGiCopySvg = $("btn-gi-copy-svg");
+    const glyphUnicodeCount = $("glyph-unicode-count");
+    const drawerGlyphsUnicode = $("drawer-glyphs-unicode");
+    const glyphFeatureCount = $("glyph-feature-count");
+    const drawerGlyphsFeatures = $("drawer-glyphs-features");
 
     const lightboxBackdrop = $("lightbox-backdrop");
     const btnCloseLightbox = $("btn-close-lightbox");
@@ -1247,6 +1294,314 @@
     }
 
     // -----------------------------------------------------------------
+    // SPECIMEN PRESETS, CUSTOM PHRASES & OPENTYPE GLYPH INSPECTOR
+    // -----------------------------------------------------------------
+    function loadCustomPhrases() {
+        try {
+            const raw = window.localStorage.getItem(CUSTOM_PHRASES_KEY);
+            const arr = JSON.parse(raw || "[]");
+            return Array.isArray(arr) ? arr.filter((x) => typeof x === "string" && x.trim()) : [];
+        } catch {
+            return [];
+        }
+    }
+
+    function saveCustomPhraseToStorage(phrase) {
+        const clean = String(phrase || "").trim();
+        if (!clean) {
+            showToast("Type a custom phrase first", "error");
+            return false;
+        }
+        if (BUILT_IN_PRESETS.some((p) => p.text === clean)) {
+            showToast("Already in standard presets", "info");
+            return false;
+        }
+        const existing = loadCustomPhrases().filter((p) => p !== clean);
+        const updated = [clean, ...existing].slice(0, 15);
+        try {
+            window.localStorage.setItem(CUSTOM_PHRASES_KEY, JSON.stringify(updated));
+        } catch {}
+        populatePresetSelects(clean);
+        showToast("Saved custom phrase ✓", "success");
+        return true;
+    }
+
+    function populatePresetSelects(activeText) {
+        const customList = loadCustomPhrases();
+        const selects = [samplePresetSelect, drawerPresetSelect].filter(Boolean);
+        for (const sel of selects) {
+            sel.innerHTML = "";
+            const stdGroup = document.createElement("optgroup");
+            stdGroup.label = "Standard Specimens";
+            for (const p of BUILT_IN_PRESETS) {
+                const opt = document.createElement("option");
+                opt.value = p.text;
+                opt.textContent = p.label;
+                stdGroup.appendChild(opt);
+            }
+            sel.appendChild(stdGroup);
+
+            if (customList.length > 0) {
+                const custGroup = document.createElement("optgroup");
+                custGroup.label = "Saved Custom Phrases";
+                for (const txt of customList) {
+                    const opt = document.createElement("option");
+                    opt.value = txt;
+                    opt.textContent = txt.length > 36 ? `${txt.slice(0, 36)}…` : txt;
+                    custGroup.appendChild(opt);
+                }
+                sel.appendChild(custGroup);
+            }
+
+            const targetVal = activeText !== undefined ? activeText : state.testerText;
+            const hasExact = Array.from(sel.options).some((o) => o.value === targetVal);
+            if (!hasExact) {
+                const customOpt = document.createElement("option");
+                customOpt.value = targetVal;
+                customOpt.textContent = "Custom Text…";
+                sel.insertBefore(customOpt, sel.firstChild);
+            }
+            sel.value = targetVal;
+        }
+    }
+
+    const GLYPH_INSPECT_CACHE = new Map();
+    let drawerGlyphRequestId = 0;
+
+    function createGlyphSvgNode(viewBox, pathData) {
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svg.setAttribute("viewBox", viewBox || "0 0 100 100");
+        svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+        const pathEl = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        pathEl.setAttribute("d", pathData || "");
+        pathEl.setAttribute("fill", "currentColor");
+        svg.appendChild(pathEl);
+        return svg;
+    }
+
+    function showSelectedGlyphInspector(item) {
+        if (!item) {
+            glyphInspectorCard.classList.add("hidden");
+            return;
+        }
+        glyphInspectorCard.classList.remove("hidden");
+        giSvgWrap.innerHTML = "";
+        giSvgWrap.appendChild(createGlyphSvgNode(item.viewBox, item.pathData));
+        giName.textContent = item.name || `gid_${item.gid}`;
+        giSub.textContent = item.unicodeHex
+            ? `GID #${item.gid}  ·  UTF-8: ${item.unicodeHex}  ·  HTML: &#${item.unicode};`
+            : `GID #${item.gid}  ·  Unencoded Alternate`;
+
+        giFeatures.innerHTML = "";
+        const feats = Array.isArray(item.features) ? item.features : [];
+        if (feats.length > 0) {
+            for (const f of feats.slice(0, 8)) {
+                const pill = document.createElement("span");
+                pill.className = "gi-feature-tag";
+                pill.textContent = f;
+                giFeatures.appendChild(pill);
+            }
+        } else if (item.unicodeHex) {
+            const pill = document.createElement("span");
+            pill.className = "gi-feature-tag";
+            pill.textContent = "cmap";
+            giFeatures.appendChild(pill);
+        }
+
+        if (item.char) {
+            btnGiCopyChar.classList.remove("hidden");
+            btnGiCopyChar.onclick = async () => {
+                try {
+                    await navigator.clipboard.writeText(item.char);
+                    showToast(`Copied "${item.char}" ✓`, "success");
+                } catch {}
+            };
+        } else {
+            btnGiCopyChar.classList.add("hidden");
+        }
+
+        btnGiCopySvg.onclick = async () => {
+            const svgCode = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${item.viewBox}"><path d="${item.pathData}" fill="currentColor"/></svg>`;
+            try {
+                await navigator.clipboard.writeText(svgCode);
+                showToast("Copied SVG vector path ✓", "success");
+            } catch {}
+        };
+    }
+
+    function renderGlyphSvgGrid(container, items, isFeatureGrid) {
+        container.innerHTML = "";
+        for (const item of items) {
+            const cell = document.createElement("button");
+            cell.type = "button";
+            cell.className = "glyph-svg-cell";
+            const featTitle = item.features && item.features.length ? ` [${item.features.join(", ")}]` : "";
+            cell.title = `${item.name || "gid_" + item.gid} · GID #${item.gid}${item.unicodeHex ? " · " + item.unicodeHex : ""}${featTitle}`;
+            cell.appendChild(createGlyphSvgNode(item.viewBox, item.pathData));
+
+            if (isFeatureGrid && item.features && item.features.length > 0) {
+                const miniTag = document.createElement("span");
+                miniTag.className = "glyph-cell-tag";
+                miniTag.textContent = item.features[0];
+                cell.appendChild(miniTag);
+            }
+
+            cell.addEventListener("click", () => {
+                drawerGlyphsUnicode.querySelectorAll(".glyph-svg-cell.selected").forEach((c) => c.classList.remove("selected"));
+                drawerGlyphsFeatures.querySelectorAll(".glyph-svg-cell.selected").forEach((c) => c.classList.remove("selected"));
+                cell.classList.add("selected");
+                showSelectedGlyphInspector(item);
+            });
+            container.appendChild(cell);
+        }
+    }
+
+    async function loadDrawerGlyphsForFace(face, fam) {
+        const reqId = ++drawerGlyphRequestId;
+        const primaryAlias = ensureFontFaceLoaded(face, fam.family);
+        drawerGlyphStatus.textContent = "Inspecting OpenType tables…";
+        drawerGlyphsUnicode.innerHTML = "";
+        drawerGlyphsFeatures.innerHTML = "";
+        glyphInspectorCard.classList.add("hidden");
+
+        if (face?.file_path && window.fontVault.inspectGlyphs) {
+            let res = GLYPH_INSPECT_CACHE.get(face.file_path);
+            if (!res) {
+                res = await window.fontVault.inspectGlyphs(face.file_path);
+                if (res && res.ok) GLYPH_INSPECT_CACHE.set(face.file_path, res);
+            }
+            if (reqId !== drawerGlyphRequestId) return;
+
+            if (res && res.ok) {
+                const uList = res.unicodeGlyphs || [];
+                const fList = res.featureGlyphs || [];
+                glyphUnicodeCount.textContent = res.unicodeTotal > uList.length
+                    ? `${uList.length} of ${res.unicodeTotal}`
+                    : `${uList.length}`;
+                glyphFeatureCount.textContent = res.featureTotal > fList.length
+                    ? `${fList.length} of ${res.featureTotal}`
+                    : `${fList.length}`;
+                drawerGlyphStatus.textContent = `${res.totalGlyphs} total glyphs`;
+
+                renderGlyphSvgGrid(drawerGlyphsUnicode, uList, false);
+                if (fList.length > 0) {
+                    renderGlyphSvgGrid(drawerGlyphsFeatures, fList, true);
+                } else {
+                    const emptyNote = document.createElement("div");
+                    emptyNote.style.cssText = "grid-column:1/-1;font-size:11.5px;color:var(--text-dim);padding:6px 0;";
+                    emptyNote.textContent = "No unencoded or OpenType alternate glyphs in this style.";
+                    drawerGlyphsFeatures.appendChild(emptyNote);
+                }
+
+                // Auto-select the first OpenType feature glyph (or first Unicode glyph)
+                const firstFeatureCell = drawerGlyphsFeatures.querySelector(".glyph-svg-cell");
+                const firstUnicodeCell = drawerGlyphsUnicode.querySelector(".glyph-svg-cell");
+                if (fList.length > 0 && firstFeatureCell) {
+                    firstFeatureCell.classList.add("selected");
+                    showSelectedGlyphInspector(fList[0]);
+                } else if (uList.length > 0 && firstUnicodeCell) {
+                    firstUnicodeCell.classList.add("selected");
+                    showSelectedGlyphInspector(uList[0]);
+                }
+                return;
+            }
+        }
+
+        // Fallback if font file unreadable
+        drawerGlyphStatus.textContent = "";
+        const glyphs = [
+            ...(fam.glyphSample?.sym || []),
+            ...(fam.glyphSample?.ar || []),
+            ...(fam.glyphSample?.en || []).slice(0, 36),
+        ];
+        const fallbackGlyphs = glyphs.length > 0 ? glyphs : "أبتثجحخدذرزسشصضطظعغفقكلمنهوي٠١٢٣٤٥٦٧٨٩ABCabc123".split("");
+        glyphUnicodeCount.textContent = String(fallbackGlyphs.length);
+        glyphFeatureCount.textContent = "0";
+        for (const ch of fallbackGlyphs) {
+            const cell = document.createElement("div");
+            cell.className = "glyph-cell";
+            cell.style.fontFamily = `"${primaryAlias}", sans-serif`;
+            cell.textContent = ch;
+            drawerGlyphsUnicode.appendChild(cell);
+        }
+    }
+
+    function updateDrawerWeightsOnly(fam) {
+        if (!fam) return;
+        const sample = getSampleForFont(fam, state.testerText);
+        const isRtl = hasArabicChars(sample);
+        drawerWeightsList.querySelectorAll(".weight-specimen").forEach((spec) => {
+            spec.dir = isRtl ? "rtl" : "ltr";
+            spec.style.textAlign = isRtl ? "right" : "left";
+            spec.textContent = sample;
+        });
+    }
+
+    function populateDevOverrideForm(fam) {
+        devEditName.value = fam.family || "";
+        devEditScript.value = isIconOrSymbolFont(fam) ? "SYM" : (fam.script || "AR");
+        const famStyles = Array.isArray(fam.styles) ? fam.styles : [];
+        const matchedEn = ENGLISH_CLASS_STYLES.find((s) => famStyles.includes(s)) || "";
+        devEditEnClass.value = matchedEn;
+        const w = Number(fam.opticalWeight || fam.weightClass || 400);
+        const snappedW = Math.min(900, Math.max(100, Math.round(w / 100) * 100));
+        devEditWeight.value = String(snappedW);
+        devEditWidth.value = fam.widthProportion || "normal";
+        devEditContrast.value = fam.contrast || "medium";
+
+        devOverrideLockBadge.textContent = fam.manualOverride ? "🔒 Manual Lock Active" : "Auto-Detected";
+        btnDevUnlockOverride.classList.toggle("hidden", !fam.manualOverride);
+
+        devEditStylesAr.innerHTML = "";
+        for (const st of ARABIC_EDITABLE_STYLES) {
+            const chip = document.createElement("button");
+            chip.type = "button";
+            chip.className = "dev-style-toggle" + (famStyles.includes(st) ? " active" : "");
+            chip.dataset.style = st;
+            chip.textContent = STYLE_LABELS[st] || st;
+            chip.addEventListener("click", () => chip.classList.toggle("active"));
+            devEditStylesAr.appendChild(chip);
+        }
+
+        btnDevSaveOverride.onclick = async () => {
+            const selectedArStyles = Array.from(devEditStylesAr.querySelectorAll(".dev-style-toggle.active")).map(
+                (b) => b.dataset.style
+            );
+            const enClass = devEditEnClass.value;
+            const mergedStyles = enClass ? [...selectedArStyles, enClass] : selectedArStyles;
+            const res = await window.fontVault.saveManualOverride({
+                familyId: fam.id,
+                familyName: devEditName.value.trim() || fam.family,
+                script: devEditScript.value,
+                styles: mergedStyles,
+                weightClass: Number(devEditWeight.value),
+                widthProportion: devEditWidth.value,
+                contrast: devEditContrast.value,
+                manualOverride: true,
+            });
+            if (res && res.ok) {
+                state.families = res.families;
+                renderMainViewport();
+                openDetailDrawer(fam.id);
+                showToast("Saved & locked manual classification ✓", "success");
+            }
+        };
+
+        btnDevUnlockOverride.onclick = async () => {
+            const res = await window.fontVault.saveManualOverride({
+                familyId: fam.id,
+                manualOverride: false,
+            });
+            if (res && res.ok) {
+                state.families = res.families;
+                renderMainViewport();
+                openDetailDrawer(fam.id);
+                showToast("Unlocked manual override & re-detected ✓", "info");
+            }
+        };
+    }
+
+    // -----------------------------------------------------------------
     // EDITORIAL FAMILY DETAIL DRAWER
     // -----------------------------------------------------------------
     function openDetailDrawer(familyId) {
@@ -1254,6 +1609,7 @@
         if (!fam) return;
         state.selectedFamilyId = familyId;
         detailDrawer.classList.remove("hidden");
+        drawerDeleteConfirm.classList.add("hidden");
 
         drawerFamilyName.textContent = fam.family;
         drawerScriptBadge.textContent = isIconOrSymbolFont(fam) ? "ICON" : (fam.script || "AR");
@@ -1272,13 +1628,20 @@
             if (p) window.fontVault.revealPath(p);
         };
 
-        btnDrawerDelete.onclick = async () => {
+        btnDrawerDelete.onclick = () => {
+            drawerDeleteConfirm.classList.toggle("hidden");
+        };
+        btnDrawerCancelDelete.onclick = () => {
+            drawerDeleteConfirm.classList.add("hidden");
+        };
+        btnDrawerConfirmDelete.onclick = async () => {
             const res = await window.fontVault.deleteFamily(fam.id);
             if (res && res.ok) {
                 state.families = res.families;
+                if (res.activationMap) state.activationMap = res.activationMap;
                 closeDetailDrawer();
                 renderMainViewport();
-                showToast(`Removed ${fam.family}`);
+                showToast(`Deleted ${fam.family} from Vault ✓`, "info");
             }
         };
 
@@ -1328,12 +1691,14 @@
             drawerCaptionBox.classList.add("hidden");
         }
 
-        // Developer Metadata Block (hidden in User Mode)
+        // Developer Metadata & Filter Override Panel
+        populateDevOverrideForm(fam);
         drawerDevJson.textContent = JSON.stringify(
             {
                 id: fam.id,
                 postscript: fam.postscript,
                 source: fam.source,
+                manualOverride: Boolean(fam.manualOverride),
                 messageId: fam.messageId,
                 weightClass: fam.weightClass,
                 opticalWeight: fam.opticalWeight,
@@ -1348,6 +1713,12 @@
             null,
             2
         );
+
+        // Sync Drawer Specimen Bar state without stealing focus if user is already editing inside drawer
+        if (document.activeElement !== drawerTesterText) {
+            drawerTesterText.value = state.testerText;
+        }
+        populatePresetSelects(state.testerText);
 
         drawerWeightsList.innerHTML = "";
         const sample = getSampleForFont(fam, state.testerText);
@@ -1386,23 +1757,25 @@
             drawerWeightsList.appendChild(item);
         }
 
+        // OpenType Feature Glyphs & Character Glyph Map (with weight/style tabs)
+        const faces = fam.faces || [];
         const primary = getPrimaryFace(fam);
-        const primaryAlias = ensureFontFaceLoaded(primary, fam.family);
-        drawerGlyphsEl.innerHTML = "";
-        const glyphs = [
-            ...(fam.glyphSample?.sym || []),
-            ...(fam.glyphSample?.ar || []),
-            ...(fam.glyphSample?.en || []).slice(0, 36),
-        ];
-        const fallbackGlyphs = glyphs.length > 0 ? glyphs : "أبتثجحخدذرزسشصضطظعغفقكلمنهوي٠١٢٣٤٥٦٧٨٩ABCabc123".split("");
-
-        for (const ch of fallbackGlyphs) {
-            const cell = document.createElement("div");
-            cell.className = "glyph-cell";
-            cell.style.fontFamily = `"${primaryAlias}", sans-serif`;
-            cell.textContent = ch;
-            drawerGlyphsEl.appendChild(cell);
+        drawerGlyphFaceTabs.innerHTML = "";
+        if (faces.length > 1) {
+            for (const fc of faces) {
+                const tab = document.createElement("button");
+                tab.type = "button";
+                tab.className = "glyph-face-tab" + (fc.ps === primary?.ps ? " active" : "");
+                tab.textContent = fc.style || fc.ps || "Style";
+                tab.addEventListener("click", () => {
+                    drawerGlyphFaceTabs.querySelectorAll(".glyph-face-tab").forEach((t) => t.classList.remove("active"));
+                    tab.classList.add("active");
+                    loadDrawerGlyphsForFace(fc, fam);
+                });
+                drawerGlyphFaceTabs.appendChild(tab);
+            }
         }
+        loadDrawerGlyphsForFace(primary, fam);
 
         syncSelectionHighlight();
     }
@@ -2030,22 +2403,59 @@
     btnViewTester.addEventListener("click", () => setViewMode("tester"));
     btnViewGallery.addEventListener("click", () => setViewMode("gallery"));
 
+    function applyTesterTextUpdate(newText, fromSource) {
+        state.testerText = newText;
+        if (fromSource !== "topbar" && testerTextEl) testerTextEl.value = newText;
+        if (fromSource !== "drawer" && drawerTesterText) drawerTesterText.value = newText;
+        populatePresetSelects(newText);
+        if (state.selectedFamilyId) {
+            const fam = state.families.find((f) => f.id === state.selectedFamilyId);
+            if (fam) updateDrawerWeightsOnly(fam);
+        }
+    }
+
     samplePresetSelect.addEventListener("change", () => {
-        state.testerText = samplePresetSelect.value;
-        testerTextEl.value = state.testerText;
+        applyTesterTextUpdate(samplePresetSelect.value, "preset");
         renderMainViewport();
-        if (state.selectedFamilyId) openDetailDrawer(state.selectedFamilyId);
     });
+
+    if (drawerPresetSelect) {
+        drawerPresetSelect.addEventListener("change", () => {
+            applyTesterTextUpdate(drawerPresetSelect.value, "preset");
+            renderMainViewport();
+        });
+    }
+
+    if (btnSavePhrase) {
+        btnSavePhrase.addEventListener("click", () => saveCustomPhraseToStorage(testerTextEl.value));
+    }
+    if (btnDrawerSavePhrase) {
+        btnDrawerSavePhrase.addEventListener("click", () => saveCustomPhraseToStorage(drawerTesterText.value));
+    }
 
     const debouncedTesterRender = debounce(() => {
         renderMainViewport();
-        if (state.selectedFamilyId) openDetailDrawer(state.selectedFamilyId);
     }, 140);
 
     testerTextEl.addEventListener("input", () => {
-        state.testerText = testerTextEl.value;
+        applyTesterTextUpdate(testerTextEl.value, "topbar");
         debouncedTesterRender();
     });
+
+    if (drawerTesterText) {
+        drawerTesterText.addEventListener("input", () => {
+            applyTesterTextUpdate(drawerTesterText.value, "drawer");
+            debouncedTesterRender();
+        });
+    }
+
+    if (drawerSizeSlider) {
+        drawerSizeSlider.addEventListener("input", () => {
+            const sz = Number(drawerSizeSlider.value);
+            drawerSizeVal.textContent = `${sz}px`;
+            drawerWeightsList.style.setProperty("--drawer-specimen-size", `${sz}px`);
+        });
+    }
 
     sliderSize.addEventListener("input", () => {
         state.fontSize = Number(sliderSize.value);
@@ -2346,6 +2756,7 @@
             applyHideSystemDefaultFonts(Boolean(res.savedConfigHint?.settings?.hideSystemDefaultFonts), false);
             applyAppMode(res.savedConfigHint?.appMode || "user");
             updateTelegramHeaderPill(res.telegramStatus || {});
+            populatePresetSelects(state.testerText);
             updateDualRangeUI();
             renderMainViewport();
             applyRepresentativeStyleCardFonts().catch(() => {});
