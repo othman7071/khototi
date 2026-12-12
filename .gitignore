@@ -1,0 +1,47 @@
+# Dependencies & Build Outputs
+node_modules/
+font-vault/node_modules/
+font-vault/dist/
+font-vault/out/
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+
+# Installers, Packages & Large Font Archives (hosted via GitHub Releases, not Git)
+*.exe
+*.msi
+*.blockmap
+*.zip
+*.rar
+*.7z
+*.ttf
+*.otf
+*.woff
+*.woff2
+ArabicFontVault_All_Fonts.zip
+ArabicFontVault_Standalone_Installer.zip
+ArabicFontVault_Standalone_Installer/Software_Installer/*.exe
+ArabicFontVault_Standalone_Installer/Plugin_Installer/cep/
+
+# Runtime User Data, Secrets & Logs
+.env
+.env.local
+vault_data/
+backups/
+*.log
+sync.log
+font_map_cache.json
+master_favorites.json
+vault_db.json
+config.json
+session*
+
+# OS & Editor Junk
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.bak
+.vscode/
+.idea/

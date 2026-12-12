@@ -1,0 +1,74 @@
+const { contextBridge, ipcRenderer } = require("electron");
+
+contextBridge.exposeInMainWorld("fontVault", {
+    // Vault & Local Import
+    getState: () => ipcRenderer.invoke("vault:get-state"),
+    importLocalDialog: (mode) => ipcRenderer.invoke("vault:import-local", mode),
+    rescanPhotos: (pickFolder) => ipcRenderer.invoke("vault:rescan-photos", pickFolder),
+    reanalyzeLibrary: () => ipcRenderer.invoke("vault:reanalyze-library"),
+    updateVisualMetrics: (updates) => ipcRenderer.invoke("vault:update-visual-metrics", updates),
+    fetchWebForFamily: (familyId, force) => ipcRenderer.invoke("vault:fetch-web-family", { familyId, force }),
+    batchFetchWebThumbnails: () => ipcRenderer.invoke("vault:batch-fetch-web"),
+    setAppMode: (mode) => ipcRenderer.invoke("vault:set-app-mode", mode),
+    savePreferences: (patch) => ipcRenderer.invoke("vault:save-preferences", patch),
+    openVaultDataFolder: () => ipcRenderer.invoke("vault:open-data-folder"),
+    deleteFamily: (familyId) => ipcRenderer.invoke("vault:delete-family", familyId),
+    removeThumbnail: (familyId, thumbPath) =>
+        ipcRenderer.invoke("vault:remove-thumbnail", { familyId, thumbPath }),
+    scanSystemFonts: () => ipcRenderer.invoke("vault:scan-system-fonts"),
+    deduplicateFonts: () => ipcRenderer.invoke("vault:deduplicate-fonts"),
+    getRootConfig: () => ipcRenderer.invoke("vault:get-root-config"),
+    pickCustomRootFolder: () => ipcRenderer.invoke("vault:pick-custom-root"),
+    changeRootFolder: (opts) => ipcRenderer.invoke("vault:change-root-folder", opts),
+
+    // Adobe Live Bridge
+    activateFont: (familyId, facePostscripts) =>
+        ipcRenderer.invoke("adobe:activate", { familyId, facePostscripts }),
+    deactivateFont: (familyId, facePostscripts, removeFiles) =>
+        ipcRenderer.invoke("adobe:deactivate", { familyId, facePostscripts, removeFiles }),
+    grantCommonFontsAccess: () => ipcRenderer.invoke("adobe:grant-common-access"),
+
+    // Telegram MTProto
+    tgGetStatus: () => ipcRenderer.invoke("tg:get-status"),
+    tgStartLogin: (creds) => ipcRenderer.invoke("tg:start-login", creds),
+    tgSubmitCode: (code) => ipcRenderer.invoke("tg:submit-code", code),
+    tgSubmitPassword: (password) => ipcRenderer.invoke("tg:submit-password", password),
+    tgLogout: () => ipcRenderer.invoke("tg:logout"),
+    tgListChannels: () => ipcRenderer.invoke("tg:list-channels"),
+    tgConnectChannel: (channelInput) => ipcRenderer.invoke("tg:connect-channel", channelInput),
+    tgSyncHistory: (opts) => ipcRenderer.invoke("tg:sync-history", opts),
+    tgCancelSync: () => ipcRenderer.invoke("tg:cancel-sync"),
+    tgParseProxyLink: (raw) => ipcRenderer.invoke("tg:parse-proxy-link", raw),
+    tgSaveProxy: (proxyCfg) => ipcRenderer.invoke("tg:save-proxy", proxyCfg),
+    tgFetchSoliSpirit: () => ipcRenderer.invoke("tg:fetch-solispirit"),
+    tgOpenApiPortal: (proxyCfg) => ipcRenderer.invoke("tg:open-api-portal", proxyCfg),
+
+    // OS Helpers & App Updates
+    openExternal: (url) => ipcRenderer.invoke("app:open-external", url),
+    revealPath: (filePath) => ipcRenderer.invoke("app:reveal-path", filePath),
+    signalFirstPaintReady: () => ipcRenderer.send("app:first-paint-ready"),
+    checkForUpdates: () => ipcRenderer.invoke("app:check-updates"),
+    installAppUpdate: (opts) => ipcRenderer.invoke("app:install-update", opts),
+
+    // Events from Main Process
+    on: (channel, handler) => {
+        const valid = new Set([
+            "telegram-status",
+            "telegram-error",
+            "auth-step",
+            "sync-progress",
+            "new-font-added",
+            "vault-updated-batch",
+            "adobe-activation-changed",
+            "local-import-progress",
+            "web-fetch-progress",
+            "api-keys-captured",
+            "update-status",
+            "update-download-progress",
+        ]);
+        if (!valid.has(channel)) return () => {};
+        const wrapped = (_event, data) => handler(data);
+        ipcRenderer.on(channel, wrapped);
+        return () => ipcRenderer.removeListener(channel, wrapped);
+    },
+});

@@ -1,0 +1,116 @@
+const os = require("os");
+const path = require("path");
+const fs = require("fs");
+
+const APPDATA = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
+const LOCALAPPDATA = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+
+const DEFAULT_VAULT_DATA_DIR = path.join(APPDATA, "AdobeFontVault");
+const PORTABLE_VAULT_DATA_DIR =
+    process.resourcesPath && !process.defaultApp
+        ? path.join(path.dirname(process.execPath), "vault_data")
+        : path.resolve(__dirname, "../../../vault_data");
+const LAUNCHER_INFO_FILE = path.join(DEFAULT_VAULT_DATA_DIR, "vault_launcher.json");
+const ROOT_POINTER_FILE = path.join(DEFAULT_VAULT_DATA_DIR, "root_pointer.json");
+
+const ADOBE_SYNC_DIR = path.join(APPDATA, "AdobeFontSync");
+const MASTER_FAVORITES_FILE = path.join(ADOBE_SYNC_DIR, "master_favorites.json");
+const PLUGIN_LAUNCHER_FILE = path.join(ADOBE_SYNC_DIR, "vault_launcher.json");
+const ADOBE_COMMON_FONTS_DIR = "C:\\Program Files\\Common Files\\Adobe\\Fonts";
+const USER_WIN_FONTS_DIR = path.join(LOCALAPPDATA, "Microsoft", "Windows", "Fonts");
+const SYSTEM_WIN_FONTS_DIR = "C:\\Windows\\Fonts";
+const ADOBE_CORESYNC_DIR = path.join(APPDATA, "Adobe", "CoreSync", "plugins", "livetype");
+
+function ensureDir(dirPath) {
+    if (!fs.existsSync(dirPath)) {
+        fs.mkdirSync(dirPath, { recursive: true });
+    }
+}
+
+function getRootConfig() {
+    if (!fs.existsSync(ROOT_POINTER_FILE)) {
+        return { mode: "appdata", customPath: "", activeDir: DEFAULT_VAULT_DATA_DIR };
+    }
+    try {
+        const raw = JSON.parse(fs.readFileSync(ROOT_POINTER_FILE, "utf8"));
+        const mode = raw.mode || "appdata";
+        let activeDir = DEFAULT_VAULT_DATA_DIR;
+        if (mode === "portable") activeDir = PORTABLE_VAULT_DATA_DIR;
+        else if (mode === "custom" && raw.customPath) activeDir = path.resolve(raw.customPath);
+        return { mode, customPath: raw.customPath || "", activeDir };
+    } catch {
+        return { mode: "appdata", customPath: "", activeDir: DEFAULT_VAULT_DATA_DIR };
+    }
+}
+
+function setRootConfig({ mode, customPath }) {
+    ensureDir(DEFAULT_VAULT_DATA_DIR);
+    const cleanMode = ["appdata", "portable", "custom"].includes(mode) ? mode : "appdata";
+    const payload = {
+        mode: cleanMode,
+        customPath: cleanMode === "custom" && customPath ? path.resolve(customPath) : "",
+        updatedAt: new Date().toISOString(),
+    };
+    fs.writeFileSync(ROOT_POINTER_FILE, JSON.stringify(payload, null, 2), "utf8");
+    return getRootConfig();
+}
+
+function getPaths() {
+    const { activeDir } = getRootConfig();
+    return {
+        VAULT_DATA_DIR: activeDir,
+        VAULT_CONFIG_FILE: path.join(activeDir, "config.json"),
+        VAULT_DB_FILE: path.join(activeDir, "vault_db.json"),
+        VAULT_FONTS_DIR: path.join(activeDir, "fonts"),
+        VAULT_POSTERS_DIR: path.join(activeDir, "posters"),
+        VAULT_WEB_THUMBS_DIR: path.join(activeDir, "web_thumbnails"),
+        VAULT_DOWNLOADS_DIR: path.join(activeDir, "downloads"),
+    };
+}
+
+function ensureVaultDirectories() {
+    const p = getPaths();
+    ensureDir(p.VAULT_DATA_DIR);
+    ensureDir(p.VAULT_FONTS_DIR);
+    ensureDir(p.VAULT_POSTERS_DIR);
+    ensureDir(p.VAULT_WEB_THUMBS_DIR);
+    ensureDir(p.VAULT_DOWNLOADS_DIR);
+    ensureDir(ADOBE_SYNC_DIR);
+}
+
+const exported = {
+    APPDATA,
+    LOCALAPPDATA,
+    DEFAULT_VAULT_DATA_DIR,
+    PORTABLE_VAULT_DATA_DIR,
+    ROOT_POINTER_FILE,
+    ADOBE_SYNC_DIR,
+    MASTER_FAVORITES_FILE,
+    PLUGIN_LAUNCHER_FILE,
+    ADOBE_COMMON_FONTS_DIR,
+    USER_WIN_FONTS_DIR,
+    SYSTEM_WIN_FONTS_DIR,
+    ADOBE_CORESYNC_DIR,
+    ensureDir,
+    ensureVaultDirectories,
+    getRootConfig,
+    setRootConfig,
+    getPaths,
+};
+
+for (const key of [
+    "VAULT_DATA_DIR",
+    "VAULT_CONFIG_FILE",
+    "VAULT_DB_FILE",
+    "VAULT_FONTS_DIR",
+    "VAULT_POSTERS_DIR",
+    "VAULT_WEB_THUMBS_DIR",
+    "VAULT_DOWNLOADS_DIR",
+]) {
+    Object.defineProperty(exported, key, {
+        enumerable: true,
+        get: () => getPaths()[key],
+    });
+}
+
+module.exports = exported;

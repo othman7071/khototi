@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; font-src 'self' file: data:; script-src 'self';" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Arabic Font Vault v5.3 — Adobe Fonts &amp; MyFonts Specimen Browser</title>
+    <script src="./boot_theme.js"></script>
+    <style id="vault-font-faces"></style>
+    <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+    <div id="app" class="app-shell">
+        <!-- Top Header -->
+        <header class="topbar">
+            <div class="brand">
+                <div class="brand-logo">ض</div>
+                <div class="brand-text">
+                    <div class="brand-title-row">
+                        <span class="brand-title">Arabic Font Vault</span>
+                        <span class="version-badge">v5.3</span>
+                    </div>
+                    <span class="brand-sub">Arabic Typography &amp; Adobe Creative Cloud</span>
+                </div>
+            </div>
+
+            <div class="search-bar-wrap">
+                <span class="search-icon">⌕</span>
+                <input id="global-search" type="text" placeholder="Search font families, calligraphy styles, or keywords…" spellcheck="false" />
+                <button id="btn-clear-search" class="icon-clear hidden" title="Clear search">×</button>
+            </div>
+
+            <div class="topbar-actions">
+                <!-- User / Developer Mode Switch -->
+                <div class="mode-switch" role="group" aria-label="Workspace Mode">
+                    <button id="btn-mode-user" class="mode-btn active" title="Pure designer workspace (Adobe Fonts / MyFonts experience)">User Mode</button>
+                    <button id="btn-mode-dev" class="mode-btn" title="Reveal diagnostics, Telegram sync, web lookup, and calibration tools">Developer Mode</button>
+                </div>
+
+                <!-- Clean User Import Button -->
+                <div class="dropdown-wrap">
+                    <button id="btn-import-menu" class="btn-outline" title="Add fonts from folder or archive">
+                        <span>+ Add Fonts</span>
+                    </button>
+                    <div id="import-dropdown" class="dropdown-menu hidden">
+                        <button id="btn-import-folder">Import Folder (incl. Subfolders)…</button>
+                        <button id="btn-import-files">Import Archives / Fonts / Export…</button>
+                        <button id="btn-rescan-photos-pick" class="dev-only">Pick Export Folder &amp; Match Photos…</button>
+                    </div>
+                </div>
+
+                <!-- Light / Dark Theme Toggle -->
+                <button id="btn-surface-toggle" class="btn-icon-pill" title="Switch Light / Dark Workspace">
+                    <span id="surface-icon">☀</span>
+                    <span id="surface-label">Dark</span>
+                </button>
+
+                <!-- General Settings -->
+                <button id="btn-open-settings" class="btn-icon-pill" title="General Settings &amp; Background Tray">
+                    <span>⚙</span>
+                    <span>Settings</span>
+                </button>
+
+                <!-- Subtle Update Available Pill (Hidden until new GitHub release exists) -->
+                <button id="btn-update-available" class="btn-icon-pill update-pill hidden" title="A newer version of Arabic Font Vault is available on GitHub">
+                    <span>↑</span>
+                    <span id="update-pill-label">Update Ready</span>
+                </button>
+
+                <!-- Adobe Live Status Pill -->
+                <div class="adobe-pill" title="Live synced with Adobe Favorite Fonts panel">
+                    <span class="adobe-dot"></span>
+                    <span id="adobe-active-count">0 Active in Adobe</span>
+                </div>
+            </div>
+        </header>
+
+        <!-- Developer Mode Maintenance Toolbar (Hidden in User Mode) -->
+        <div id="dev-toolbar" class="dev-toolbar dev-only">
+            <span class="dev-toolbar-label">Developer Diagnostics</span>
+            <button id="btn-tg-connect" class="dev-btn">
+                <span id="tg-status-dot" class="status-dot offline"></span>
+                <span id="tg-status-label">Connect Telegram</span>
+            </button>
+            <button id="btn-sync-history" class="dev-btn hidden">↻ Sync Channel</button>
+            <button id="btn-scan-system-fonts" class="dev-btn">Scan Installed Fonts</button>
+            <button id="btn-dev-only-system" class="dev-btn" title="Show only fonts installed on Windows / Adobe CoreSync">Only Installed Fonts</button>
+            <button id="btn-rescan-photos" class="dev-btn">Re-Scan Local Photos</button>
+            <button id="btn-batch-web-thumbs" class="dev-btn">Fetch Missing Web Thumbnails</button>
+            <button id="btn-reanalyze-lib" class="dev-btn">Re-Calibrate &amp; Re-Analyze Library</button>
+            <button id="btn-dedup-fonts" class="dev-btn" title="Remove duplicate font faces &amp; cross-format (.ttf/.otf) duplicates">Remove Duplicate Fonts</button>
+            <button id="btn-open-cache" class="dev-btn">Open Cache Folder</button>
+            <button id="btn-grant-common" class="dev-btn hidden">Unlock Common Files\Adobe\Fonts</button>
+            <span id="dev-stats-readout" class="dev-stats"></span>
+        </div>
+
+        <!-- Developer Mode Root Storage Switcher (Hidden in User Mode) -->
+        <div id="dev-root-bar" class="dev-root-bar dev-only">
+            <span class="dev-root-label">Vault Root Location:</span>
+            <span id="dev-root-path" class="dev-root-path" title="">AppData</span>
+            <button id="btn-root-appdata" class="dev-btn root-mode-btn" data-mode="appdata">AppData Default</button>
+            <button id="btn-root-portable" class="dev-btn root-mode-btn" data-mode="portable">Current Dir (Portable)</button>
+            <button id="btn-root-custom" class="dev-btn root-mode-btn" data-mode="custom">Custom Path…</button>
+            <label class="dev-check" title="Copy existing database, fonts, and thumbnails into the new location">
+                <input id="chk-root-migrate" type="checkbox" checked />
+                <span>Copy data on switch</span>
+            </label>
+            <div class="inline-slider-group" style="margin-left:10px;border-left:1px solid var(--border);padding-left:12px;">
+                <span class="dev-root-label">Thumb Size:</span>
+                <input id="dev-thumb-size-slider" type="range" min="110" max="340" step="10" value="190" style="width:95px;" />
+                <span id="dev-thumb-size-val" class="slider-val">190px</span>
+            </div>
+        </div>
+
+        <!-- Sync / Batch Progress Banner -->
+        <div id="sync-banner" class="sync-banner hidden">
+            <div class="sync-banner-info">
+                <span class="spinner"></span>
+                <span id="sync-banner-text">Working…</span>
+            </div>
+            <div class="sync-progress-track">
+                <div id="sync-progress-fill" class="sync-progress-fill" style="width: 12%"></div>
+            </div>
+            <button id="btn-cancel-sync" class="dev-btn">Stop</button>
+        </div>
+
+        <!-- Main Workspace -->
+        <div class="workspace">
+            <!-- Left MyFonts-Style Filter Sidebar -->
+            <aside id="sidebar" class="sidebar">
+                <div class="sidebar-top-header">
+                    <span class="filters-heading">Filters</span>
+                    <button id="btn-sidebar-reset" class="sidebar-reset-link hidden">Reset</button>
+                </div>
+
+                <!-- Clean Browse Scope Links (No heavy blue pill box) -->
+                <div class="sidebar-browse-list">
+                    <button class="nav-filter active" data-scope="all">
+                        <span>All Fonts</span>
+                        <span id="count-all" class="nav-count">0</span>
+                    </button>
+                    <button class="nav-filter" data-scope="activated">
+                        <span>Active in Adobe</span>
+                        <span id="count-activated" class="nav-count accent">0</span>
+                    </button>
+                    <button class="nav-filter" data-scope="system">
+                        <span>Installed Fonts</span>
+                        <span id="count-system" class="nav-count">0</span>
+                    </button>
+                    <button class="nav-filter" data-scope="recent">
+                        <span>Recently Added</span>
+                        <span id="count-recent" class="nav-count">0</span>
+                    </button>
+                </div>
+
+                <!-- 1. Writing System & Language (Expanded by default) -->
+                <details class="mf-accordion" open>
+                    <summary class="mf-acc-header">
+                        <span class="mf-acc-title-wrap">
+                            <span class="mf-acc-title">Writing System &amp; Language</span>
+                            <span class="mf-info-icon" title="Filter fonts by Arabic script, Bilingual AR/EN, or Latin-only coverage">i</span>
+                        </span>
+                        <span class="mf-chevron" aria-hidden="true">⌄</span>
+                    </summary>
+                    <div class="mf-acc-body">
+                        <div class="specimen-card-grid">
+                            <button class="chip-filter specimen-mini-card active" data-script="ALL">
+                                <span class="sc-label">All</span>
+                                <span class="sc-sub">AR &amp; EN</span>
+                            </button>
+                            <button class="chip-filter specimen-mini-card" data-script="AR">
+                                <span class="sc-label sc-ar-sample">عربي</span>
+                                <span class="sc-sub">Arabic Only</span>
+                            </button>
+                            <button class="chip-filter specimen-mini-card" data-script="AR/EN">
+                                <span class="sc-label">أ / A</span>
+                                <span class="sc-sub">AR + EN</span>
+                            </button>
+                            <button class="chip-filter specimen-mini-card" data-script="EN">
+                                <span class="sc-label">Aa</span>
+                                <span class="sc-sub">Latin Only</span>
+                            </button>
+                        </div>
+                    </div>
+                </details>
+
+                <!-- 2. Calligraphy & Styles (Expanded by default — 2-col Specimen Style Cards like Image 1 & 3) -->
+                <details class="mf-accordion" open>
+                    <summary class="mf-acc-header">
+                        <span class="mf-acc-title-wrap">
+                            <span class="mf-acc-title">Calligraphy &amp; Styles</span>
+                            <span class="mf-info-icon" title="Visual style &amp; Arabic calligraphy classifications">i</span>
+                        </span>
+                        <span class="mf-chevron" aria-hidden="true">⌄</span>
+                    </summary>
+                    <div class="mf-acc-body">
+                        <div id="style-filter-list" class="specimen-card-grid">
+                            <button class="style-chip specimen-style-card" data-style="kufic" data-specimen="kufic">
+                                <span class="sc-ar">كوفي</span>
+                                <span class="sc-en">Kufic</span>
+                            </button>
+                            <button class="style-chip specimen-style-card" data-style="naskh" data-specimen="naskh">
+                                <span class="sc-ar">نسخ</span>
+                                <span class="sc-en">Naskh</span>
+                            </button>
+                            <button class="style-chip specimen-style-card" data-style="ruqaa" data-specimen="ruqaa">
+                                <span class="sc-ar">رقعة</span>
+                                <span class="sc-en">Ruqaa</span>
+                            </button>
+                            <button class="style-chip specimen-style-card" data-style="diwani" data-specimen="diwani">
+                                <span class="sc-ar">ديواني</span>
+                                <span class="sc-en">Diwani</span>
+                            </button>
+                            <button class="style-chip specimen-style-card" data-style="thuluth" data-specimen="thuluth">
+                                <span class="sc-ar">ثلث</span>
+                                <span class="sc-en">Thuluth</span>
+                            </button>
+                            <button class="style-chip specimen-style-card" data-style="handwritten" data-specimen="handwritten">
+                                <span class="sc-ar">حر</span>
+                                <span class="sc-en">Freehand</span>
+                            </button>
+                            <button class="style-chip specimen-style-card" data-style="geometric" data-specimen="geometric">
+                                <span class="sc-ar">هندسي</span>
+                                <span class="sc-en">Geometric</span>
+                            </button>
+                            <button class="style-chip specimen-style-card" data-style="display" data-specimen="display">
+                                <span class="sc-ar">عناوين</span>
+                                <span class="sc-en">Display</span>
+                            </button>
+                        </div>
+                        <div id="more-styles-wrap" class="specimen-card-grid more-styles-wrap hidden">
+                            <button class="style-chip specimen-style-card" data-style="editorial" data-specimen="editorial">
+                                <span class="sc-ar">مطبعي</span>
+                                <span class="sc-en">Editorial</span>
+                            </button>
+                        </div>
+                        <button id="btn-toggle-more-styles" class="mf-show-all-link">
+                            <span>Show all</span>
+                            <span class="show-all-chev">⌄</span>
+                        </button>
+                    </div>
+                </details>
+
+                <!-- 3. Visual Properties (Expanded by default — "A" Glyph Indicators above Range Sliders like Image 2) -->
+                <details class="mf-accordion" open>
+                    <summary class="mf-acc-header">
+                        <span class="mf-acc-title-wrap">
+                            <span class="mf-acc-title">Visual Properties</span>
+                            <span class="mf-info-icon" title="Filter by calibrated optical Weight (100–900), Width, and Stroke Contrast. Drag thumbs or click an A indicator.">i</span>
+                        </span>
+                        <span class="mf-chevron" aria-hidden="true">⌄</span>
+                    </summary>
+                    <div class="mf-acc-body mf-sliders-stack">
+                        <!-- Weight -->
+                        <div class="prop-slider-block">
+                            <div class="prop-header-row">
+                                <span class="prop-label">Weight</span>
+                                <span id="weight-range-label" class="sidebar-range-val">100 – 900</span>
+                            </div>
+                            <div class="glyph-scale-row">
+                                <button class="glyph-ind-btn weight-pill" data-w="200" title="Thin / Light (200)">
+                                    <span class="glyph-a g-w-thin">A</span><span class="glyph-ar">أ</span>
+                                </button>
+                                <button class="glyph-ind-btn weight-pill" data-w="400" title="Regular (400)">
+                                    <span class="glyph-a g-w-reg">A</span><span class="glyph-ar">أ</span>
+                                </button>
+                                <button class="glyph-ind-btn weight-pill" data-w="900" title="Bold / Black (900)">
+                                    <span class="glyph-a g-w-bold">A</span><span class="glyph-ar">أ</span>
+                                </button>
+                            </div>
+                            <div class="dual-range-wrap mf-dual-track">
+                                <div class="dual-range-track"></div>
+                                <div id="dual-range-fill" class="dual-range-fill"></div>
+                                <input id="weight-min-slider" type="range" min="100" max="900" step="100" value="100" />
+                                <input id="weight-max-slider" type="range" min="100" max="900" step="100" value="900" />
+                            </div>
+                        </div>
+
+                        <!-- Width -->
+                        <div class="prop-slider-block">
+                            <div class="prop-header-row">
+                                <span class="prop-label">Width</span>
+                                <span id="width-range-label" class="sidebar-range-val">All</span>
+                            </div>
+                            <div class="glyph-scale-row">
+                                <button class="glyph-ind-btn width-glyph-btn" data-width-val="1" title="Condensed">
+                                    <span class="glyph-a g-wd-cond">A</span>
+                                </button>
+                                <button class="glyph-ind-btn width-glyph-btn" data-width-val="2" title="Normal">
+                                    <span class="glyph-a g-wd-norm">A</span>
+                                </button>
+                                <button class="glyph-ind-btn width-glyph-btn" data-width-val="3" title="Extended">
+                                    <span class="glyph-a g-wd-ext">A</span>
+                                </button>
+                            </div>
+                            <div class="dual-range-wrap mf-dual-track">
+                                <div class="dual-range-track"></div>
+                                <div id="width-range-fill" class="dual-range-fill"></div>
+                                <input id="width-min-slider" type="range" min="1" max="3" step="1" value="1" />
+                                <input id="width-max-slider" type="range" min="1" max="3" step="1" value="3" />
+                            </div>
+                        </div>
+
+                        <!-- Contrast -->
+                        <div class="prop-slider-block">
+                            <div class="prop-header-row">
+                                <span class="prop-label">Contrast</span>
+                                <span id="contrast-range-label" class="sidebar-range-val">All</span>
+                            </div>
+                            <div class="glyph-scale-row">
+                                <button class="glyph-ind-btn contrast-glyph-btn" data-contrast-val="1" title="Low / Monoline">
+                                    <span class="glyph-a g-ct-low">A</span>
+                                </button>
+                                <button class="glyph-ind-btn contrast-glyph-btn" data-contrast-val="2" title="Medium Contrast">
+                                    <span class="glyph-a g-ct-med">A</span>
+                                </button>
+                                <button class="glyph-ind-btn contrast-glyph-btn" data-contrast-val="3" title="High Contrast">
+                                    <span class="glyph-a g-ct-high">A</span>
+                                </button>
+                            </div>
+                            <div class="dual-range-wrap mf-dual-track">
+                                <div class="dual-range-track"></div>
+                                <div id="contrast-range-fill" class="dual-range-fill"></div>
+                                <input id="contrast-min-slider" type="range" min="1" max="3" step="1" value="1" />
+                                <input id="contrast-max-slider" type="range" min="1" max="3" step="1" value="3" />
+                            </div>
+                        </div>
+                    </div>
+                </details>
+
+                <!-- 4. English Classification (Collapsed by default) -->
+                <details class="mf-accordion">
+                    <summary class="mf-acc-header">
+                        <span class="mf-acc-title-wrap">
+                            <span class="mf-acc-title">English Classification</span>
+                            <span class="mf-info-icon" title="Classify Latin / bilingual typefaces (Sans, Serif, Slab, Mono, Script, Blackletter)">i</span>
+                        </span>
+                        <span class="mf-chevron" aria-hidden="true">⌄</span>
+                    </summary>
+                    <div class="mf-acc-body">
+                        <div class="specimen-card-grid">
+                            <button class="style-chip specimen-style-card" data-style="sans" data-specimen="sans">Sans Serif</button>
+                            <button class="style-chip specimen-style-card" data-style="serif" data-specimen="serif">Serif</button>
+                            <button class="style-chip specimen-style-card" data-style="slab" data-specimen="slab">Slab Serif</button>
+                            <button class="style-chip specimen-style-card" data-style="mono" data-specimen="mono">Monospace</button>
+                            <button class="style-chip specimen-style-card" data-style="script" data-specimen="script">Script</button>
+                            <button class="style-chip specimen-style-card" data-style="blackletter" data-specimen="blackletter">Blackletter</button>
+                        </div>
+                    </div>
+                </details>
+
+                <!-- 5. Advanced Typography & Features (Collapsed by default) -->
+                <details class="mf-accordion">
+                    <summary class="mf-acc-header">
+                        <span class="mf-acc-title-wrap">
+                            <span class="mf-acc-title">Advanced Typography &amp; Features</span>
+                            <span class="mf-info-icon" title="OpenType technical capabilities and system font visibility">i</span>
+                        </span>
+                        <span class="mf-chevron" aria-hidden="true">⌄</span>
+                    </summary>
+                    <div class="mf-acc-body">
+                        <div class="cap-list mf-checkbox-list">
+                            <label class="cap-check mf-check">
+                                <input id="cap-variable" type="checkbox" />
+                                <span>Variable Fonts</span>
+                            </label>
+                            <label class="cap-check mf-check">
+                                <input id="cap-tashkeel" type="checkbox" />
+                                <span>Supports Tashkeel (تشكيل)</span>
+                            </label>
+                            <label class="cap-check mf-check">
+                                <input id="cap-indic" type="checkbox" />
+                                <span>Arabic Numerals (١٢٣)</span>
+                            </label>
+                            <label class="cap-check mf-check">
+                                <input id="cap-bilingual" type="checkbox" />
+                                <span>Bilingual (AR + EN)</span>
+                            </label>
+                            <label class="cap-check mf-check" title="Hide built-in Windows/Office system fonts while keeping user-installed, Adobe, and Vault fonts">
+                                <input id="chk-hide-win-defaults" type="checkbox" />
+                                <span>Hide System Default Fonts</span>
+                            </label>
+                            <label class="cap-check mf-check">
+                                <input id="cap-italic" type="checkbox" />
+                                <span>Has Italic / Oblique</span>
+                            </label>
+                            <label class="cap-check mf-check">
+                                <input id="cap-mono" type="checkbox" />
+                                <span>Monospace Fixed-Width</span>
+                            </label>
+                            <label class="cap-check mf-check">
+                                <input id="cap-cyrillic" type="checkbox" />
+                                <span>Cyrillic / Multilingual</span>
+                            </label>
+                            <label class="cap-check mf-check">
+                                <input id="cap-activated" type="checkbox" />
+                                <span>Active in Adobe</span>
+                            </label>
+                        </div>
+                    </div>
+                </details>
+            </aside>
+
+            <!-- Content Area -->
+            <main class="content-area">
+                <!-- Sticky MyFonts-Style Interactive Specimen Bar -->
+                <div class="specimen-sticky-bar">
+                    <div class="specimen-bar-main">
+                        <div class="sample-control-wrap">
+                            <select id="sample-preset-select" title="Sample text presets">
+                                <option value="أبجد هوز حطي كلمن — تصميم موشن جرافيك ١٢٣">Headline (AR)</option>
+                                <option value="خطوط عربية احترافية للموشن جرافيك والتصميم الإعلاني ٢٠٢٦">Paragraph (AR)</option>
+                                <option value="٠١٢٣٤٥٦٧٨٩ · 0123456789">Numerals (١٢٣)</option>
+                                <option value="إبداع بصري · Creative Studio">Brand Name</option>
+                                <option value="The quick brown fox jumps over the lazy dog 0123">English (EN)</option>
+                            </select>
+                            <input id="tester-text" type="text" value="أبجد هوز حطي كلمن — تصميم موشن جرافيك ١٢٣" placeholder="Type custom sample text…" spellcheck="false" />
+                        </div>
+
+                        <div class="inline-slider-group">
+                            <span class="inline-label">Size</span>
+                            <input id="slider-size" type="range" min="18" max="96" value="38" />
+                            <span id="val-size" class="slider-val">38px</span>
+                        </div>
+
+                        <div class="bar-right-controls">
+                            <span id="visible-count-label" class="visible-count">0 families</span>
+                            <select id="sort-select" title="Sort fonts">
+                                <option value="recent">Featured (Posters First)</option>
+                                <option value="newest">Newest Posts</option>
+                                <option value="name">Alphabetical</option>
+                                <option value="weights">Most Styles</option>
+                            </select>
+                            <div class="view-switcher" role="tablist">
+                                <button id="btn-view-grid" class="view-btn active" title="Adobe Fonts Grid Cards">⊞</button>
+                                <button id="btn-view-tester" class="view-btn" title="MyFonts Full-Width List &amp; Specimen Strip">≡</button>
+                                <button id="btn-view-gallery" class="view-btn" title="Poster Gallery">▤</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Active Filter Chips Strip -->
+                    <div id="active-filter-bar" class="active-filter-bar hidden">
+                        <div id="active-filter-chips" class="active-filter-chips"></div>
+                        <span id="active-filter-match-count" class="active-filter-count"></span>
+                        <button id="btn-clear-all-filters" class="btn-clear-all">Clear All</button>
+                    </div>
+                </div>
+
+                <!-- Scrollable Font Showcase Viewport -->
+                <div id="vault-viewport" class="vault-viewport">
+                    <div id="empty-state" class="empty-state hidden">
+                        <div class="empty-glyph">ض</div>
+                        <h2>No Fonts Loaded Yet</h2>
+                        <p>Import a folder containing your font packs, or switch to Developer Mode to connect a live Telegram channel.</p>
+                        <div class="empty-actions">
+                            <button id="btn-empty-folder" class="btn-primary">Import Font Folder…</button>
+                            <button id="btn-empty-local" class="btn-outline">Import Archives / Export…</button>
+                        </div>
+                    </div>
+
+                    <div id="specimen-grid" class="specimen-grid"></div>
+                    <div id="type-tester-list" class="type-tester-list hidden"></div>
+                    <div id="poster-gallery" class="poster-gallery hidden"></div>
+                    <div id="load-more-wrap" class="load-more-wrap hidden">
+                        <button id="btn-load-more" class="btn-outline">Load More Fonts</button>
+                    </div>
+                </div>
+            </main>
+
+            <!-- Editorial Family Detail Drawer -->
+            <aside id="detail-drawer" class="detail-drawer hidden">
+                <div class="drawer-header">
+                    <div class="drawer-title-block">
+                        <div class="drawer-meta-line">
+                            <span id="drawer-script-badge" class="subtle-tag">AR</span>
+                            <span id="drawer-weights-badge" class="subtle-tag">1 Style</span>
+                        </div>
+                        <h2 id="drawer-family-name">Font Family</h2>
+                    </div>
+                    <button id="btn-close-drawer" class="icon-btn" title="Close">×</button>
+                </div>
+
+                <div class="drawer-master-actions">
+                    <button id="btn-drawer-activate-all" class="btn-primary flex-1">Activate Family</button>
+                    <button id="btn-drawer-web-fetch" class="btn-outline dev-only" title="Find verified web specimen images">🔍 Find Web Images</button>
+                    <button id="btn-drawer-reveal" class="btn-outline dev-only" title="Show in Explorer">📁</button>
+                    <button id="btn-drawer-delete" class="btn-danger-ghost dev-only" title="Remove from Vault">🗑</button>
+                </div>
+
+                <div class="drawer-scroll">
+                    <!-- Interactive Specimen Controls inside Drawer -->
+                    <div id="drawer-thumbs-wrap" class="drawer-thumbs-wrap hidden">
+                        <div class="section-label">Showcase Posters</div>
+                        <div id="drawer-thumbs-strip" class="drawer-thumbs-strip"></div>
+                    </div>
+
+                    <div id="drawer-tags" class="drawer-tags"></div>
+
+                    <div id="drawer-caption-box" class="drawer-caption hidden">
+                        <div class="section-label">Notes</div>
+                        <p id="drawer-caption-text"></p>
+                    </div>
+
+                    <!-- Developer-Only Technical Metadata Inspector -->
+                    <div id="drawer-dev-meta" class="drawer-dev-meta dev-only">
+                        <div class="section-label">Developer Metadata</div>
+                        <pre id="drawer-dev-json" class="dev-json-box"></pre>
+                    </div>
+
+                    <div class="drawer-section">
+                        <div class="section-header-row">
+                            <span class="section-label">Typeface Styles</span>
+                        </div>
+                        <div id="drawer-weights-list" class="drawer-weights-list"></div>
+                    </div>
+
+                    <div class="drawer-section">
+                        <div class="section-label">Character Glyph Waterfall</div>
+                        <div id="drawer-glyphs" class="drawer-glyphs"></div>
+                    </div>
+                </div>
+            </aside>
+        </div>
+    </div>
+
+    <!-- Lightbox Modal for Poster Zoom -->
+    <div id="lightbox-backdrop" class="lightbox-backdrop hidden">
+        <button id="btn-close-lightbox" class="lightbox-close">×</button>
+        <img id="lightbox-img" src="" alt="Poster Zoom" />
+    </div>
+
+    <!-- Telegram Setup & Channel Modal (Developer Mode) -->
+    <div id="tg-modal-backdrop" class="modal-backdrop hidden">
+        <div class="modal-card">
+            <div class="modal-header">
+                <div>
+                    <h3>Telegram MTProto Connection</h3>
+                    <p class="modal-sub">One-time session stored locally with Windows DPAPI encryption</p>
+                </div>
+                <button id="btn-close-tg-modal" class="icon-btn">×</button>
+            </div>
+
+            <div class="modal-body">
+                <div class="proxy-box">
+                    <div class="proxy-box-header">
+                        <label class="proxy-toggle-label">
+                            <input id="proxy-enabled" type="checkbox" />
+                            <span>Use Proxy (MTProto / SOCKS5)</span>
+                        </label>
+                        <button id="btn-toggle-proxy-fields" class="dev-btn">Configure</button>
+                    </div>
+                    <div style="margin-top:8px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                        <button id="btn-fetch-solispirit" class="dev-btn accent">⚡ Auto-Pick Live Proxy (SoliSpirit/mtproto)</button>
+                        <select id="solispirit-proxy-select" class="hidden" style="height:26px;font-size:11px;flex:1;min-width:150px;"></select>
+                    </div>
+                    <div id="proxy-fields-panel" class="proxy-fields hidden">
+                        <label class="full-label">
+                            <span>Quick-Paste Proxy Link</span>
+                            <div class="inline-row">
+                                <input id="proxy-link-input" type="text" placeholder="t.me/proxy?..., tg://socks?..., or host:port" />
+                                <button id="btn-parse-proxy" class="dev-btn">Apply</button>
+                            </div>
+                        </label>
+                        <div class="form-grid">
+                            <label>
+                                <span>Proxy Type</span>
+                                <select id="proxy-mode">
+                                    <option value="socks5">SOCKS5</option>
+                                    <option value="mtproxy">MTProto Proxy</option>
+                                </select>
+                            </label>
+                            <label>
+                                <span>Host</span>
+                                <input id="proxy-host" type="text" placeholder="127.0.0.1" />
+                            </label>
+                        </div>
+                        <div class="form-grid">
+                            <label>
+                                <span>Port</span>
+                                <input id="proxy-port" type="text" placeholder="10808" />
+                            </label>
+                            <label id="proxy-secret-wrap" class="hidden">
+                                <span>MTProto Secret</span>
+                                <input id="proxy-secret" type="text" />
+                            </label>
+                            <label id="proxy-user-wrap">
+                                <span>Username</span>
+                                <input id="proxy-user" type="text" />
+                            </label>
+                        </div>
+                        <div id="proxy-pass-wrap" class="full-label">
+                            <label>
+                                <span>Password</span>
+                                <input id="proxy-pass" type="password" />
+                            </label>
+                        </div>
+                        <div class="inline-end">
+                            <button id="btn-save-proxy" class="dev-btn">Save Proxy</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="tg-step-creds" class="tg-step">
+                    <div class="info-callout">
+                        Create API credentials at <a href="#" id="link-my-telegram">my.telegram.org</a>
+                        <div style="margin-top:8px;">
+                            <button id="btn-open-api-portal" class="dev-btn">🔑 Open my.telegram.org In-App</button>
+                        </div>
+                    </div>
+                    <div class="form-grid">
+                        <label><span>API ID</span><input id="tg-api-id" type="text" placeholder="12345678" /></label>
+                        <label><span>API Hash</span><input id="tg-api-hash" type="password" placeholder="32-char hex" /></label>
+                    </div>
+                    <label class="full-label"><span>Phone Number</span><input id="tg-phone" type="text" placeholder="+9647XXXXXXXXX" /></label>
+                    <div id="tg-login-error" class="form-error hidden"></div>
+                    <div class="modal-actions"><button id="btn-tg-send-code" class="btn-primary">Send Verification Code</button></div>
+                </div>
+
+                <div id="tg-step-code" class="tg-step hidden">
+                    <p class="step-desc">Enter the verification code sent to your Telegram app.</p>
+                    <label class="full-label"><span>Code</span><input id="tg-code-input" type="text" placeholder="12345" /></label>
+                    <div id="tg-code-error" class="form-error hidden"></div>
+                    <div class="modal-actions"><button id="btn-tg-submit-code" class="btn-primary">Verify Code</button></div>
+                </div>
+
+                <div id="tg-step-password" class="tg-step hidden">
+                    <p class="step-desc">Enter your Telegram Two-Step Verification password.</p>
+                    <label class="full-label"><span>Password <span id="tg-password-hint" class="muted"></span></span><input id="tg-password-input" type="password" /></label>
+                    <div id="tg-pass-error" class="form-error hidden"></div>
+                    <div class="modal-actions"><button id="btn-tg-submit-pass" class="btn-primary">Unlock</button></div>
+                </div>
+
+                <div id="tg-step-channel" class="tg-step hidden">
+                    <div class="account-banner">
+                        <div><strong id="tg-user-name">Connected</strong><span id="tg-user-phone" class="muted"></span></div>
+                        <button id="btn-tg-logout" class="btn-danger-ghost">Log Out</button>
+                    </div>
+                    <label class="full-label"><span>Joined Channels</span><select id="tg-channel-select"><option value="">Loading…</option></select></label>
+                    <label class="full-label"><span>Or @channelname / link</span><input id="tg-channel-input" type="text" /></label>
+                    <label class="full-label">
+                        <span>Backfill Depth</span>
+                        <select id="tg-sync-depth">
+                            <option value="150">150 posts</option>
+                            <option value="400" selected>400 posts</option>
+                            <option value="1000">1,000 posts</option>
+                        </select>
+                    </label>
+                    <div id="tg-channel-error" class="form-error hidden"></div>
+                    <div class="modal-actions">
+                        <button id="btn-tg-connect-only" class="btn-outline">Watch Live Only</button>
+                        <button id="btn-tg-connect-and-sync" class="btn-primary">Connect &amp; Sync</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- General Settings Modal -->
+    <div id="settings-modal-backdrop" class="modal-backdrop hidden">
+        <div class="modal-card">
+            <div class="modal-header">
+                <div>
+                    <h3>General Settings</h3>
+                    <p class="modal-sub">Background tray, startup behavior, and Adobe Creative Cloud bridge</p>
+                </div>
+                <button id="btn-close-settings" class="icon-btn">×</button>
+            </div>
+            <div class="modal-body">
+                <div class="setting-row">
+                    <div>
+                        <div class="setting-title">Minimize to System Tray on Close</div>
+                        <div class="setting-desc">Keep Arabic Font Vault running silently in the system tray so Adobe fonts &amp; live sync remain active.</div>
+                    </div>
+                    <input id="set-minimize-tray" type="checkbox" checked />
+                </div>
+                <div class="setting-row">
+                    <div>
+                        <div class="setting-title">Start Minimized in System Tray</div>
+                        <div class="setting-desc">Start quietly in the background without opening the main browser window.</div>
+                    </div>
+                    <input id="set-start-minimized" type="checkbox" />
+                </div>
+                <div class="setting-row">
+                    <div>
+                        <div class="setting-title">Launch at Windows Startup</div>
+                        <div class="setting-desc">Start Arabic Font Vault automatically in the background when you sign in to Windows.</div>
+                    </div>
+                    <input id="set-launch-login" type="checkbox" />
+                </div>
+                <div class="setting-row">
+                    <div>
+                        <div class="setting-title">Auto-Launch When Adobe CEP Plugin Opens</div>
+                        <div class="setting-desc">Automatically start Font Vault in the tray whenever Favorite Fonts Sync opens in PS, AI, or AE.</div>
+                    </div>
+                    <input id="set-plugin-autolaunch" type="checkbox" checked />
+                </div>
+                <div class="setting-row">
+                    <div>
+                        <div class="setting-title">Workspace Theme</div>
+                        <div class="setting-desc">Switch between high-contrast MyFonts Light or Dark workspace.</div>
+                    </div>
+                    <select id="set-theme-select" style="height:32px;background:var(--bg-subtle);border:1px solid var(--border-strong);border-radius:7px;color:var(--text-main);padding:0 10px;">
+                        <option value="dark">Dark Workspace</option>
+                        <option value="light">Light Workspace (MyFonts)</option>
+                    </select>
+                </div>
+                <div class="setting-row">
+                    <div>
+                        <div class="setting-title">Hide Windows System Default Fonts</div>
+                        <div class="setting-desc">Hide built-in Windows/Office fonts (Arial, Segoe UI, Times New Roman, Traditional Arabic, etc.) while keeping your installed fonts.</div>
+                    </div>
+                    <input id="set-hide-sys-defaults" type="checkbox" />
+                </div>
+                <div class="setting-row">
+                    <div>
+                        <div class="setting-title">Installed Windows &amp; Adobe Fonts</div>
+                        <div class="setting-desc">Scan Windows &amp; Creative Cloud CoreSync for installed Arabic and English typefaces.</div>
+                    </div>
+                    <button id="btn-settings-scan-system" class="btn-outline">Scan Now</button>
+                </div>
+                <div class="setting-row">
+                    <div>
+                        <div class="setting-title">Active Vault Data Folder</div>
+                        <div id="settings-root-readout" class="setting-desc">Loading…</div>
+                    </div>
+                    <button id="btn-settings-open-folder" class="btn-outline">Open Folder</button>
+                </div>
+                <div class="setting-row">
+                    <div>
+                        <div class="setting-title">Automatically Check for Updates</div>
+                        <div class="setting-desc">Quietly check GitHub Releases on startup and notify when a new release is ready.</div>
+                    </div>
+                    <input id="set-auto-check-updates" type="checkbox" checked />
+                </div>
+                <div class="setting-row">
+                    <div>
+                        <div class="setting-title">Software Updates</div>
+                        <div id="settings-update-status" class="setting-desc">Current version: v5.3.0</div>
+                    </div>
+                    <div style="display:flex;gap:8px;align-items:center;">
+                        <button id="btn-check-updates" class="btn-outline">Check Now</button>
+                        <button id="btn-install-update" class="btn-primary hidden">Download &amp; Install</button>
+                    </div>
+                </div>
+                <div class="modal-actions" style="margin-top:14px;">
+                    <button id="btn-settings-save" class="btn-primary">Save Settings</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="toast-container" class="toast-container"></div>
+
+    <script src="./typographicAnalyzer.js"></script>
+    <script src="./app.js"></script>
+</body>
+</html>

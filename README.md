@@ -1,0 +1,73 @@
+# Khototi — Arabic Font Vault & Adobe Creative Cloud Fonts Bridge
+
+An **Adobe Fonts / MyFonts-inspired** Windows desktop typography browser (`font-vault/`) and unified **Adobe CEP Extension** (`cep/`) for **Photoshop**, **Illustrator**, and **After Effects 2026**.
+
+Connect directly to Telegram via **MTProto (GramJS)** or import local font folders/archives (`.zip`, `.rar`, `.ttf`, `.otf`), browse Arabic & English font families with deep typographic filtering, activate fonts live in Adobe apps without restarting, and sync favorites across all three Creative Cloud applications in real time.
+
+---
+
+## Features
+
+- **MyFonts & Adobe Fonts Inspired UI (`v5.3`):**
+  - Zero-flicker startup with synchronous pre-paint theme initialization (`boot_theme.js` + `ready-to-show`).
+  - Clean `290px` collapsible accordion filter sidebar (`Writing System & Language`, `Calligraphy & Styles`, `Visual Properties`, `English Classification`, `Advanced Typography & Features`) with `54px` Arabic specimen cards and neutral range sliders for **Weight**, **Width**, and **Contrast**.
+  - **Specimen Grid Mode**, **MyFonts Type Tester Mode** (full-width live RTL/LTR rows + sequential poster filmstrips), and **Family Detail Drawer** with full weight waterfall & glyph map.
+- **Authentic Poster Resolution & Web Lookup:**
+  - Strict priority pairing (`Local Telegram/Folder Photos` -> `Verified Official Web Thumbnails` -> `Live @font-face Specimen Preview`).
+  - Multi-image carousel arrows on Grid cards and Developer Mode tools (`🔍 Find Web Images`, `× Remove Image`, library deduplication, root storage switcher, OpenType/Canvas visual recalibration).
+- **Telegram MTProto Integration:**
+  - In-app DPAPI-encrypted login, built-in `SoliSpirit/mtproto` / SOCKS5 proxy support, history backfill with progress bar, and live `NewMessage` listener.
+- **Live Adobe Creative Cloud Bridge:**
+  - Instant font installation into Windows User Fonts + `C:\Program Files\Common Files\Adobe\Fonts` (`AddFontResourceW` + `WM_FONTCHANGE`).
+  - Real-time bidirectional sync with `%APPDATA%\AdobeFontSync\master_favorites.json` watched by the CEP panel (`cep/`).
+- **Built-in GitHub Releases Updater:**
+  - Optional quiet startup check and one-click **Check Now / Download & Install** inside **General Settings** backed by GitHub Releases.
+
+---
+
+## Repository Structure
+
+```text
+├── font-vault/          # Electron desktop app (main process, MTProto, OpenType parser, UI)
+├── cep/                 # Unified Adobe CEP Extension (PHXS, ILST, AEFT)
+├── sync_engine.py       # Read-only native Adobe star extractor & sync helper
+├── install.bat          # Standalone CEP extension installer script
+├── launch_font_vault.bat
+└── .github/workflows/   # Automated syntax CI & Windows NSIS Release workflow
+```
+
+---
+
+## Running from Source
+
+```powershell
+git clone https://github.com/othman7071/khototi.git
+cd khototi/font-vault
+npm install
+npm start
+```
+
+Or download the latest pre-built Windows installer (`Arabic Font Vault Setup *.exe`) directly from **[GitHub Releases](https://github.com/othman7071/khototi/releases)**.
+
+### Build Windows Installer (`.exe`)
+```powershell
+cd font-vault
+npm run dist
+```
+
+### Install Adobe CEP Extension (`cep`)
+Run `install.bat` as needed to deploy the CEP panel into Adobe Creative Cloud extensions (`%APPDATA%\Adobe\CEP\extensions\`).
+
+---
+
+## Telegram API Setup
+
+1. Open **Developer Mode → Connect Telegram**.
+2. Create API credentials (`api_id`, `api_hash`) at `my.telegram.org` (or use the built-in **Create API Key In-App** portal with SOCKS5/WARP support).
+3. Enter your phone number & verification code once — your session is encrypted locally via Windows DPAPI (`safeStorage`).
+
+---
+
+## License
+
+[MIT](LICENSE)

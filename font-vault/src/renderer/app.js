@@ -1,0 +1,2211 @@
+(function () {
+    "use strict";
+
+    const DEFAULT_AR_SAMPLE = "أبجد هوز حطي كلمن — تصميم موشن جرافيك ١٢٣";
+    const DEFAULT_EN_SAMPLE = "The quick brown fox jumps over the lazy dog 0123";
+
+    const STYLE_LABELS = {
+        kufic: "كوفي · Kufic",
+        naskh: "نسخ · Naskh",
+        ruqaa: "رقعة · Ruqaa",
+        diwani: "ديواني · Diwani",
+        thuluth: "ثلث · Thuluth",
+        handwritten: "حر · Freehand",
+        display: "عناوين · Display",
+        geometric: "هندسي · Geometric",
+        editorial: "مطبعي · Editorial",
+        sans: "Sans Serif",
+        serif: "Serif",
+        slab: "Slab Serif",
+        mono: "Monospace",
+        script: "Script",
+        blackletter: "Blackletter",
+    };
+
+    const state = {
+        appMode: "user", // "user" (default) | "developer"
+        families: [],
+        activationMap: {},
+        adobeCommonWritable: false,
+        telegramStatus: {},
+        savedConfigHint: {},
+        viewMode: "grid", // "grid" | "tester" | "gallery"
+        scope: "all",
+        scriptFilter: "ALL",
+        styleFilters: new Set(),
+        weightMin: 100,
+        weightMax: 900,
+        widthMin: 1,
+        widthMax: 3,
+        contrastMin: 1,
+        contrastMax: 3,
+        capItalic: false,
+        capMono: false,
+        capCyrillic: false,
+        capVariable: false,
+        capTashkeel: false,
+        capIndic: false,
+        capBilingual: false,
+        capActivated: false,
+        hideSystemDefaultFonts: false,
+        searchQuery: "",
+        sortBy: "recent",
+        testerText: DEFAULT_AR_SAMPLE,
+        fontSize: 38,
+        lightTheme: false,
+        devThumbHeight: 190,
+        selectedFamilyId: null,
+        registeredFonts: new Set(),
+        carouselIndexByFamily: new Map(),
+        isAnalyzingVisual: false,
+        latestUpdateInfo: null,
+        rootConfig: { mode: "appdata", customPath: "", activeDir: "" },
+        currentFilteredList: [],
+        renderedCount: 0,
+    };
+    const PAGE_SIZE = 48;
+
+    function debounce(fn, waitMs) {
+        let timer = null;
+        return function (...args) {
+            clearTimeout(timer);
+            timer = setTimeout(() => fn.apply(this, args), waitMs);
+        };
+    }
+
+    const $ = (id) => document.getElementById(id);
+    const fontFacesEl = $("vault-font-faces");
+    const globalSearchEl = $("global-search");
+    const btnClearSearch = $("btn-clear-search");
+
+    const btnModeUser = $("btn-mode-user");
+    const btnModeDev = $("btn-mode-dev");
+
+    const btnImportMenu = $("btn-import-menu");
+    const importDropdown = $("import-dropdown");
+    const btnImportFiles = $("btn-import-files");
+    const btnImportFolder = $("btn-import-folder");
+    const btnRescanPhotosPick = $("btn-rescan-photos-pick");
+
+    const btnSurfaceToggle = $("btn-surface-toggle");
+    const surfaceIcon = $("surface-icon");
+    const surfaceLabel = $("surface-label");
+    const btnOpenSettings = $("btn-open-settings");
+    const btnUpdateAvailable = $("btn-update-available");
+    const updatePillLabel = $("update-pill-label");
+    const adobeActiveCount = $("adobe-active-count");
+
+    // General Settings Modal
+    const settingsModal = $("settings-modal-backdrop");
+    const btnCloseSettings = $("btn-close-settings");
+    const setMinimizeTray = $("set-minimize-tray");
+    const setStartMinimized = $("set-start-minimized");
+    const setLaunchLogin = $("set-launch-login");
+    const setPluginAutolaunch = $("set-plugin-autolaunch");
+    const setHideSysDefaults = $("set-hide-sys-defaults");
+    const setThemeSelect = $("set-theme-select");
+    const setAutoCheckUpdates = $("set-auto-check-updates");
+    const settingsRootReadout = $("settings-root-readout");
+    const settingsUpdateStatus = $("settings-update-status");
+    const btnSettingsScanSystem = $("btn-settings-scan-system");
+    const btnSettingsOpenFolder = $("btn-settings-open-folder");
+    const btnCheckUpdates = $("btn-check-updates");
+    const btnInstallUpdate = $("btn-install-update");
+    const btnSettingsSave = $("btn-settings-save");
+    const chkHideWinDefaults = $("chk-hide-win-defaults");
+
+    // Developer Toolbar
+    const btnTgConnect = $("btn-tg-connect");
+    const tgStatusDot = $("tg-status-dot");
+    const tgStatusLabel = $("tg-status-label");
+    const btnSyncHistory = $("btn-sync-history");
+    const btnScanSystemFonts = $("btn-scan-system-fonts");
+    const btnDevOnlySystem = $("btn-dev-only-system");
+    const btnRescanPhotos = $("btn-rescan-photos");
+    const btnBatchWebThumbs = $("btn-batch-web-thumbs");
+    const btnReanalyzeLib = $("btn-reanalyze-lib");
+    const btnDedupFonts = $("btn-dedup-fonts");
+    const btnOpenCache = $("btn-open-cache");
+    const btnGrantCommon = $("btn-grant-common");
+    const devStatsReadout = $("dev-stats-readout");
+    const devRootPathEl = $("dev-root-path");
+    const btnRootAppData = $("btn-root-appdata");
+    const btnRootPortable = $("btn-root-portable");
+    const btnRootCustom = $("btn-root-custom");
+    const chkRootMigrate = $("chk-root-migrate");
+    const devThumbSizeSlider = $("dev-thumb-size-slider");
+    const devThumbSizeVal = $("dev-thumb-size-val");
+
+    const syncBanner = $("sync-banner");
+    const syncBannerText = $("sync-banner-text");
+    const syncProgressFill = $("sync-progress-fill");
+    const btnCancelSync = $("btn-cancel-sync");
+
+    const countAllEl = $("count-all");
+    const countActivatedEl = $("count-activated");
+    const countSystemEl = $("count-system");
+    const countRecentEl = $("count-recent");
+
+    const weightMinSlider = $("weight-min-slider");
+    const weightMaxSlider = $("weight-max-slider");
+    const weightRangeLabel = $("weight-range-label");
+    const dualRangeFill = $("dual-range-fill");
+
+    const widthMinSlider = $("width-min-slider");
+    const widthMaxSlider = $("width-max-slider");
+    const widthRangeLabel = $("width-range-label");
+    const widthRangeFill = $("width-range-fill");
+
+    const contrastMinSlider = $("contrast-min-slider");
+    const contrastMaxSlider = $("contrast-max-slider");
+    const contrastRangeLabel = $("contrast-range-label");
+    const contrastRangeFill = $("contrast-range-fill");
+
+    const btnSidebarReset = $("btn-sidebar-reset");
+    const btnToggleMoreStyles = $("btn-toggle-more-styles");
+    const moreStylesWrap = $("more-styles-wrap");
+
+    const capItalicEl = $("cap-italic");
+    const capMonoEl = $("cap-mono");
+    const capCyrillicEl = $("cap-cyrillic");
+    const capVariableEl = $("cap-variable");
+    const capTashkeelEl = $("cap-tashkeel");
+    const capIndicEl = $("cap-indic");
+    const capBilingualEl = $("cap-bilingual");
+    const capActivatedEl = $("cap-activated");
+
+    const activeFilterBar = $("active-filter-bar");
+    const activeFilterChips = $("active-filter-chips");
+    const activeFilterMatchCount = $("active-filter-match-count");
+    const btnClearAllFilters = $("btn-clear-all-filters");
+
+    const samplePresetSelect = $("sample-preset-select");
+    const testerTextEl = $("tester-text");
+    const sliderSize = $("slider-size");
+    const valSize = $("val-size");
+    const visibleCountLabel = $("visible-count-label");
+    const sortSelectEl = $("sort-select");
+    const btnViewGrid = $("btn-view-grid");
+    const btnViewTester = $("btn-view-tester");
+    const btnViewGallery = $("btn-view-gallery");
+
+    const emptyStateEl = $("empty-state");
+    const vaultViewport = $("vault-viewport");
+    const specimenGridEl = $("specimen-grid");
+    const typeTesterListEl = $("type-tester-list");
+    const posterGalleryEl = $("poster-gallery");
+    const loadMoreWrap = $("load-more-wrap");
+    const btnLoadMore = $("btn-load-more");
+
+    const detailDrawer = $("detail-drawer");
+    const btnCloseDrawer = $("btn-close-drawer");
+    const drawerScriptBadge = $("drawer-script-badge");
+    const drawerWeightsBadge = $("drawer-weights-badge");
+    const drawerFamilyName = $("drawer-family-name");
+    const btnDrawerActivateAll = $("btn-drawer-activate-all");
+    const btnDrawerWebFetch = $("btn-drawer-web-fetch");
+    const btnDrawerReveal = $("btn-drawer-reveal");
+    const btnDrawerDelete = $("btn-drawer-delete");
+    const drawerThumbsWrap = $("drawer-thumbs-wrap");
+    const drawerThumbsStrip = $("drawer-thumbs-strip");
+    const drawerTagsEl = $("drawer-tags");
+    const drawerCaptionBox = $("drawer-caption-box");
+    const drawerCaptionText = $("drawer-caption-text");
+    const drawerDevJson = $("drawer-dev-json");
+    const drawerWeightsList = $("drawer-weights-list");
+    const drawerGlyphsEl = $("drawer-glyphs");
+
+    const lightboxBackdrop = $("lightbox-backdrop");
+    const btnCloseLightbox = $("btn-close-lightbox");
+    const lightboxImg = $("lightbox-img");
+
+    // Telegram Modal
+    const tgModal = $("tg-modal-backdrop");
+    const btnCloseTgModal = $("btn-close-tg-modal");
+    const tgStepCreds = $("tg-step-creds");
+    const tgStepCode = $("tg-step-code");
+    const tgStepPassword = $("tg-step-password");
+    const tgStepChannel = $("tg-step-channel");
+    const tgApiId = $("tg-api-id");
+    const tgApiHash = $("tg-api-hash");
+    const tgPhone = $("tg-phone");
+    const tgLoginError = $("tg-login-error");
+    const btnTgSendCode = $("btn-tg-send-code");
+    const tgCodeInput = $("tg-code-input");
+    const tgCodeError = $("tg-code-error");
+    const btnTgSubmitCode = $("btn-tg-submit-code");
+    const tgPasswordInput = $("tg-password-input");
+    const tgPasswordHint = $("tg-password-hint");
+    const tgPassError = $("tg-pass-error");
+    const btnTgSubmitPass = $("btn-tg-submit-pass");
+    const tgUserName = $("tg-user-name");
+    const tgUserPhone = $("tg-user-phone");
+    const btnTgLogout = $("btn-tg-logout");
+    const tgChannelSelect = $("tg-channel-select");
+    const tgChannelInput = $("tg-channel-input");
+    const tgSyncDepth = $("tg-sync-depth");
+    const tgChannelError = $("tg-channel-error");
+    const btnTgConnectOnly = $("btn-tg-connect-only");
+    const btnTgConnectAndSync = $("btn-tg-connect-and-sync");
+
+    const proxyEnabled = $("proxy-enabled");
+    const btnToggleProxyFields = $("btn-toggle-proxy-fields");
+    const proxyFieldsPanel = $("proxy-fields-panel");
+    const proxyLinkInput = $("proxy-link-input");
+    const btnParseProxy = $("btn-parse-proxy");
+    const proxyMode = $("proxy-mode");
+    const proxyHost = $("proxy-host");
+    const proxyPort = $("proxy-port");
+    const proxySecretWrap = $("proxy-secret-wrap");
+    const proxySecret = $("proxy-secret");
+    const proxyUserWrap = $("proxy-user-wrap");
+    const proxyUser = $("proxy-user");
+    const proxyPassWrap = $("proxy-pass-wrap");
+    const proxyPass = $("proxy-pass");
+    const btnSaveProxy = $("btn-save-proxy");
+    const btnOpenApiPortal = $("btn-open-api-portal");
+    const btnFetchSoliSpirit = $("btn-fetch-solispirit");
+    const soliSpiritSelect = $("solispirit-proxy-select");
+    let soliSpiritProxies = [];
+
+    // -----------------------------------------------------------------
+    // HELPERS
+    // -----------------------------------------------------------------
+    function hasArabicChars(str) {
+        return /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.test(str || "");
+    }
+
+    function toFileUrl(winPath) {
+        if (!winPath) return "";
+        const normalized = String(winPath).replace(/\\/g, "/").replace(/^\/+/, "");
+        return encodeURI("file:///" + normalized).replace(/#/g, "%23").replace(/\?/g, "%3F");
+    }
+
+    function getFamilyThumbnails(fam) {
+        const clean = (arr) =>
+            (arr || []).filter((tp) => tp && !String(tp).toLowerCase().includes("generated_thumbnails"));
+        if (Array.isArray(fam.thumbnails) && fam.thumbnails.length > 0) return clean(fam.thumbnails);
+        if (fam.posterPath) return clean([fam.posterPath]);
+        return [];
+    }
+
+    function showToast(msg, type = "info") {
+        const container = $("toast-container");
+        const el = document.createElement("div");
+        el.className = `toast ${type}`;
+        el.textContent = msg;
+        container.appendChild(el);
+        setTimeout(() => {
+            el.style.opacity = "0";
+            el.style.transition = "opacity 0.2s";
+            setTimeout(() => el.remove(), 220);
+        }, 3800);
+    }
+
+    function openLightbox(srcUrl) {
+        if (!srcUrl) return;
+        lightboxImg.src = srcUrl;
+        lightboxBackdrop.classList.remove("hidden");
+    }
+
+    btnCloseLightbox.addEventListener("click", () => lightboxBackdrop.classList.add("hidden"));
+    lightboxBackdrop.addEventListener("click", (ev) => {
+        if (ev.target === lightboxBackdrop) lightboxBackdrop.classList.add("hidden");
+    });
+
+    function ensureFontFaceLoaded(face, familyName) {
+        const psKey = (face?.ps || familyName || "font").replace(/[^a-zA-Z0-9_-]/g, "_");
+        const alias = `VaultFace_${psKey}`;
+        if (state.registeredFonts.has(alias)) return alias;
+        state.registeredFonts.add(alias);
+
+        if (face?.file_path) {
+            const url = toFileUrl(face.file_path);
+            const rule = `@font-face { font-family: "${alias}"; src: url("${url}"); font-display: swap; }\n`;
+            fontFacesEl.appendChild(document.createTextNode(rule));
+        }
+        return alias;
+    }
+
+    function getPrimaryFace(fam) {
+        if (!fam.faces || fam.faces.length === 0) return null;
+        return (
+            fam.faces.find((f) => /^(regular|roman|normal|book|medium)$/i.test(f.style)) ||
+            fam.faces[0]
+        );
+    }
+
+    const WIDTH_STOPS = ["", "condensed", "normal", "extended"];
+    const CONTRAST_STOPS = ["", "low", "medium", "high"];
+
+    function getDisplayFace(fam) {
+        const faces = fam.faces || [];
+        if (faces.length === 0) return { face: null, styleBadge: "" };
+        if (faces.length === 1) return { face: faces[0], styleBadge: "" };
+
+        const weightActive = state.weightMin > 100 || state.weightMax < 900;
+        const widthActive = state.widthMin > 1 || state.widthMax < 3;
+        const contrastActive = state.contrastMin > 1 || state.contrastMax < 3;
+
+        if (!weightActive && !widthActive && !contrastActive) {
+            return { face: getPrimaryFace(fam), styleBadge: "" };
+        }
+
+        let pool = faces;
+        if (widthActive) {
+            const allowedWidths = new Set(WIDTH_STOPS.slice(state.widthMin, state.widthMax + 1));
+            const wMatches = pool.filter((f) => {
+                const wp = f.widthProportion || "normal";
+                if (allowedWidths.has(wp)) return true;
+                const st = f.style || "";
+                if (allowedWidths.has("condensed") && /cond|narrow|compress/i.test(st)) return true;
+                if (allowedWidths.has("extended") && /ext|wide|expand/i.test(st)) return true;
+                return allowedWidths.has("normal") && /normal|regular|medium/i.test(st);
+            });
+            if (wMatches.length > 0) pool = wMatches;
+        }
+        if (contrastActive) {
+            const allowedContrasts = new Set(CONTRAST_STOPS.slice(state.contrastMin, state.contrastMax + 1));
+            const cMatches = pool.filter((f) => allowedContrasts.has(f.contrast || fam.contrast || "medium"));
+            if (cMatches.length > 0) pool = cMatches;
+        }
+
+        let chosen = pool[0];
+        if (weightActive) {
+            const targetW = (state.weightMin + state.weightMax) / 2;
+            const inRange = pool.filter((f) => {
+                const w = f.opticalWeight || f.weightClass || 400;
+                return w >= state.weightMin && w <= state.weightMax;
+            });
+            const candidates = inRange.length > 0 ? inRange : pool;
+            const styleBonus = (styleStr) => {
+                const st = (styleStr || "").toLowerCase();
+                if (targetW >= 850 && /black|heavy|ultra/i.test(st)) return -60;
+                if (targetW >= 650 && targetW < 850 && /bold/i.test(st) && !/semi|demi|extra/i.test(st)) return -50;
+                if (targetW >= 450 && targetW < 600 && /medium/i.test(st)) return -50;
+                if (targetW >= 350 && targetW < 450 && /regular|normal|book|roman/i.test(st)) return -50;
+                if (targetW >= 250 && targetW < 350 && /light/i.test(st) && !/extra|ultra/i.test(st)) return -50;
+                if (targetW <= 250 && /thin|hairline|extralight|ultralight/i.test(st)) return -60;
+                return 0;
+            };
+            chosen = candidates.slice().sort((a, b) => {
+                const wa = a.weightClass || a.opticalWeight || 400;
+                const wb = b.weightClass || b.opticalWeight || 400;
+                const da = Math.abs(wa - targetW) + styleBonus(a.style);
+                const db = Math.abs(wb - targetW) + styleBonus(b.style);
+                return da - db;
+            })[0];
+        } else {
+            chosen =
+                pool.find((f) => /^(regular|roman|normal|book|medium)$/i.test(f.style)) || pool[0];
+        }
+
+        return {
+            face: chosen,
+            styleBadge: chosen?.style || "",
+        };
+    }
+
+    function isFamilyActivated(fam) {
+        const rec = state.activationMap[(fam.family || "").toLowerCase()];
+        return Boolean(rec && rec.activePostscripts && rec.activePostscripts.length > 0);
+    }
+
+    function isFaceActivated(fam, ps) {
+        const rec = state.activationMap[(fam.family || "").toLowerCase()];
+        return Boolean(rec && rec.activePostscripts && rec.activePostscripts.includes(ps));
+    }
+
+    function getSampleForFont(fam, userText) {
+        const trimmed = (userText || "").trim();
+        if (!trimmed) {
+            return fam.supports_arabic ? DEFAULT_AR_SAMPLE : DEFAULT_EN_SAMPLE;
+        }
+        if (!hasArabicChars(trimmed) && fam.script === "AR") return DEFAULT_AR_SAMPLE;
+        if (hasArabicChars(trimmed) && fam.script === "EN") return DEFAULT_EN_SAMPLE;
+        return trimmed;
+    }
+
+    // -----------------------------------------------------------------
+    // USER MODE vs DEVELOPER MODE
+    // -----------------------------------------------------------------
+    function applyAppMode(mode) {
+        state.appMode = mode === "developer" ? "developer" : "user";
+        document.documentElement.setAttribute("data-mode", state.appMode);
+        document.body.classList.toggle("dev-mode", state.appMode === "developer");
+        try { window.localStorage.setItem("afv_mode", state.appMode); } catch {}
+        btnModeUser.classList.toggle("active", state.appMode === "user");
+        btnModeDev.classList.toggle("active", state.appMode === "developer");
+        updateCounters();
+        if (state.selectedFamilyId) openDetailDrawer(state.selectedFamilyId);
+    }
+
+    btnModeUser.addEventListener("click", async () => {
+        applyAppMode("user");
+        await window.fontVault.setAppMode("user");
+    });
+
+    btnModeDev.addEventListener("click", async () => {
+        applyAppMode("developer");
+        await window.fontVault.setAppMode("developer");
+    });
+
+    // -----------------------------------------------------------------
+    // FILTERING & SORTING
+    // -----------------------------------------------------------------
+    function isSystemDefaultFont(fam) {
+        return fam && fam.systemOrigin === "windows" && fam.source === "system";
+    }
+
+    function getFilteredFamilies() {
+        const q = state.searchQuery.trim().toLowerCase();
+
+        const list = state.families.filter((fam) => {
+            if (state.hideSystemDefaultFonts && isSystemDefaultFont(fam)) return false;
+            if (state.scope === "activated" && !isFamilyActivated(fam)) return false;
+            if (state.scope === "system" && !fam.isSystemInstalled) return false;
+            if (state.scope === "recent" && fam.source === "local" && !fam.messageId) return false;
+
+            if (state.scriptFilter !== "ALL" && fam.script !== state.scriptFilter) return false;
+
+            if (state.weightMin > 100 || state.weightMax < 900) {
+                const faces = fam.faces && fam.faces.length ? fam.faces : [{ weightClass: fam.weightClass || 400, opticalWeight: fam.opticalWeight }];
+                const matchW = faces.some((f) => {
+                    const w = f.opticalWeight || f.weightClass || fam.opticalWeight || 400;
+                    return w >= state.weightMin && w <= state.weightMax;
+                });
+                if (!matchW) return false;
+            }
+
+            if (state.contrastMin > 1 || state.contrastMax < 3) {
+                const allowedC = CONTRAST_STOPS.slice(state.contrastMin, state.contrastMax + 1);
+                if (!allowedC.includes(fam.contrast || "medium")) return false;
+            }
+            if (state.widthMin > 1 || state.widthMax < 3) {
+                const allowedW = WIDTH_STOPS.slice(state.widthMin, state.widthMax + 1);
+                if (!allowedW.includes(fam.widthProportion || "normal")) return false;
+            }
+
+            if (state.styleFilters.size > 0) {
+                const famStyles = Array.isArray(fam.styles) ? fam.styles : [];
+                let anyMatch = false;
+                for (const s of state.styleFilters) {
+                    if (famStyles.includes(s)) { anyMatch = true; break; }
+                }
+                if (!anyMatch) return false;
+            }
+
+            const caps = fam.capabilities || {};
+            if (state.capItalic && !caps.hasItalic) return false;
+            if (state.capMono && !caps.isMonospace && !(fam.styles || []).includes("mono")) return false;
+            if (state.capCyrillic && !caps.supportsCyrillic) return false;
+            if (state.capVariable && !caps.isVariable) return false;
+            if (state.capTashkeel && !caps.supportsTashkeel) return false;
+            if (state.capIndic && !caps.supportsArabicIndicNumerals) return false;
+            if (state.capBilingual && fam.script !== "AR/EN") return false;
+            if (state.capActivated && !isFamilyActivated(fam)) return false;
+
+            if (q) {
+                const hay = [
+                    fam.family,
+                    fam.postscript,
+                    fam.caption,
+                    ...(fam.styles || []).map((s) => STYLE_LABELS[s] || s),
+                    ...(fam.faces || []).map((f) => `${f.ps} ${f.style}`),
+                ]
+                    .join(" ")
+                    .toLowerCase();
+                if (!hay.includes(q)) return false;
+            }
+            return true;
+        });
+
+        list.sort((a, b) => {
+            if (state.sortBy === "name") return (a.family || "").localeCompare(b.family || "");
+            if (state.sortBy === "weights") return (b.faces?.length || 0) - (a.faces?.length || 0);
+            if (state.sortBy === "newest") {
+                return (b.messageId || 0) - (a.messageId || 0) || String(b.addedAt || "").localeCompare(String(a.addedAt || ""));
+            }
+            // "recent" / Featured: showcase posters first, then newest messageId
+            const aThumb = getFamilyThumbnails(a).length > 0 ? 1 : 0;
+            const bThumb = getFamilyThumbnails(b).length > 0 ? 1 : 0;
+            if (bThumb !== aThumb) return bThumb - aThumb;
+            return (b.messageId || 0) - (a.messageId || 0) || String(b.addedAt || "").localeCompare(String(a.addedAt || ""));
+        });
+
+        return list;
+    }
+
+    function updateDualRangeUI() {
+        const minV = state.weightMin;
+        const maxV = state.weightMax;
+        weightMinSlider.value = String(minV);
+        weightMaxSlider.value = String(maxV);
+        weightRangeLabel.textContent = minV === maxV ? `${minV}` : `${minV} – ${maxV}`;
+        dualRangeFill.style.left = `${((minV - 100) / 800) * 100}%`;
+        dualRangeFill.style.right = `${100 - ((maxV - 100) / 800) * 100}%`;
+
+        document.querySelectorAll(".weight-pill").forEach((b) => {
+            const w = Number(b.dataset.w);
+            b.classList.toggle("active", minV === w && maxV === w);
+        });
+
+        // Width range (1..3)
+        if (widthMinSlider && widthMaxSlider) {
+            const wMin = state.widthMin;
+            const wMax = state.widthMax;
+            widthMinSlider.value = String(wMin);
+            widthMaxSlider.value = String(wMax);
+            const capNames = ["", "Condensed", "Normal", "Extended"];
+            widthRangeLabel.textContent =
+                wMin === 1 && wMax === 3
+                    ? "All"
+                    : wMin === wMax
+                        ? capNames[wMin]
+                        : `${capNames[wMin]} – ${capNames[wMax]}`;
+            widthRangeFill.style.left = `${((wMin - 1) / 2) * 100}%`;
+            widthRangeFill.style.right = `${100 - ((wMax - 1) / 2) * 100}%`;
+            document.querySelectorAll(".width-glyph-btn").forEach((b) => {
+                const v = Number(b.dataset.widthVal);
+                b.classList.toggle("active", wMin === v && wMax === v);
+            });
+        }
+
+        // Contrast range (1..3)
+        if (contrastMinSlider && contrastMaxSlider) {
+            const cMin = state.contrastMin;
+            const cMax = state.contrastMax;
+            contrastMinSlider.value = String(cMin);
+            contrastMaxSlider.value = String(cMax);
+            const cNames = ["", "Low", "Medium", "High"];
+            contrastRangeLabel.textContent =
+                cMin === 1 && cMax === 3
+                    ? "All"
+                    : cMin === cMax
+                        ? cNames[cMin]
+                        : `${cNames[cMin]} – ${cNames[cMax]}`;
+            contrastRangeFill.style.left = `${((cMin - 1) / 2) * 100}%`;
+            contrastRangeFill.style.right = `${100 - ((cMax - 1) / 2) * 100}%`;
+            document.querySelectorAll(".contrast-glyph-btn").forEach((b) => {
+                const v = Number(b.dataset.contrastVal);
+                b.classList.toggle("active", cMin === v && cMax === v);
+            });
+        }
+    }
+
+    function applyRepresentativeStyleCardFonts() {
+        const arCards = document.querySelectorAll(".specimen-style-card[data-style] .sc-ar");
+        arCards.forEach((spanEl) => {
+            const btn = spanEl.closest(".specimen-style-card");
+            const st = btn?.dataset.style;
+            if (!st) return;
+            const match = state.families.find(
+                (f) => f.supports_arabic && Array.isArray(f.styles) && f.styles.includes(st) && !f.isSystemInstalled
+            ) || state.families.find(
+                (f) => f.supports_arabic && Array.isArray(f.styles) && f.styles.includes(st)
+            );
+            const face = match ? getPrimaryFace(match) : null;
+            if (face) {
+                const alias = ensureFontFaceLoaded(face, match.family);
+                spanEl.style.fontFamily = `"${alias}", "Segoe UI", sans-serif`;
+            }
+        });
+    }
+
+    function renderActiveFilterBar(matchCount) {
+        const chips = [];
+        if (state.hideSystemDefaultFonts) {
+            chips.push({
+                label: "Hiding System Defaults",
+                clear: () => applyHideSystemDefaultFonts(false, true),
+            });
+        }
+        if (state.scope !== "all") {
+            const scopeLabel =
+                state.scope === "activated"
+                    ? "Active in Adobe"
+                    : state.scope === "system"
+                        ? "Installed Fonts"
+                        : "Recently Added";
+            chips.push({ label: scopeLabel, clear: () => { state.scope = "all"; document.querySelectorAll(".nav-filter").forEach((b) => b.classList.toggle("active", b.dataset.scope === "all")); } });
+        }
+        if (state.scriptFilter !== "ALL") {
+            chips.push({ label: `Script: ${state.scriptFilter}`, clear: () => { state.scriptFilter = "ALL"; document.querySelectorAll(".chip-filter").forEach((b) => b.classList.toggle("active", b.dataset.script === "ALL")); } });
+        }
+        if (state.weightMin > 100 || state.weightMax < 900) {
+            chips.push({ label: `Weight: ${state.weightMin}–${state.weightMax}`, clear: () => { state.weightMin = 100; state.weightMax = 900; updateDualRangeUI(); } });
+        }
+        if (state.contrastMin > 1 || state.contrastMax < 3) {
+            const cNames = ["", "Low", "Medium", "High"];
+            const txt = state.contrastMin === state.contrastMax ? cNames[state.contrastMin] : `${cNames[state.contrastMin]}–${cNames[state.contrastMax]}`;
+            chips.push({ label: `Contrast: ${txt}`, clear: () => { state.contrastMin = 1; state.contrastMax = 3; updateDualRangeUI(); } });
+        }
+        if (state.widthMin > 1 || state.widthMax < 3) {
+            const wNames = ["", "Condensed", "Normal", "Extended"];
+            const txt = state.widthMin === state.widthMax ? wNames[state.widthMin] : `${wNames[state.widthMin]}–${wNames[state.widthMax]}`;
+            chips.push({ label: `Width: ${txt}`, clear: () => { state.widthMin = 1; state.widthMax = 3; updateDualRangeUI(); } });
+        }
+        for (const st of state.styleFilters) {
+            chips.push({ label: STYLE_LABELS[st] || st, clear: () => { state.styleFilters.delete(st); document.querySelectorAll(`.style-chip[data-style="${st}"]`).forEach((b) => b.classList.remove("active")); } });
+        }
+        if (state.capItalic) chips.push({ label: "Italic", clear: () => { state.capItalic = false; capItalicEl.checked = false; } });
+        if (state.capMono) chips.push({ label: "Monospace", clear: () => { state.capMono = false; capMonoEl.checked = false; } });
+        if (state.capCyrillic) chips.push({ label: "Cyrillic", clear: () => { state.capCyrillic = false; capCyrillicEl.checked = false; } });
+        if (state.capVariable) chips.push({ label: "Variable", clear: () => { state.capVariable = false; capVariableEl.checked = false; } });
+        if (state.capTashkeel) chips.push({ label: "Tashkeel", clear: () => { state.capTashkeel = false; capTashkeelEl.checked = false; } });
+        if (state.capIndic) chips.push({ label: "Numerals ١٢٣", clear: () => { state.capIndic = false; capIndicEl.checked = false; } });
+        if (state.capBilingual) chips.push({ label: "AR + EN", clear: () => { state.capBilingual = false; capBilingualEl.checked = false; } });
+        if (state.capActivated) chips.push({ label: "Active in Adobe", clear: () => { state.capActivated = false; capActivatedEl.checked = false; } });
+        if (state.searchQuery.trim()) {
+            chips.push({ label: `"${state.searchQuery.trim()}"`, clear: () => { state.searchQuery = ""; globalSearchEl.value = ""; btnClearSearch.classList.add("hidden"); } });
+        }
+
+        if (btnSidebarReset) {
+            btnSidebarReset.classList.toggle("hidden", chips.length === 0);
+        }
+        if (chips.length === 0) {
+            activeFilterBar.classList.add("hidden");
+            return;
+        }
+        activeFilterBar.classList.remove("hidden");
+        activeFilterChips.innerHTML = "";
+        for (const c of chips) {
+            const el = document.createElement("span");
+            el.className = "active-chip";
+            const txt = document.createElement("span");
+            txt.textContent = c.label;
+            const rm = document.createElement("button");
+            rm.textContent = "×";
+            rm.addEventListener("click", () => { c.clear(); renderMainViewport(); });
+            el.appendChild(txt);
+            el.appendChild(rm);
+            activeFilterChips.appendChild(el);
+        }
+        activeFilterMatchCount.textContent = `${matchCount} matching`;
+    }
+
+    function updateCounters() {
+        const visiblePool = state.hideSystemDefaultFonts
+            ? state.families.filter((f) => !isSystemDefaultFont(f))
+            : state.families;
+        countAllEl.textContent = String(visiblePool.length);
+        countActivatedEl.textContent = String(visiblePool.filter(isFamilyActivated).length);
+        countSystemEl.textContent = String(visiblePool.filter((f) => Boolean(f.isSystemInstalled)).length);
+        countRecentEl.textContent = String(visiblePool.filter((f) => f.source !== "local" || f.messageId).length);
+
+        const totalMasterCount = Object.keys(state.activationMap).length;
+        adobeActiveCount.textContent = `${totalMasterCount} Active in Adobe`;
+
+        const withThumbs = state.families.filter((f) => getFamilyThumbnails(f).length > 0).length;
+        devStatsReadout.textContent = `${state.families.length} families · ${withThumbs} with posters · ${state.families.length - withThumbs} specimen`;
+
+        btnDevOnlySystem.classList.toggle("active", state.scope === "system");
+        btnGrantCommon.classList.toggle("hidden", state.adobeCommonWritable);
+    }
+
+    // -----------------------------------------------------------------
+    // RENDERING: INCREMENTAL 48-ITEM BATCHES (GRID, MYFONTS LIST, GALLERY)
+    // -----------------------------------------------------------------
+    function syncSelectionHighlight() {
+        document.querySelectorAll(".font-card, .tester-row, .gallery-card").forEach((el) => {
+            el.classList.toggle("active-selected", el.dataset.familyId === state.selectedFamilyId);
+        });
+    }
+
+    function updateLoadMoreBanner() {
+        const remaining = state.currentFilteredList.length - state.renderedCount;
+        if (remaining > 0) {
+            loadMoreWrap.classList.remove("hidden");
+            btnLoadMore.textContent = `Load More Fonts (${remaining} remaining)`;
+        } else {
+            loadMoreWrap.classList.add("hidden");
+        }
+    }
+
+    function renderMainViewport() {
+        updateCounters();
+        const list = getFilteredFamilies();
+        visibleCountLabel.textContent = `${list.length} ${list.length === 1 ? "family" : "families"}`;
+        renderActiveFilterBar(list.length);
+
+        vaultViewport.style.setProperty("--specimen-size", `${state.fontSize}px`);
+        vaultViewport.style.setProperty("--thumb-height", `${state.devThumbHeight}px`);
+        specimenGridEl.innerHTML = "";
+        typeTesterListEl.innerHTML = "";
+        posterGalleryEl.innerHTML = "";
+
+        if (state.families.length === 0) {
+            emptyStateEl.classList.remove("hidden");
+            specimenGridEl.classList.add("hidden");
+            typeTesterListEl.classList.add("hidden");
+            posterGalleryEl.classList.add("hidden");
+            loadMoreWrap.classList.add("hidden");
+            state.currentFilteredList = [];
+            state.renderedCount = 0;
+            return;
+        }
+        emptyStateEl.classList.add("hidden");
+
+        specimenGridEl.classList.toggle("hidden", state.viewMode !== "grid");
+        typeTesterListEl.classList.toggle("hidden", state.viewMode !== "tester");
+        posterGalleryEl.classList.toggle("hidden", state.viewMode !== "gallery");
+
+        state.currentFilteredList = list;
+        state.renderedCount = 0;
+
+        if (list.length === 0) {
+            if (state.viewMode === "grid") {
+                specimenGridEl.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--text-muted);padding:48px;">No fonts match the active filters.</div>`;
+            } else if (state.viewMode === "tester") {
+                typeTesterListEl.innerHTML = `<div style="text-align:center;color:var(--text-muted);padding:48px;">No fonts match the active filters.</div>`;
+            } else {
+                posterGalleryEl.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--text-muted);padding:48px;">No fonts match the active filters.</div>`;
+            }
+            loadMoreWrap.classList.add("hidden");
+            return;
+        }
+
+        renderNextBatch();
+    }
+
+    function renderNextBatch() {
+        const list = state.currentFilteredList;
+        if (!list || state.renderedCount >= list.length) {
+            updateLoadMoreBanner();
+            return;
+        }
+        const slice = list.slice(state.renderedCount, state.renderedCount + PAGE_SIZE);
+        state.renderedCount += slice.length;
+
+        const frag = document.createDocumentFragment();
+        if (state.viewMode === "grid") {
+            for (const fam of slice) frag.appendChild(buildGridCardElement(fam));
+            specimenGridEl.appendChild(frag);
+        } else if (state.viewMode === "tester") {
+            for (const fam of slice) frag.appendChild(buildTesterRowElement(fam));
+            typeTesterListEl.appendChild(frag);
+        } else {
+            for (const fam of slice) frag.appendChild(buildGalleryCardElement(fam));
+            posterGalleryEl.appendChild(frag);
+        }
+        updateLoadMoreBanner();
+    }
+
+    btnLoadMore.addEventListener("click", renderNextBatch);
+    vaultViewport.addEventListener(
+        "scroll",
+        () => {
+            if (state.renderedCount >= state.currentFilteredList.length) return;
+            if (vaultViewport.scrollTop + vaultViewport.clientHeight >= vaultViewport.scrollHeight - 450) {
+                renderNextBatch();
+            }
+        },
+        { passive: true }
+    );
+
+    function buildGridCardElement(fam) {
+        const { face: primary, styleBadge } = getDisplayFace(fam);
+        const alias = ensureFontFaceLoaded(primary, fam.family);
+        const activated = isFamilyActivated(fam);
+        const sample = getSampleForFont(fam, state.testerText);
+        const isRtl = hasArabicChars(sample);
+        const thumbs = getFamilyThumbnails(fam);
+
+        const card = document.createElement("div");
+        card.className = "font-card" + (state.selectedFamilyId === fam.id ? " active-selected" : "");
+        card.dataset.familyId = fam.id;
+        card.addEventListener("click", () => openDetailDrawer(fam.id));
+
+        const stage = document.createElement("div");
+        stage.className = "card-stage" + (thumbs.length > 0 ? " show-live-hover" : "");
+
+        const buildGeneratedSpecimen = () => {
+            const gen = document.createElement("div");
+            gen.className = "card-generated-specimen";
+            gen.style.fontFamily = `"${alias}", sans-serif`;
+            gen.dir = isRtl ? "rtl" : "ltr";
+            gen.textContent = sample;
+            return gen;
+        };
+
+        if (thumbs.length > 0) {
+            let idx = state.carouselIndexByFamily.get(fam.id) || 0;
+            if (idx >= thumbs.length) idx = 0;
+
+            const img = document.createElement("img");
+            img.className = "card-poster-img";
+            img.src = toFileUrl(thumbs[idx]);
+            img.loading = "lazy";
+            img.decoding = "async";
+            img.onerror = () => {
+                img.remove();
+                stage.classList.remove("show-live-hover");
+                stage.insertBefore(buildGeneratedSpecimen(), stage.firstChild);
+            };
+            stage.appendChild(img);
+
+            const hoverOverlay = document.createElement("div");
+            hoverOverlay.className = "card-hover-live";
+            hoverOverlay.style.fontFamily = `"${alias}", sans-serif`;
+            hoverOverlay.dir = isRtl ? "rtl" : "ltr";
+            hoverOverlay.textContent = sample;
+            stage.appendChild(hoverOverlay);
+
+            const rmBtn = document.createElement("button");
+            rmBtn.className = "thumb-remove-btn dev-only";
+            rmBtn.textContent = "×";
+            rmBtn.title = "Remove this thumbnail";
+            rmBtn.addEventListener("mouseenter", () => stage.classList.remove("show-live-hover"));
+            rmBtn.addEventListener("mouseleave", () => stage.classList.add("show-live-hover"));
+            rmBtn.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                removeSpecificThumbnail(fam.id, thumbs[idx]);
+            });
+            stage.appendChild(rmBtn);
+
+            if (thumbs.length > 1) {
+                const dotsWrap = document.createElement("div");
+                dotsWrap.className = "carousel-dots";
+                const dotEls = thumbs.map((_, dIdx) => {
+                    const dot = document.createElement("span");
+                    dot.className = "carousel-dot" + (dIdx === idx ? " active" : "");
+                    dotsWrap.appendChild(dot);
+                    return dot;
+                });
+
+                const updateSlide = (nextIdx) => {
+                    idx = (nextIdx + thumbs.length) % thumbs.length;
+                    state.carouselIndexByFamily.set(fam.id, idx);
+                    img.src = toFileUrl(thumbs[idx]);
+                    dotEls.forEach((d, i) => d.classList.toggle("active", i === idx));
+                };
+
+                const prevBtn = document.createElement("button");
+                prevBtn.className = "carousel-btn prev";
+                prevBtn.textContent = "‹";
+                prevBtn.title = "Previous showcase poster";
+                prevBtn.addEventListener("mouseenter", () => stage.classList.remove("show-live-hover"));
+                prevBtn.addEventListener("mouseleave", () => stage.classList.add("show-live-hover"));
+                prevBtn.addEventListener("click", (ev) => {
+                    ev.stopPropagation();
+                    updateSlide(idx - 1);
+                });
+
+                const nextBtn = document.createElement("button");
+                nextBtn.className = "carousel-btn next";
+                nextBtn.textContent = "›";
+                nextBtn.title = "Next showcase poster";
+                nextBtn.addEventListener("mouseenter", () => stage.classList.remove("show-live-hover"));
+                nextBtn.addEventListener("mouseleave", () => stage.classList.add("show-live-hover"));
+                nextBtn.addEventListener("click", (ev) => {
+                    ev.stopPropagation();
+                    updateSlide(idx + 1);
+                });
+
+                stage.appendChild(prevBtn);
+                stage.appendChild(nextBtn);
+                stage.appendChild(dotsWrap);
+            }
+        } else {
+            stage.appendChild(buildGeneratedSpecimen());
+        }
+
+        const footer = document.createElement("div");
+        footer.className = "card-footer";
+
+        const metaCol = document.createElement("div");
+        metaCol.className = "card-meta-col";
+
+        const famName = document.createElement("div");
+        famName.className = "card-family-name";
+        famName.textContent = fam.family;
+        famName.title = fam.family;
+
+        const wCount = fam.faces?.length || 1;
+        const subMeta = document.createElement("div");
+        subMeta.className = "card-sub-meta";
+        subMeta.textContent = `${styleBadge ? `${styleBadge} · ` : ""}${wCount} ${wCount === 1 ? "style" : "styles"} · ${fam.script || "AR"}${fam.isSystemInstalled ? " · Installed" : ""}`;
+
+        metaCol.appendChild(famName);
+        metaCol.appendChild(subMeta);
+
+        const actions = document.createElement("div");
+        actions.className = "card-footer-actions";
+
+        const webBtn = document.createElement("button");
+        webBtn.className = "btn-web-mini dev-only";
+        webBtn.textContent = "🔍 Web";
+        webBtn.title = "Find Web Images for this font";
+        webBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            triggerPerFontWebFetch(fam);
+        });
+
+        const actBtn = document.createElement("button");
+        actBtn.className = "btn-activate" + (activated ? " is-active" : "");
+        actBtn.textContent = activated ? "✓ Active in Adobe" : "Activate";
+        actBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            toggleFamilyActivation(fam);
+        });
+
+        actions.appendChild(webBtn);
+        actions.appendChild(actBtn);
+
+        footer.appendChild(metaCol);
+        footer.appendChild(actions);
+
+        card.appendChild(stage);
+        card.appendChild(footer);
+        return card;
+    }
+
+    function buildTesterRowElement(fam) {
+        const { face: primary, styleBadge } = getDisplayFace(fam);
+        const alias = ensureFontFaceLoaded(primary, fam.family);
+        const activated = isFamilyActivated(fam);
+        const sample = getSampleForFont(fam, state.testerText);
+        const isRtl = hasArabicChars(sample);
+        const thumbs = getFamilyThumbnails(fam);
+
+        const row = document.createElement("div");
+        row.className = "tester-row" + (state.selectedFamilyId === fam.id ? " active-selected" : "");
+        row.dataset.familyId = fam.id;
+        row.addEventListener("click", () => openDetailDrawer(fam.id));
+
+        const top = document.createElement("div");
+        top.className = "tester-row-top";
+
+        const metaLine = document.createElement("div");
+        metaLine.className = "tester-meta-line";
+        const wCount = fam.faces?.length || 1;
+        metaLine.innerHTML = `<span class="tester-family"></span>${styleBadge ? `<span class="tester-face-badge"></span>` : ""}<span>${wCount} ${wCount === 1 ? "style" : "styles"}</span><span>${fam.script || "AR"}</span>${fam.isSystemInstalled ? "<span>Installed</span>" : ""}`;
+        metaLine.querySelector(".tester-family").textContent = fam.family;
+        if (styleBadge) metaLine.querySelector(".tester-face-badge").textContent = styleBadge;
+
+        const rowActions = document.createElement("div");
+        rowActions.className = "tester-row-actions";
+
+        const webBtn = document.createElement("button");
+        webBtn.className = "btn-web-mini dev-only";
+        webBtn.textContent = "🔍 Find Web Images";
+        webBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            triggerPerFontWebFetch(fam);
+        });
+
+        const actBtn = document.createElement("button");
+        actBtn.className = "btn-activate" + (activated ? " is-active" : "");
+        actBtn.textContent = activated ? "✓ Active in Adobe" : "Activate";
+        actBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            toggleFamilyActivation(fam);
+        });
+
+        rowActions.appendChild(webBtn);
+        rowActions.appendChild(actBtn);
+        top.appendChild(metaLine);
+        top.appendChild(rowActions);
+
+        const preview = document.createElement("div");
+        preview.className = "tester-preview-text";
+        preview.style.fontFamily = `"${alias}", sans-serif`;
+        preview.dir = isRtl ? "rtl" : "ltr";
+        preview.style.textAlign = isRtl ? "right" : "left";
+        preview.textContent = sample;
+
+        row.appendChild(top);
+        row.appendChild(preview);
+
+        if (thumbs.length > 0) {
+            const strip = document.createElement("div");
+            strip.className = "list-filmstrip";
+            for (const tp of thumbs) {
+                const wrapThumb = document.createElement("div");
+                wrapThumb.className = "thumb-item-wrap";
+
+                const thumbImg = document.createElement("img");
+                thumbImg.className = "filmstrip-thumb";
+                thumbImg.src = toFileUrl(tp);
+                thumbImg.loading = "lazy";
+                thumbImg.decoding = "async";
+                thumbImg.title = "Click to zoom poster";
+                thumbImg.addEventListener("click", (ev) => {
+                    ev.stopPropagation();
+                    openLightbox(toFileUrl(tp));
+                });
+                thumbImg.onerror = () => wrapThumb.remove();
+
+                const rmBtn = document.createElement("button");
+                rmBtn.className = "thumb-remove-btn dev-only";
+                rmBtn.textContent = "×";
+                rmBtn.title = "Remove this thumbnail";
+                rmBtn.addEventListener("click", (ev) => {
+                    ev.stopPropagation();
+                    removeSpecificThumbnail(fam.id, tp);
+                });
+
+                wrapThumb.appendChild(thumbImg);
+                wrapThumb.appendChild(rmBtn);
+                strip.appendChild(wrapThumb);
+            }
+            row.appendChild(strip);
+        }
+
+        return row;
+    }
+
+    function buildGalleryCardElement(fam) {
+        const thumbs = getFamilyThumbnails(fam);
+        const { face: primary } = getDisplayFace(fam);
+        const alias = ensureFontFaceLoaded(primary, fam.family);
+        const activated = isFamilyActivated(fam);
+        const sample = getSampleForFont(fam, state.testerText);
+        const isRtl = hasArabicChars(sample);
+
+        const card = document.createElement("div");
+        card.className = "gallery-card" + (state.selectedFamilyId === fam.id ? " active-selected" : "");
+        card.dataset.familyId = fam.id;
+        card.addEventListener("click", () => openDetailDrawer(fam.id));
+
+        const wrap = document.createElement("div");
+        wrap.className = "gallery-img-wrap";
+        if (thumbs.length > 0) {
+            const img = document.createElement("img");
+            img.src = toFileUrl(thumbs[0]);
+            img.loading = "lazy";
+            img.decoding = "async";
+            wrap.appendChild(img);
+        } else {
+            const spec = document.createElement("div");
+            spec.className = "card-generated-specimen";
+            spec.style.fontFamily = `"${alias}", sans-serif`;
+            spec.style.fontSize = "32px";
+            spec.dir = isRtl ? "rtl" : "ltr";
+            spec.textContent = sample;
+            wrap.appendChild(spec);
+        }
+
+        const cap = document.createElement("div");
+        cap.className = "gallery-caption";
+        const nameEl = document.createElement("span");
+        nameEl.className = "card-family-name";
+        nameEl.textContent = fam.family;
+
+        const actBtn = document.createElement("button");
+        actBtn.className = "btn-activate" + (activated ? " is-active" : "");
+        actBtn.textContent = activated ? "✓ Active in Adobe" : "Activate";
+        actBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            toggleFamilyActivation(fam);
+        });
+
+        cap.appendChild(nameEl);
+        cap.appendChild(actBtn);
+        card.appendChild(wrap);
+        card.appendChild(cap);
+        return card;
+    }
+
+    // -----------------------------------------------------------------
+    // EDITORIAL FAMILY DETAIL DRAWER
+    // -----------------------------------------------------------------
+    function openDetailDrawer(familyId) {
+        const fam = state.families.find((f) => f.id === familyId);
+        if (!fam) return;
+        state.selectedFamilyId = familyId;
+        detailDrawer.classList.remove("hidden");
+
+        drawerFamilyName.textContent = fam.family;
+        drawerScriptBadge.textContent = fam.script || "AR";
+        const wCount = fam.faces?.length || 1;
+        drawerWeightsBadge.textContent = `${wCount} ${wCount === 1 ? "Style" : "Styles"}`;
+
+        const activated = isFamilyActivated(fam);
+        btnDrawerActivateAll.textContent = activated ? "✓ Active in Adobe (Deactivate)" : "Activate Family";
+        btnDrawerActivateAll.className = activated ? "btn-danger-ghost flex-1" : "btn-primary flex-1";
+        btnDrawerActivateAll.onclick = () => toggleFamilyActivation(fam);
+
+        btnDrawerWebFetch.onclick = () => triggerPerFontWebFetch(fam);
+
+        btnDrawerReveal.onclick = () => {
+            const p = getPrimaryFace(fam)?.file_path;
+            if (p) window.fontVault.revealPath(p);
+        };
+
+        btnDrawerDelete.onclick = async () => {
+            const res = await window.fontVault.deleteFamily(fam.id);
+            if (res && res.ok) {
+                state.families = res.families;
+                closeDetailDrawer();
+                renderMainViewport();
+                showToast(`Removed ${fam.family}`);
+            }
+        };
+
+        const thumbs = getFamilyThumbnails(fam);
+        const allDrawerImgs = thumbs.length > 0 ? thumbs : (fam.packPosterPath ? [fam.packPosterPath] : []);
+        drawerThumbsStrip.innerHTML = "";
+        if (allDrawerImgs.length > 0) {
+            drawerThumbsWrap.classList.remove("hidden");
+            for (const tp of allDrawerImgs) {
+                const wrapThumb = document.createElement("div");
+                wrapThumb.className = "thumb-item-wrap";
+
+                const img = document.createElement("img");
+                img.className = "drawer-thumb-item";
+                img.src = toFileUrl(tp);
+                img.addEventListener("click", () => openLightbox(toFileUrl(tp)));
+
+                const rmBtn = document.createElement("button");
+                rmBtn.className = "thumb-remove-btn dev-only";
+                rmBtn.textContent = "×";
+                rmBtn.title = "Remove this thumbnail";
+                rmBtn.addEventListener("click", (ev) => {
+                    ev.stopPropagation();
+                    removeSpecificThumbnail(fam.id, tp);
+                });
+
+                wrapThumb.appendChild(img);
+                wrapThumb.appendChild(rmBtn);
+                drawerThumbsStrip.appendChild(wrapThumb);
+            }
+        } else {
+            drawerThumbsWrap.classList.add("hidden");
+        }
+
+        drawerTagsEl.innerHTML = "";
+        for (const st of fam.styles || []) {
+            const tag = document.createElement("span");
+            tag.className = "drawer-tag";
+            tag.textContent = STYLE_LABELS[st] || st;
+            drawerTagsEl.appendChild(tag);
+        }
+
+        if (fam.caption && fam.caption.trim()) {
+            drawerCaptionBox.classList.remove("hidden");
+            drawerCaptionText.textContent = fam.caption.trim();
+        } else {
+            drawerCaptionBox.classList.add("hidden");
+        }
+
+        // Developer Metadata Block (hidden in User Mode)
+        drawerDevJson.textContent = JSON.stringify(
+            {
+                id: fam.id,
+                postscript: fam.postscript,
+                source: fam.source,
+                messageId: fam.messageId,
+                weightClass: fam.weightClass,
+                opticalWeight: fam.opticalWeight,
+                contrast: fam.contrast,
+                contrastRatio: fam.contrastRatio,
+                widthProportion: fam.widthProportion,
+                capabilities: fam.capabilities,
+                webLookupStatus: fam.webLookupStatus || "not_checked",
+                webSource: fam.webSource || null,
+                thumbnailsCount: thumbs.length,
+            },
+            null,
+            2
+        );
+
+        drawerWeightsList.innerHTML = "";
+        const sample = getSampleForFont(fam, state.testerText);
+        const isRtl = hasArabicChars(sample);
+
+        for (const face of fam.faces || []) {
+            const alias = ensureFontFaceLoaded(face, fam.family);
+            const faceActive = isFaceActivated(fam, face.ps);
+
+            const item = document.createElement("div");
+            item.className = "weight-item";
+
+            const top = document.createElement("div");
+            top.className = "weight-item-top";
+
+            const info = document.createElement("div");
+            info.innerHTML = `<div class="weight-title">${face.style || "Regular"}</div><div class="weight-ps dev-only">${face.ps}</div>`;
+
+            const btn = document.createElement("button");
+            btn.className = "btn-activate" + (faceActive ? " is-active" : "");
+            btn.textContent = faceActive ? "✓ Active" : "Activate";
+            btn.addEventListener("click", () => toggleSingleWeightActivation(fam, face.ps));
+
+            top.appendChild(info);
+            top.appendChild(btn);
+
+            const spec = document.createElement("div");
+            spec.className = "weight-specimen";
+            spec.style.fontFamily = `"${alias}", sans-serif`;
+            spec.dir = isRtl ? "rtl" : "ltr";
+            spec.style.textAlign = isRtl ? "right" : "left";
+            spec.textContent = sample;
+
+            item.appendChild(top);
+            item.appendChild(spec);
+            drawerWeightsList.appendChild(item);
+        }
+
+        const primary = getPrimaryFace(fam);
+        const primaryAlias = ensureFontFaceLoaded(primary, fam.family);
+        drawerGlyphsEl.innerHTML = "";
+        const glyphs = [...(fam.glyphSample?.ar || []), ...(fam.glyphSample?.en || []).slice(0, 36)];
+        const fallbackGlyphs = glyphs.length > 0 ? glyphs : "أبتثجحخدذرزسشصضطظعغفقكلمنهوي٠١٢٣٤٥٦٧٨٩ABCabc123".split("");
+
+        for (const ch of fallbackGlyphs) {
+            const cell = document.createElement("div");
+            cell.className = "glyph-cell";
+            cell.style.fontFamily = `"${primaryAlias}", sans-serif`;
+            cell.textContent = ch;
+            drawerGlyphsEl.appendChild(cell);
+        }
+
+        syncSelectionHighlight();
+    }
+
+    function closeDetailDrawer() {
+        state.selectedFamilyId = null;
+        detailDrawer.classList.add("hidden");
+        syncSelectionHighlight();
+    }
+    btnCloseDrawer.addEventListener("click", closeDetailDrawer);
+
+    // -----------------------------------------------------------------
+    // ADOBE LIVE ACTIVATION & DEVELOPER WEB IMAGE FETCHING
+    // -----------------------------------------------------------------
+    async function toggleFamilyActivation(fam) {
+        const active = isFamilyActivated(fam);
+        try {
+            const res = active
+                ? await window.fontVault.deactivateFont(fam.id, null, true)
+                : await window.fontVault.activateFont(fam.id, null);
+
+            if (res && res.ok) {
+                state.activationMap = res.activationMap || state.activationMap;
+                state.adobeCommonWritable = Boolean(res.adobeCommonWritable);
+                renderMainViewport();
+                if (state.selectedFamilyId === fam.id) openDetailDrawer(fam.id);
+                showToast(
+                    active ? `Deactivated ${fam.family}` : `Activated ${fam.family} in Adobe ✓`,
+                    active ? "info" : "success"
+                );
+            }
+        } catch (err) {
+            showToast(`Error: ${err.message}`, "error");
+        }
+    }
+
+    async function toggleSingleWeightActivation(fam, postscript) {
+        const active = isFaceActivated(fam, postscript);
+        try {
+            const res = active
+                ? await window.fontVault.deactivateFont(fam.id, [postscript], true)
+                : await window.fontVault.activateFont(fam.id, [postscript]);
+            if (res && res.ok) {
+                state.activationMap = res.activationMap || state.activationMap;
+                renderMainViewport();
+                if (state.selectedFamilyId === fam.id) openDetailDrawer(fam.id);
+                showToast(active ? `Deactivated ${postscript}` : `Activated ${postscript} in Adobe ✓`, active ? "info" : "success");
+            }
+        } catch (err) {
+            showToast(`Error: ${err.message}`, "error");
+        }
+    }
+
+    async function triggerPerFontWebFetch(fam) {
+        showToast(`Searching verified web sources for "${fam.family}"…`);
+        try {
+            const res = await window.fontVault.fetchWebForFamily(fam.id, true);
+            if (res && res.ok) {
+                state.families = res.families || state.families;
+                renderMainViewport();
+                if (state.selectedFamilyId === fam.id) openDetailDrawer(fam.id);
+                if (res.verified && res.addedCount > 0) {
+                    showToast(`Verified ${res.addedCount} image(s) from ${res.source} ✓`, "success");
+                } else {
+                    showToast(`No exact official web match found for "${fam.family}" (kept clean specimen).`, "info");
+                }
+            }
+        } catch (err) {
+            showToast(`Web fetch failed: ${err.message}`, "error");
+        }
+    }
+
+    btnBatchWebThumbs.addEventListener("click", async () => {
+        btnBatchWebThumbs.disabled = true;
+        syncBanner.classList.remove("hidden");
+        syncBannerText.textContent = "Checking verified web sources for fonts lacking local thumbnails…";
+        try {
+            const res = await window.fontVault.batchFetchWebThumbnails();
+            syncBanner.classList.add("hidden");
+            if (res && res.ok) {
+                state.families = res.families || state.families;
+                renderMainViewport();
+                showToast(`Web lookup complete: ${res.verifiedCount} verified out of ${res.checked} missing local thumbnails ✓`, "success");
+            }
+        } finally {
+            syncBanner.classList.add("hidden");
+            btnBatchWebThumbs.disabled = false;
+        }
+    });
+
+    btnOpenCache.addEventListener("click", () => window.fontVault.openVaultDataFolder());
+    btnGrantCommon.addEventListener("click", async () => {
+        const res = await window.fontVault.grantCommonFontsAccess();
+        state.adobeCommonWritable = Boolean(res && res.ok);
+        updateCounters();
+        showToast(state.adobeCommonWritable ? "Unlocked Common Files\\Adobe\\Fonts ✓" : "Permission unchanged", state.adobeCommonWritable ? "success" : "info");
+    });
+
+    btnScanSystemFonts.addEventListener("click", async () => {
+        btnScanSystemFonts.disabled = true;
+        showToast("Scanning system & Adobe fonts (Arabic + English)…");
+        try {
+            const res = await window.fontVault.scanSystemFonts();
+            if (res && res.ok) {
+                state.families = res.families || state.families;
+                renderMainViewport();
+                showToast(
+                    `Scanned ${res.scannedCount} system fonts: ${res.newFamiliesCount} new families added, ${res.markedExisting} existing marked ✓`,
+                    "success"
+                );
+            }
+        } catch (err) {
+            showToast(`System font scan failed: ${err.message}`, "error");
+        } finally {
+            btnScanSystemFonts.disabled = false;
+        }
+    });
+
+    function updateRootConfigUI(cfg) {
+        if (!cfg) return;
+        state.rootConfig = cfg;
+        devRootPathEl.textContent = cfg.activeDir || "AppData";
+        devRootPathEl.title = cfg.activeDir || "";
+        [btnRootAppData, btnRootPortable, btnRootCustom].forEach((b) => {
+            b.classList.toggle("active", b.dataset.mode === cfg.mode);
+        });
+    }
+
+    async function switchRootFolder(mode, customPath = "") {
+        const migrateData = chkRootMigrate ? chkRootMigrate.checked : true;
+        showToast("Switching Vault root directory…");
+        try {
+            const res = await window.fontVault.changeRootFolder({ mode, customPath, migrateData });
+            if (res && res.ok) {
+                updateRootConfigUI(res.rootConfig);
+                state.families = res.families || [];
+                state.registeredFonts.clear();
+                fontFacesEl.textContent = "";
+                renderMainViewport();
+                showToast(`Root folder active: ${res.rootConfig?.activeDir} ✓`, "success");
+            }
+        } catch (err) {
+            showToast(`Failed to switch root folder: ${err.message}`, "error");
+        }
+    }
+
+    btnRootAppData.addEventListener("click", () => switchRootFolder("appdata"));
+    btnRootPortable.addEventListener("click", () => switchRootFolder("portable"));
+    btnRootCustom.addEventListener("click", async () => {
+        const pick = await window.fontVault.pickCustomRootFolder();
+        if (pick && !pick.canceled && pick.path) {
+            await switchRootFolder("custom", pick.path);
+        }
+    });
+
+    btnDevOnlySystem.addEventListener("click", () => {
+        const nextScope = state.scope === "system" ? "all" : "system";
+        state.scope = nextScope;
+        document.querySelectorAll(".nav-filter").forEach((b) => {
+            b.classList.toggle("active", b.dataset.scope === nextScope);
+        });
+        renderMainViewport();
+    });
+
+    function applyDevThumbHeight(px, persist = false) {
+        const clean = Math.min(340, Math.max(110, Number(px) || 190));
+        state.devThumbHeight = clean;
+        devThumbSizeSlider.value = String(clean);
+        devThumbSizeVal.textContent = `${clean}px`;
+        vaultViewport.style.setProperty("--thumb-height", `${clean}px`);
+        if (persist) {
+            window.fontVault.savePreferences({ devThumbHeight: clean }).catch(() => {});
+        }
+    }
+
+    devThumbSizeSlider.addEventListener("input", () => applyDevThumbHeight(devThumbSizeSlider.value, false));
+    devThumbSizeSlider.addEventListener("change", () => applyDevThumbHeight(devThumbSizeSlider.value, true));
+
+    async function removeSpecificThumbnail(familyId, thumbPath) {
+        try {
+            const res = await window.fontVault.removeThumbnail(familyId, thumbPath);
+            if (res && res.ok) {
+                state.families = res.families || state.families;
+                renderMainViewport();
+                if (state.selectedFamilyId === familyId) openDetailDrawer(familyId);
+                showToast("Thumbnail removed ✓", "info");
+            }
+        } catch (err) {
+            showToast(`Could not remove thumbnail: ${err.message}`, "error");
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // GENERAL SETTINGS MODAL & THEME PERSISTENCE
+    // -----------------------------------------------------------------
+    function applyTheme(isLight, persist = false) {
+        state.lightTheme = Boolean(isLight);
+        document.documentElement.setAttribute("data-theme", state.lightTheme ? "light" : "dark");
+        document.body.classList.toggle("light-theme", state.lightTheme);
+        try { window.localStorage.setItem("afv_theme", state.lightTheme ? "light" : "dark"); } catch {}
+        surfaceIcon.textContent = state.lightTheme ? "🌙" : "☀";
+        surfaceLabel.textContent = state.lightTheme ? "Light" : "Dark";
+        setThemeSelect.value = state.lightTheme ? "light" : "dark";
+        if (persist) {
+            window.fontVault.savePreferences({ lightTheme: state.lightTheme }).catch(() => {});
+        }
+    }
+
+    function applyHideSystemDefaultFonts(hide, persist = false) {
+        state.hideSystemDefaultFonts = Boolean(hide);
+        if (chkHideWinDefaults) chkHideWinDefaults.checked = state.hideSystemDefaultFonts;
+        if (setHideSysDefaults) setHideSysDefaults.checked = state.hideSystemDefaultFonts;
+        if (state.savedConfigHint?.settings) {
+            state.savedConfigHint.settings.hideSystemDefaultFonts = state.hideSystemDefaultFonts;
+        }
+        if (persist) {
+            window.fontVault.savePreferences({ settings: { hideSystemDefaultFonts: state.hideSystemDefaultFonts } }).catch(() => {});
+        }
+    }
+
+    if (chkHideWinDefaults) {
+        chkHideWinDefaults.addEventListener("change", () => {
+            applyHideSystemDefaultFonts(chkHideWinDefaults.checked, true);
+            renderMainViewport();
+        });
+    }
+
+    btnOpenSettings.addEventListener("click", () => {
+        const s = state.savedConfigHint?.settings || {};
+        setMinimizeTray.checked = s.minimizeToTray !== false;
+        setStartMinimized.checked = Boolean(s.startMinimized);
+        setLaunchLogin.checked = Boolean(s.launchAtLogin);
+        setPluginAutolaunch.checked = s.autoLaunchWithAdobePlugin !== false;
+        if (setHideSysDefaults) setHideSysDefaults.checked = state.hideSystemDefaultFonts;
+        if (setAutoCheckUpdates) setAutoCheckUpdates.checked = s.autoCheckUpdates !== false;
+        setThemeSelect.value = state.lightTheme ? "light" : "dark";
+        settingsRootReadout.textContent = state.rootConfig?.activeDir || "AppData Default";
+        applyUpdateStatusUI(state.latestUpdateInfo);
+        settingsModal.classList.remove("hidden");
+    });
+
+    function applyUpdateStatusUI(info) {
+        if (!settingsUpdateStatus) return;
+        if (!info) {
+            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v5.3.0).";
+            if (btnInstallUpdate) btnInstallUpdate.classList.add("hidden");
+            return;
+        }
+        state.latestUpdateInfo = info;
+        if (info.ok && info.updateAvailable) {
+            if (btnUpdateAvailable) btnUpdateAvailable.classList.remove("hidden");
+            if (updatePillLabel) updatePillLabel.textContent = `Update v${info.latestVersion}`;
+            settingsUpdateStatus.textContent = `Update v${info.latestVersion} available (current v${info.currentVersion}).`;
+            if (btnInstallUpdate) {
+                btnInstallUpdate.textContent = info.downloadUrl ? "Download & Install" : "View Release";
+                btnInstallUpdate.classList.remove("hidden");
+            }
+        } else if (info.ok) {
+            if (btnUpdateAvailable) btnUpdateAvailable.classList.add("hidden");
+            settingsUpdateStatus.textContent = info.noPublishedReleases
+                ? `v${info.currentVersion} — No GitHub releases published yet (${info.repoSlug}).`
+                : `v${info.currentVersion} — Up to date ✓`;
+            if (btnInstallUpdate) btnInstallUpdate.classList.add("hidden");
+        } else {
+            settingsUpdateStatus.textContent = `Update check error: ${info.error || "Network unavailable"}`;
+            if (btnInstallUpdate) btnInstallUpdate.classList.add("hidden");
+        }
+    }
+
+    async function runManualUpdateCheck() {
+        if (!btnCheckUpdates || !window.fontVault.checkForUpdates) return;
+        btnCheckUpdates.disabled = true;
+        if (settingsUpdateStatus) settingsUpdateStatus.textContent = "Checking GitHub Releases…";
+        try {
+            const res = await window.fontVault.checkForUpdates();
+            applyUpdateStatusUI(res);
+            if (res?.ok && res.updateAvailable) {
+                showToast(`Update v${res.latestVersion} is available!`, "success");
+            } else if (res?.ok) {
+                showToast(`Arabic Font Vault v${res.currentVersion} is up to date ✓`, "info");
+            } else {
+                showToast(res?.error || "Could not check for updates", "error");
+            }
+        } finally {
+            btnCheckUpdates.disabled = false;
+        }
+    }
+
+    async function runDownloadAndInstallUpdate() {
+        const info = state.latestUpdateInfo;
+        if (!info || !info.updateAvailable) return;
+        if (!info.downloadUrl) {
+            if (info.releaseUrl) window.fontVault.openExternal(info.releaseUrl);
+            return;
+        }
+        if (btnInstallUpdate) btnInstallUpdate.disabled = true;
+        syncBanner.classList.remove("hidden");
+        syncProgressFill.style.width = "4%";
+        syncBannerText.textContent = `Downloading update v${info.latestVersion}…`;
+        try {
+            const res = await window.fontVault.installAppUpdate({
+                downloadUrl: info.downloadUrl,
+                assetName: info.assetName,
+                silent: false,
+            });
+            if (res && res.ok) {
+                syncBannerText.textContent = `Launching installer v${info.latestVersion}…`;
+                showToast("Launching update installer…", "success");
+            }
+        } catch (err) {
+            syncBanner.classList.add("hidden");
+            if (btnInstallUpdate) btnInstallUpdate.disabled = false;
+            showToast(`Update download failed: ${err.message}`, "error");
+        }
+    }
+
+    if (btnCheckUpdates) btnCheckUpdates.addEventListener("click", runManualUpdateCheck);
+    if (btnInstallUpdate) btnInstallUpdate.addEventListener("click", runDownloadAndInstallUpdate);
+    if (btnUpdateAvailable) btnUpdateAvailable.addEventListener("click", () => btnOpenSettings.click());
+
+    btnCloseSettings.addEventListener("click", () => settingsModal.classList.add("hidden"));
+    settingsModal.addEventListener("click", (ev) => {
+        if (ev.target === settingsModal) settingsModal.classList.add("hidden");
+    });
+
+    btnSettingsOpenFolder.addEventListener("click", () => window.fontVault.openVaultDataFolder());
+    btnSettingsScanSystem.addEventListener("click", async () => {
+        btnSettingsScanSystem.disabled = true;
+        try {
+            const res = await window.fontVault.scanSystemFonts();
+            if (res && res.ok) {
+                state.families = res.families || state.families;
+                renderMainViewport();
+                showToast(`Scanned ${res.scannedCount} installed fonts (${res.newFamiliesCount} new families) ✓`, "success");
+            }
+        } finally {
+            btnSettingsScanSystem.disabled = false;
+        }
+    });
+
+    btnSettingsSave.addEventListener("click", async () => {
+        const nextSettings = {
+            minimizeToTray: setMinimizeTray.checked,
+            startMinimized: setStartMinimized.checked,
+            launchAtLogin: setLaunchLogin.checked,
+            autoLaunchWithAdobePlugin: setPluginAutolaunch.checked,
+            hideSystemDefaultFonts: setHideSysDefaults ? setHideSysDefaults.checked : state.hideSystemDefaultFonts,
+            autoCheckUpdates: setAutoCheckUpdates ? setAutoCheckUpdates.checked : true,
+        };
+        const nextLight = setThemeSelect.value === "light";
+        applyTheme(nextLight, false);
+        applyHideSystemDefaultFonts(nextSettings.hideSystemDefaultFonts, false);
+        const res = await window.fontVault.savePreferences({
+            lightTheme: nextLight,
+            settings: nextSettings,
+        });
+        if (res && res.ok) {
+            state.savedConfigHint.settings = nextSettings;
+            state.savedConfigHint.lightTheme = nextLight;
+            settingsModal.classList.add("hidden");
+            renderMainViewport();
+            showToast("General settings saved ✓", "success");
+        }
+    });
+
+    // -----------------------------------------------------------------
+    // TELEGRAM SETUP MODAL (DEVELOPER MODE)
+    // -----------------------------------------------------------------
+    function updateTelegramHeaderPill(status) {
+        state.telegramStatus = status || {};
+        if (status.authorized && status.channelTitle) {
+            tgStatusDot.className = "status-dot online";
+            tgStatusLabel.textContent = status.channelInput || status.channelTitle;
+            btnSyncHistory.classList.remove("hidden");
+        } else if (status.authorized) {
+            tgStatusDot.className = "status-dot idle";
+            tgStatusLabel.textContent = "Select Channel";
+            btnSyncHistory.classList.add("hidden");
+        } else {
+            tgStatusDot.className = "status-dot offline";
+            tgStatusLabel.textContent = "Connect Telegram";
+            btnSyncHistory.classList.add("hidden");
+        }
+    }
+
+    function showTgStep(stepName) {
+        [tgStepCreds, tgStepCode, tgStepPassword, tgStepChannel].forEach((el) => el.classList.add("hidden"));
+        if (stepName === "creds") tgStepCreds.classList.remove("hidden");
+        if (stepName === "code") tgStepCode.classList.remove("hidden");
+        if (stepName === "password") tgStepPassword.classList.remove("hidden");
+        if (stepName === "channel") tgStepChannel.classList.remove("hidden");
+    }
+
+    function populateProxyForm(p) {
+        const cfg = p || {};
+        proxyEnabled.checked = Boolean(cfg.enabled);
+        proxyMode.value = cfg.mode || "socks5";
+        proxyHost.value = cfg.host || "";
+        proxyPort.value = cfg.port || "";
+        proxySecret.value = cfg.secret || "";
+        proxyUser.value = cfg.username || "";
+        proxyPass.value = cfg.password || "";
+        proxyLinkInput.value = cfg.rawLink || "";
+        const isMt = proxyMode.value === "mtproxy";
+        proxySecretWrap.classList.toggle("hidden", !isMt);
+        proxyUserWrap.classList.toggle("hidden", isMt);
+        proxyPassWrap.classList.toggle("hidden", isMt);
+    }
+
+    function collectProxyForm() {
+        return {
+            enabled: proxyEnabled.checked,
+            mode: proxyMode.value,
+            host: proxyHost.value.trim(),
+            port: proxyPort.value.trim(),
+            secret: proxySecret.value.trim(),
+            username: proxyUser.value.trim(),
+            password: proxyPass.value,
+            rawLink: proxyLinkInput.value.trim(),
+        };
+    }
+
+    proxyMode.addEventListener("change", () => {
+        const isMt = proxyMode.value === "mtproxy";
+        proxySecretWrap.classList.toggle("hidden", !isMt);
+        proxyUserWrap.classList.toggle("hidden", isMt);
+        proxyPassWrap.classList.toggle("hidden", isMt);
+    });
+    btnToggleProxyFields.addEventListener("click", () => proxyFieldsPanel.classList.toggle("hidden"));
+    proxyEnabled.addEventListener("change", async () => {
+        if (proxyEnabled.checked && !proxyHost.value.trim()) proxyFieldsPanel.classList.remove("hidden");
+        await window.fontVault.tgSaveProxy(collectProxyForm());
+    });
+    btnParseProxy.addEventListener("click", async () => {
+        const parsed = await window.fontVault.tgParseProxyLink(proxyLinkInput.value);
+        if (!parsed) { showToast("Could not parse proxy link", "error"); return; }
+        populateProxyForm(parsed);
+        await window.fontVault.tgSaveProxy(parsed);
+        showToast(`Proxy applied (${parsed.mode.toUpperCase()}) ✓`, "success");
+    });
+    btnSaveProxy.addEventListener("click", async () => {
+        const cfg = collectProxyForm();
+        if (cfg.host && cfg.port) cfg.enabled = true;
+        proxyEnabled.checked = cfg.enabled;
+        await window.fontVault.tgSaveProxy(cfg);
+        state.savedConfigHint.proxy = cfg;
+        showToast("Proxy saved ✓", "success");
+    });
+    btnFetchSoliSpirit.addEventListener("click", async () => {
+        btnFetchSoliSpirit.disabled = true;
+        btnFetchSoliSpirit.textContent = "Testing SoliSpirit/mtproto…";
+        try {
+            const res = await window.fontVault.tgFetchSoliSpirit();
+            if (res && res.ok && res.fastest) {
+                soliSpiritProxies = res.proxies || [res.fastest];
+                soliSpiritSelect.innerHTML = "";
+                soliSpiritProxies.forEach((p, i) => {
+                    const opt = document.createElement("option");
+                    opt.value = String(i);
+                    opt.textContent = `${p.host}:${p.port} (${p.latencyMs}ms)`;
+                    soliSpiritSelect.appendChild(opt);
+                });
+                soliSpiritSelect.classList.remove("hidden");
+                populateProxyForm(res.fastest);
+                state.savedConfigHint.proxy = res.fastest;
+                showToast(`Active MTProto proxy: ${res.fastest.host}:${res.fastest.port} (${res.fastest.latencyMs}ms) ✓`, "success");
+            }
+        } catch (err) {
+            showToast(`SoliSpirit fetch failed: ${err.message}`, "error");
+        } finally {
+            btnFetchSoliSpirit.disabled = false;
+            btnFetchSoliSpirit.textContent = "⚡ Auto-Pick Live Proxy (SoliSpirit/mtproto)";
+        }
+    });
+    soliSpiritSelect.addEventListener("change", async () => {
+        const picked = soliSpiritProxies[Number(soliSpiritSelect.value)];
+        if (!picked) return;
+        populateProxyForm(picked);
+        await window.fontVault.tgSaveProxy(picked);
+        state.savedConfigHint.proxy = picked;
+    });
+    btnOpenApiPortal.addEventListener("click", () => window.fontVault.tgOpenApiPortal(collectProxyForm()));
+
+    async function openTelegramModal() {
+        tgModal.classList.remove("hidden");
+        [tgLoginError, tgCodeError, tgPassError, tgChannelError].forEach((e) => e.classList.add("hidden"));
+        populateProxyForm(state.savedConfigHint.proxy);
+        const st = await window.fontVault.tgGetStatus();
+        updateTelegramHeaderPill(st);
+        if (st.authorized) {
+            showTgStep("channel");
+            tgUserName.textContent = st.user?.firstName || "Connected";
+            tgUserPhone.textContent = st.user?.phone || "";
+            tgChannelInput.value = st.channelInput || state.savedConfigHint.channelInput || "";
+            try {
+                const channels = await window.fontVault.tgListChannels();
+                tgChannelSelect.innerHTML = `<option value="">-- Choose channel --</option>`;
+                channels.forEach((ch) => {
+                    const opt = document.createElement("option");
+                    opt.value = ch.username || ch.id;
+                    opt.textContent = `${ch.title}${ch.username ? ` (${ch.username})` : ""}`;
+                    tgChannelSelect.appendChild(opt);
+                });
+            } catch {}
+        } else {
+            showTgStep("creds");
+            if (state.savedConfigHint.apiId && !tgApiId.value) tgApiId.value = state.savedConfigHint.apiId;
+            if (state.savedConfigHint.phone && !tgPhone.value) tgPhone.value = state.savedConfigHint.phone;
+        }
+    }
+
+    btnTgConnect.addEventListener("click", openTelegramModal);
+    btnCloseTgModal.addEventListener("click", () => tgModal.classList.add("hidden"));
+    $("link-my-telegram").addEventListener("click", (ev) => { ev.preventDefault(); window.fontVault.openExternal("https://my.telegram.org"); });
+    tgChannelSelect.addEventListener("change", () => { if (tgChannelSelect.value) tgChannelInput.value = tgChannelSelect.value; });
+
+    btnTgSendCode.addEventListener("click", async () => {
+        tgLoginError.classList.add("hidden");
+        btnTgSendCode.disabled = true;
+        try {
+            await window.fontVault.tgSaveProxy(collectProxyForm());
+            await window.fontVault.tgStartLogin({ apiId: tgApiId.value, apiHash: tgApiHash.value, phone: tgPhone.value });
+        } catch (err) {
+            tgLoginError.textContent = err.message;
+            tgLoginError.classList.remove("hidden");
+            btnTgSendCode.disabled = false;
+        }
+    });
+    btnTgSubmitCode.addEventListener("click", () => window.fontVault.tgSubmitCode(tgCodeInput.value));
+    btnTgSubmitPass.addEventListener("click", () => window.fontVault.tgSubmitPassword(tgPasswordInput.value));
+    btnTgLogout.addEventListener("click", async () => { await window.fontVault.tgLogout(); showTgStep("creds"); });
+
+    async function handleConnectChannel(andSync) {
+        const ch = tgChannelInput.value.trim();
+        if (!ch) return;
+        const res = await window.fontVault.tgConnectChannel(ch);
+        if (res && res.ok) {
+            tgModal.classList.add("hidden");
+            showToast(`Watching ${res.channelTitle} live ✓`, "success");
+            if (andSync) window.fontVault.tgSyncHistory({ maxMessages: Number(tgSyncDepth.value) || 400 });
+        }
+    }
+    btnTgConnectOnly.addEventListener("click", () => handleConnectChannel(false));
+    btnTgConnectAndSync.addEventListener("click", () => handleConnectChannel(true));
+    btnSyncHistory.addEventListener("click", () => window.fontVault.tgSyncHistory({ maxMessages: 400 }));
+    btnCancelSync.addEventListener("click", () => window.fontVault.tgCancelSync());
+
+    // -----------------------------------------------------------------
+    // IMPORTS, RESCAN & RE-ANALYZE
+    // -----------------------------------------------------------------
+    btnImportMenu.addEventListener("click", (ev) => { ev.stopPropagation(); importDropdown.classList.toggle("hidden"); });
+    document.addEventListener("click", () => importDropdown.classList.add("hidden"));
+
+    async function runLocalImport(mode) {
+        importDropdown.classList.add("hidden");
+        const res = await window.fontVault.importLocalDialog(mode);
+        syncBanner.classList.add("hidden");
+        if (res && !res.canceled && res.ok) {
+            state.families = res.db.families || [];
+            renderMainViewport();
+            runBackgroundVisualAnalysis();
+            showToast(`Added ${res.parsedFaces} fonts (${res.importedFamilies} families) ✓`, "success");
+        }
+    }
+    btnImportFiles.addEventListener("click", () => runLocalImport("files"));
+    btnImportFolder.addEventListener("click", () => runLocalImport("folder"));
+    $("btn-empty-local").addEventListener("click", () => runLocalImport("files"));
+    $("btn-empty-folder").addEventListener("click", () => runLocalImport("folder"));
+
+    async function runRescanPhotos(pickFolder) {
+        importDropdown.classList.add("hidden");
+        showToast("Re-scanning local Telegram photos…");
+        const res = await window.fontVault.rescanPhotos(pickFolder);
+        if (res && !res.canceled && res.ok) {
+            state.families = res.families || state.families;
+            renderMainViewport();
+            showToast(`Matched ${res.matchedCount} posters · ${res.removedIconsCount || 0} icon packs removed ✓`, "success");
+        }
+    }
+    btnRescanPhotos.addEventListener("click", () => runRescanPhotos(false));
+    btnRescanPhotosPick.addEventListener("click", () => runRescanPhotos(true));
+
+    btnReanalyzeLib.addEventListener("click", async () => {
+        showToast("Re-calibrating & analyzing font library…");
+        const res = await window.fontVault.reanalyzeLibrary();
+        if (res && res.ok) {
+            state.families = res.families || state.families;
+            renderMainViewport();
+            await runBackgroundVisualAnalysis();
+            showToast(`Re-analyzed ${res.updated} fonts ✓`, "success");
+        }
+    });
+
+    btnDedupFonts.addEventListener("click", async () => {
+        btnDedupFonts.disabled = true;
+        showToast("Scanning library for exact & cross-format duplicate fonts…");
+        try {
+            const res = await window.fontVault.deduplicateFonts();
+            if (res && res.ok) {
+                state.families = res.families || state.families;
+                renderMainViewport();
+                showToast(
+                    `Removed ${res.removedFacesCount} duplicate faces and ${res.removedFamiliesCount} duplicate families ✓`,
+                    "success"
+                );
+            }
+        } catch (err) {
+            showToast(`Deduplication failed: ${err.message}`, "error");
+        } finally {
+            btnDedupFonts.disabled = false;
+        }
+    });
+
+    // -----------------------------------------------------------------
+    // VIEW SWITCHER, SPECIMEN CONTROLS & SIDEBAR LISTENERS
+    // -----------------------------------------------------------------
+    function setViewMode(mode) {
+        state.viewMode = mode;
+        btnViewGrid.classList.toggle("active", mode === "grid");
+        btnViewTester.classList.toggle("active", mode === "tester");
+        btnViewGallery.classList.toggle("active", mode === "gallery");
+        renderMainViewport();
+    }
+    btnViewGrid.addEventListener("click", () => setViewMode("grid"));
+    btnViewTester.addEventListener("click", () => setViewMode("tester"));
+    btnViewGallery.addEventListener("click", () => setViewMode("gallery"));
+
+    samplePresetSelect.addEventListener("change", () => {
+        state.testerText = samplePresetSelect.value;
+        testerTextEl.value = state.testerText;
+        renderMainViewport();
+        if (state.selectedFamilyId) openDetailDrawer(state.selectedFamilyId);
+    });
+
+    const debouncedTesterRender = debounce(() => {
+        renderMainViewport();
+        if (state.selectedFamilyId) openDetailDrawer(state.selectedFamilyId);
+    }, 140);
+
+    testerTextEl.addEventListener("input", () => {
+        state.testerText = testerTextEl.value;
+        debouncedTesterRender();
+    });
+
+    sliderSize.addEventListener("input", () => {
+        state.fontSize = Number(sliderSize.value);
+        valSize.textContent = `${state.fontSize}px`;
+        vaultViewport.style.setProperty("--specimen-size", `${state.fontSize}px`);
+    });
+
+    btnSurfaceToggle.addEventListener("click", () => {
+        applyTheme(!state.lightTheme, true);
+    });
+
+    const debouncedSearchRender = debounce(() => renderMainViewport(), 140);
+
+    globalSearchEl.addEventListener("input", () => {
+        state.searchQuery = globalSearchEl.value;
+        btnClearSearch.classList.toggle("hidden", !state.searchQuery);
+        debouncedSearchRender();
+    });
+    btnClearSearch.addEventListener("click", () => {
+        globalSearchEl.value = "";
+        state.searchQuery = "";
+        btnClearSearch.classList.add("hidden");
+        renderMainViewport();
+    });
+    sortSelectEl.addEventListener("change", () => { state.sortBy = sortSelectEl.value; renderMainViewport(); });
+
+    document.querySelectorAll(".nav-filter").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            document.querySelectorAll(".nav-filter").forEach((b) => b.classList.remove("active"));
+            btn.classList.add("active");
+            state.scope = btn.dataset.scope;
+            renderMainViewport();
+        });
+    });
+    document.querySelectorAll(".chip-filter").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            document.querySelectorAll(".chip-filter").forEach((b) => b.classList.remove("active"));
+            btn.classList.add("active");
+            state.scriptFilter = btn.dataset.script;
+            renderMainViewport();
+        });
+    });
+    document.querySelectorAll(".style-chip").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const st = btn.dataset.style;
+            if (state.styleFilters.has(st)) { state.styleFilters.delete(st); btn.classList.remove("active"); }
+            else { state.styleFilters.add(st); btn.classList.add("active"); }
+            renderMainViewport();
+        });
+    });
+
+    const debouncedRangeRender = debounce(() => renderMainViewport(), 90);
+
+    weightMinSlider.addEventListener("input", () => {
+        state.weightMin = Math.min(Number(weightMinSlider.value), state.weightMax);
+        updateDualRangeUI();
+        debouncedRangeRender();
+    });
+    weightMaxSlider.addEventListener("input", () => {
+        state.weightMax = Math.max(Number(weightMaxSlider.value), state.weightMin);
+        updateDualRangeUI();
+        debouncedRangeRender();
+    });
+    document.querySelectorAll(".weight-pill").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const w = Number(btn.dataset.w);
+            if (state.weightMin === w && state.weightMax === w) { state.weightMin = 100; state.weightMax = 900; }
+            else { state.weightMin = w; state.weightMax = w; }
+            updateDualRangeUI();
+            renderMainViewport();
+        });
+    });
+
+    if (widthMinSlider && widthMaxSlider) {
+        widthMinSlider.addEventListener("input", () => {
+            state.widthMin = Math.min(Number(widthMinSlider.value), state.widthMax);
+            updateDualRangeUI();
+            debouncedRangeRender();
+        });
+        widthMaxSlider.addEventListener("input", () => {
+            state.widthMax = Math.max(Number(widthMaxSlider.value), state.widthMin);
+            updateDualRangeUI();
+            debouncedRangeRender();
+        });
+    }
+    document.querySelectorAll(".width-glyph-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const v = Number(btn.dataset.widthVal);
+            if (state.widthMin === v && state.widthMax === v) { state.widthMin = 1; state.widthMax = 3; }
+            else { state.widthMin = v; state.widthMax = v; }
+            updateDualRangeUI();
+            renderMainViewport();
+        });
+    });
+
+    if (contrastMinSlider && contrastMaxSlider) {
+        contrastMinSlider.addEventListener("input", () => {
+            state.contrastMin = Math.min(Number(contrastMinSlider.value), state.contrastMax);
+            updateDualRangeUI();
+            debouncedRangeRender();
+        });
+        contrastMaxSlider.addEventListener("input", () => {
+            state.contrastMax = Math.max(Number(contrastMaxSlider.value), state.contrastMin);
+            updateDualRangeUI();
+            debouncedRangeRender();
+        });
+    }
+    document.querySelectorAll(".contrast-glyph-btn").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const v = Number(btn.dataset.contrastVal);
+            if (state.contrastMin === v && state.contrastMax === v) { state.contrastMin = 1; state.contrastMax = 3; }
+            else { state.contrastMin = v; state.contrastMax = v; }
+            updateDualRangeUI();
+            renderMainViewport();
+        });
+    });
+
+    if (btnToggleMoreStyles && moreStylesWrap) {
+        btnToggleMoreStyles.addEventListener("click", () => {
+            const expanding = moreStylesWrap.classList.contains("hidden");
+            moreStylesWrap.classList.toggle("hidden", !expanding);
+            btnToggleMoreStyles.innerHTML = expanding
+                ? '<span>Show less</span><span class="show-all-chev">⌃</span>'
+                : '<span>Show all</span><span class="show-all-chev">⌄</span>';
+        });
+    }
+
+    if (btnSidebarReset) {
+        btnSidebarReset.addEventListener("click", () => btnClearAllFilters.click());
+    }
+
+    capItalicEl.addEventListener("change", () => { state.capItalic = capItalicEl.checked; renderMainViewport(); });
+    capMonoEl.addEventListener("change", () => { state.capMono = capMonoEl.checked; renderMainViewport(); });
+    capCyrillicEl.addEventListener("change", () => { state.capCyrillic = capCyrillicEl.checked; renderMainViewport(); });
+    capVariableEl.addEventListener("change", () => { state.capVariable = capVariableEl.checked; renderMainViewport(); });
+    capTashkeelEl.addEventListener("change", () => { state.capTashkeel = capTashkeelEl.checked; renderMainViewport(); });
+    capIndicEl.addEventListener("change", () => { state.capIndic = capIndicEl.checked; renderMainViewport(); });
+    capBilingualEl.addEventListener("change", () => { state.capBilingual = capBilingualEl.checked; renderMainViewport(); });
+    capActivatedEl.addEventListener("change", () => { state.capActivated = capActivatedEl.checked; renderMainViewport(); });
+
+    btnClearAllFilters.addEventListener("click", () => {
+        state.scope = "all";
+        state.scriptFilter = "ALL";
+        state.weightMin = 100;
+        state.weightMax = 900;
+        state.widthMin = 1;
+        state.widthMax = 3;
+        state.contrastMin = 1;
+        state.contrastMax = 3;
+        state.styleFilters.clear();
+        state.capItalic = false;
+        state.capMono = false;
+        state.capCyrillic = false;
+        state.capVariable = false;
+        state.capTashkeel = false;
+        state.capIndic = false;
+        state.capBilingual = false;
+        state.capActivated = false;
+        state.searchQuery = "";
+        globalSearchEl.value = "";
+        btnClearSearch.classList.add("hidden");
+        [capItalicEl, capMonoEl, capCyrillicEl, capVariableEl, capTashkeelEl, capIndicEl, capBilingualEl, capActivatedEl].forEach((c) => { c.checked = false; });
+        document.querySelectorAll(".nav-filter").forEach((b) => b.classList.toggle("active", b.dataset.scope === "all"));
+        document.querySelectorAll(".chip-filter").forEach((b) => b.classList.toggle("active", b.dataset.script === "ALL"));
+        document.querySelectorAll(".style-chip").forEach((b) => b.classList.remove("active"));
+        updateDualRangeUI();
+        renderMainViewport();
+    });
+
+    // -----------------------------------------------------------------
+    // IPC EVENTS
+    // -----------------------------------------------------------------
+    window.fontVault.on("telegram-status", (st) => updateTelegramHeaderPill(st));
+    window.fontVault.on("auth-step", (ev) => {
+        btnTgSendCode.disabled = false;
+        if (ev.step === "code") { showTgStep("code"); tgCodeInput.focus(); }
+        else if (ev.step === "password") { showTgStep("password"); tgPasswordHint.textContent = ev.hint || ""; tgPasswordInput.focus(); }
+        else if (ev.step === "authorized") { openTelegramModal(); showToast("Telegram connected ✓", "success"); }
+        else if (ev.step === "error") { tgLoginError.textContent = ev.message; tgLoginError.classList.remove("hidden"); }
+    });
+    window.fontVault.on("sync-progress", (prog) => {
+        if (prog.phase === "complete") { syncBanner.classList.add("hidden"); refreshVaultState(); showToast(prog.message, "success"); return; }
+        syncBanner.classList.remove("hidden");
+        syncBannerText.textContent = prog.message || "Syncing…";
+        syncProgressFill.style.width = prog.totalFontPosts > 0 ? `${Math.round((prog.processedPosts / prog.totalFontPosts) * 100)}%` : "20%";
+    });
+    window.fontVault.on("local-import-progress", (prog) => {
+        syncBanner.classList.remove("hidden");
+        syncBannerText.textContent = `Importing ${prog.processed}/${prog.total || "?"}: ${prog.current || ""}…`;
+        if (prog.total > 0) syncProgressFill.style.width = `${Math.round((prog.processed / prog.total) * 100)}%`;
+    });
+    window.fontVault.on("web-fetch-progress", (prog) => {
+        syncBanner.classList.remove("hidden");
+        syncBannerText.textContent = `Web Lookup ${prog.checked}/${prog.total}: ${prog.current} (${prog.verifiedCount} verified)…`;
+        if (prog.total > 0) syncProgressFill.style.width = `${Math.round((prog.checked / prog.total) * 100)}%`;
+    });
+    window.fontVault.on("vault-updated-batch", () => refreshVaultState());
+    window.fontVault.on("new-font-added", async (payload) => {
+        await refreshVaultState();
+        showToast(`New Font Added: ${(payload.families || []).map((f) => f.family).join(", ")} ✓`, "success");
+    });
+    window.fontVault.on("adobe-activation-changed", (statusObj) => {
+        state.activationMap = statusObj.map || {};
+        state.adobeCommonWritable = Boolean(statusObj.adobeCommonWritable);
+        renderMainViewport();
+        if (state.selectedFamilyId) openDetailDrawer(state.selectedFamilyId);
+    });
+    window.fontVault.on("api-keys-captured", (keys) => {
+        if (keys?.apiId && keys?.apiHash) {
+            tgApiId.value = keys.apiId;
+            tgApiHash.value = keys.apiHash;
+            showToast("Captured API ID & API Hash ✓", "success");
+        }
+    });
+    window.fontVault.on("update-status", (info) => {
+        applyUpdateStatusUI(info);
+        if (info?.ok && info.updateAvailable) {
+            showToast(`New update v${info.latestVersion} available in Settings ✓`, "success");
+        }
+    });
+    window.fontVault.on("update-download-progress", (prog) => {
+        syncBanner.classList.remove("hidden");
+        if (prog?.percent >= 0) syncProgressFill.style.width = `${prog.percent}%`;
+        syncBannerText.textContent = `Downloading update: ${prog?.percent || 0}%…`;
+    });
+
+    // -----------------------------------------------------------------
+    // BACKGROUND VISUAL ANALYZER & BOOTSTRAP
+    // -----------------------------------------------------------------
+    async function runBackgroundVisualAnalysis() {
+        if (state.isAnalyzingVisual || !window.TypographicAnalyzer) return;
+        // Skip Chromium canvas measurement on huge EN/system batches; cap to 60 Arabic vault items per pass
+        const pending = state.families
+            .filter((f) => !f.visualAnalyzed && f.supports_arabic && !f.isSystemInstalled)
+            .slice(0, 60);
+        if (pending.length === 0) return;
+
+        state.isAnalyzingVisual = true;
+        try {
+            const batchUpdates = [];
+            const CHUNK = 4;
+            for (let i = 0; i < pending.length; i += CHUNK) {
+                const slice = pending.slice(i, i + CHUNK);
+                const results = await Promise.all(
+                    slice.map(async (fam) => {
+                        const primary = getPrimaryFace(fam);
+                        if (!primary) return null;
+                        const alias = ensureFontFaceLoaded(primary, fam.family);
+                        const metrics = await window.TypographicAnalyzer.analyzeFontVisually(alias, fam);
+                        if (metrics) {
+                            fam.opticalWeight = metrics.opticalWeight;
+                            fam.contrast = metrics.contrast;
+                            fam.contrastRatio = metrics.contrastRatio;
+                            fam.widthProportion = metrics.widthProportion;
+                            fam.visualAnalyzed = true;
+                            return metrics;
+                        }
+                        return null;
+                    })
+                );
+                for (const m of results) {
+                    if (m) batchUpdates.push(m);
+                }
+                if (batchUpdates.length >= 24) {
+                    await window.fontVault.updateVisualMetrics(batchUpdates.splice(0, batchUpdates.length));
+                }
+                await new Promise((r) => setTimeout(r, 60));
+            }
+            if (batchUpdates.length > 0) {
+                await window.fontVault.updateVisualMetrics(batchUpdates);
+            }
+        } finally {
+            state.isAnalyzingVisual = false;
+            if (state.weightMin > 100 || state.weightMax < 900 || state.contrastMin > 1 || state.contrastMax < 3 || state.widthMin > 1 || state.widthMax < 3) {
+                renderMainViewport();
+            }
+        }
+    }
+
+    async function refreshVaultState() {
+        const res = await window.fontVault.getState();
+        if (res && res.ok) {
+            state.families = res.families || [];
+            state.activationMap = res.activationMap || {};
+            state.adobeCommonWritable = Boolean(res.adobeCommonWritable);
+            state.savedConfigHint = res.savedConfigHint || {};
+            if (res.rootConfig) updateRootConfigUI(res.rootConfig);
+            applyTheme(Boolean(res.savedConfigHint?.lightTheme), false);
+            applyDevThumbHeight(res.savedConfigHint?.devThumbHeight || 190, false);
+            applyHideSystemDefaultFonts(Boolean(res.savedConfigHint?.settings?.hideSystemDefaultFonts), false);
+            applyAppMode(res.savedConfigHint?.appMode || "user");
+            updateTelegramHeaderPill(res.telegramStatus || {});
+            updateDualRangeUI();
+            applyRepresentativeStyleCardFonts();
+            renderMainViewport();
+            if (window.fontVault.signalFirstPaintReady) {
+                requestAnimationFrame(() => window.fontVault.signalFirstPaintReady());
+            }
+            setTimeout(runBackgroundVisualAnalysis, 1500);
+        } else if (window.fontVault.signalFirstPaintReady) {
+            window.fontVault.signalFirstPaintReady();
+        }
+    }
+
+    refreshVaultState();
+})();

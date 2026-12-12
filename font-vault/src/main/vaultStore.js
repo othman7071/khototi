@@ -1,0 +1,1987 @@
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const crypto = require("crypto");
+const { Worker } = require("worker_threads");
+const { safeStorage } = require("electron");
+const paths = require("./paths");
+const { parseFontFile, autoTagFontStyles, detectIconOrSymbolPack } = require("./fontParser");
+const { extractFontArchive, extractFontArchiveWithMedia } = require("./archiveExtractor");
+const {
+    loadTelegramExportFromDir,
+    parseTelegramJsonExport,
+    pairTelegramRecords,
+    findLocalPostersForFont,
+    findSafeLocalPoster,
+    copyPosterToVault,
+} = require("./telegramExportParser");
+const { findVerifiedWebThumbnails } = require("./webThumbnailService");
+
+function slugify(name) {
+    return (
+        String(name || "font")
+            .toLowerCase()
+            .replace(/[^a-z0-9\u0600-\u06ff]+/gi, "-")
+            .replace(/^-+|-+$/g, "")
+            .slice(0, 48) || "font"
+    );
+}
+
+// -----------------------------------------------------------------
+// ENCRYPTED / SAFE CONFIG STORAGE
+// -----------------------------------------------------------------
+function encryptSecret(plain) {
+    if (!plain) return "";
+    try {
+        if (safeStorage && safeStorage.isEncryptionAvailable()) {
+            return "enc:" + safeStorage.encryptString(plain).toString("base64");
+        }
+    } catch {}
+    return "b64:" + Buffer.from(plain, "utf8").toString("base64");
+}
+
+function decryptSecret(stored) {
+    if (!stored) return "";
+    try {
+        if (stored.startsWith("enc:") && safeStorage && safeStorage.isEncryptionAvailable()) {
+            const buf = Buffer.from(stored.slice(4), "base64");
+            return safeStorage.decryptString(buf);
+        }
+        if (stored.startsWith("b64:")) {
+            return Buffer.from(stored.slice(4), "base64").toString("utf8");
+        }
+    } catch {}
+    return stored;
+}
+
+function loadConfig() {
+    paths.ensureVaultDirectories();
+    const defaultProxy = {
+        enabled: false,
+        mode: "socks5",
+        host: "",
+        port: "",
+        username: "",
+        password: "",
+        secret: "",
+        rawLink: "",
+    };
+    const defaultSettings = {
+        minimizeToTray: true,
+        startMinimized: false,
+        launchAtLogin: false,
+        autoLaunchWithAdobePlugin: true,
+        hideSystemDefaultFonts: false,
+        autoCheckUpdates: true,
+        updateRepo: "",
+    };
+    if (!fs.existsSync(paths.VAULT_CONFIG_FILE)) {
+        return {
+            apiId: "",
+            apiHash: "",
+            phone: "",
+            session: "",
+            channelInput: "",
+            channelTitle: "",
+            channelId: "",
+            lastSyncedMsgId: 0,
+            lastImportRoots: [],
+            appMode: "user",
+            lightTheme: false,
+            devThumbHeight: 190,
+            settings: defaultSettings,
+            proxy: defaultProxy,
+        };
+    }
+    try {
+        const raw = JSON.parse(fs.readFileSync(paths.VAULT_CONFIG_FILE, "utf8"));
+        const p = raw.proxy || {};
+        const s = raw.settings || {};
+        return {
+            apiId: raw.apiId || "",
+            apiHash: decryptSecret(raw.apiHashEnc || raw.apiHash || ""),
+            phone: raw.phone || "",
+            session: decryptSecret(raw.sessionEnc || raw.session || ""),
+            channelInput: raw.channelInput || "",
+            channelTitle: raw.channelTitle || "",
+            channelId: raw.channelId || "",
+            lastSyncedMsgId: raw.lastSyncedMsgId || 0,
+            lastImportRoots: Array.isArray(raw.lastImportRoots) ? raw.lastImportRoots : [],
+            appMode: raw.appMode === "developer" ? "developer" : "user",
+            lightTheme: Boolean(raw.lightTheme),
+            devThumbHeight: Number(raw.devThumbHeight) || 190,
+            settings: {
+                minimizeToTray: s.minimizeToTray !== false,
+                startMinimized: Boolean(s.startMinimized),
+                launchAtLogin: Boolean(s.launchAtLogin),
+                autoLaunchWithAdobePlugin: s.autoLaunchWithAdobePlugin !== false,
+                hideSystemDefaultFonts: Boolean(s.hideSystemDefaultFonts),
+                autoCheckUpdates: s.autoCheckUpdates !== false,
+                updateRepo: typeof s.updateRepo === "string" ? s.updateRepo : "",
+            },
+            proxy: {
+                enabled: Boolean(p.enabled),
+                mode: p.mode || "socks5",
+                host: p.host || "",
+                port: p.port || "",
+                username: p.username || "",
+                password: decryptSecret(p.passwordEnc || p.password || ""),
+                secret: p.secret || "",
+                rawLink: p.rawLink || "",
+            },
+        };
+    } catch {
+        return {
+            apiId: "",
+            apiHash: "",
+            phone: "",
+            session: "",
+            channelInput: "",
+            channelTitle: "",
+            channelId: "",
+            lastSyncedMsgId: 0,
+            lastImportRoots: [],
+            appMode: "user",
+            lightTheme: false,
+            devThumbHeight: 190,
+            settings: defaultSettings,
+            proxy: defaultProxy,
+        };
+    }
+}
+
+function saveConfig(patch) {
+    const current = loadConfig();
+    const merged = {
+        ...current,
+        ...patch,
+        settings: {
+            ...(current.settings || {}),
+            ...(patch.settings || {}),
+        },
+    };
+    const p = merged.proxy || {};
+    const serialized = {
+        apiId: merged.apiId ? String(merged.apiId).trim() : "",
+        apiHashEnc: encryptSecret(merged.apiHash || ""),
+        phone: merged.phone || "",
+        sessionEnc: encryptSecret(merged.session || ""),
+        channelInput: merged.channelInput || "",
+        channelTitle: merged.channelTitle || "",
+        channelId: merged.channelId || "",
+        lastSyncedMsgId: merged.lastSyncedMsgId || 0,
+        lastImportRoots: Array.isArray(merged.lastImportRoots) ? merged.lastImportRoots : [],
+        appMode: merged.appMode === "developer" ? "developer" : "user",
+        lightTheme: Boolean(merged.lightTheme),
+        devThumbHeight: Number(merged.devThumbHeight) || 190,
+        settings: {
+            minimizeToTray: merged.settings?.minimizeToTray !== false,
+            startMinimized: Boolean(merged.settings?.startMinimized),
+            launchAtLogin: Boolean(merged.settings?.launchAtLogin),
+            autoLaunchWithAdobePlugin: merged.settings?.autoLaunchWithAdobePlugin !== false,
+            hideSystemDefaultFonts: Boolean(merged.settings?.hideSystemDefaultFonts),
+            autoCheckUpdates: merged.settings?.autoCheckUpdates !== false,
+            updateRepo: typeof merged.settings?.updateRepo === "string" ? merged.settings.updateRepo : "",
+        },
+        proxy: {
+            enabled: Boolean(p.enabled),
+            mode: p.mode || "socks5",
+            host: p.host || "",
+            port: p.port ? String(p.port).trim() : "",
+            username: p.username || "",
+            passwordEnc: encryptSecret(p.password || ""),
+            secret: p.secret || "",
+            rawLink: p.rawLink || "",
+        },
+        updatedAt: new Date().toISOString(),
+    };
+    paths.ensureVaultDirectories();
+    const cfgFile = paths.VAULT_CONFIG_FILE;
+    const tmp = `${cfgFile}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(serialized, null, 2), "utf8");
+    fs.renameSync(tmp, cfgFile);
+    return merged;
+}
+
+function recordImportRoot(rootDir) {
+    if (!rootDir || !fs.existsSync(rootDir)) return;
+    const cfg = loadConfig();
+    const set = new Set([rootDir, ...(cfg.lastImportRoots || [])]);
+    saveConfig({ lastImportRoots: Array.from(set).slice(0, 10) });
+}
+
+// -----------------------------------------------------------------
+// VAULT DATABASE (vault_db.json)
+// -----------------------------------------------------------------
+function normalizeFamilyThumbnails(fam, checkDisk = false) {
+    const raw = [];
+    if (Array.isArray(fam.thumbnails)) raw.push(...fam.thumbnails);
+    if (fam.posterPath) raw.push(fam.posterPath);
+    const clean = [];
+    const seen = new Set();
+    for (const p of raw) {
+        if (
+            p &&
+            !String(p).toLowerCase().includes("generated_thumbnails") &&
+            !seen.has(p) &&
+            (!checkDisk || fs.existsSync(p))
+        ) {
+            seen.add(p);
+            clean.push(p);
+        }
+    }
+    fam.thumbnails = clean;
+    fam.posterPath = clean[0] || "";
+    return fam;
+}
+
+function loadVaultDb({ validateThumbs = false } = {}) {
+    paths.ensureVaultDirectories();
+    const dbFile = paths.VAULT_DB_FILE;
+    if (!fs.existsSync(dbFile)) {
+        return { version: 4, families: [], processedMessageIds: [], processedArchives: [], systemScannedAt: null, systemAllScriptsScannedAt: null };
+    }
+    try {
+        const parsed = JSON.parse(fs.readFileSync(dbFile, "utf8"));
+        const families = Array.isArray(parsed.families)
+            ? parsed.families.map((f) => normalizeFamilyThumbnails(f, validateThumbs))
+            : [];
+        return {
+            version: parsed.version || 3,
+            families,
+            processedMessageIds: Array.isArray(parsed.processedMessageIds) ? parsed.processedMessageIds : [],
+            processedArchives: Array.isArray(parsed.processedArchives) ? parsed.processedArchives : [],
+            systemScannedAt: parsed.systemScannedAt || null,
+            systemAllScriptsScannedAt: parsed.systemAllScriptsScannedAt || null,
+        };
+    } catch {
+        return { version: 4, families: [], processedMessageIds: [], processedArchives: [], systemScannedAt: null, systemAllScriptsScannedAt: null };
+    }
+}
+
+function saveVaultDb(db) {
+    paths.ensureVaultDirectories();
+    const dbFile = paths.VAULT_DB_FILE;
+    const tmp = `${dbFile}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(db), "utf8");
+    fs.renameSync(tmp, dbFile);
+    return db;
+}
+
+function resolveWorkerScriptPath() {
+    const raw = path.join(__dirname, "fontImportWorker.js");
+    const unpacked = raw.replace(/app\.asar([\\/])/i, "app.asar.unpacked$1");
+    if (unpacked !== raw && fs.existsSync(unpacked)) return unpacked;
+    return raw;
+}
+
+/**
+ * Multi-core worker_threads pool for parallel OpenType parsing, hashing,
+ * icon-pack filtering, and direct disk copying across all CPU cores.
+ */
+async function runFontImportWorkerPool(tasks, { fontsDir = "", copyFiles = true, onBatchDone = null } = {}) {
+    if (!tasks || tasks.length === 0) return [];
+
+    const CHUNK_SIZE = 16;
+    const chunks = [];
+    for (let i = 0; i < tasks.length; i += CHUNK_SIZE) {
+        chunks.push(tasks.slice(i, i + CHUNK_SIZE));
+    }
+
+    const cpuCount = Math.max(1, (os.cpus() || []).length);
+    const workerCount = Math.min(Math.max(cpuCount, 2), 8, chunks.length);
+    const workerScript = resolveWorkerScriptPath();
+
+    // Small batch (< 8 items): avoid worker startup overhead, process inline
+    if (tasks.length < 8 || !fs.existsSync(workerScript)) {
+        const inlineResults = [];
+        for (const t of tasks) {
+            try {
+                const parsed = parseFontFile(t.srcPath);
+                if (
+                    detectIconOrSymbolPack({
+                        familyName: parsed.family,
+                        caption: t.caption || "",
+                        script: parsed.script,
+                        puaCount: parsed.capabilities?.puaCount || 0,
+                        enLetterCount: parsed.capabilities?.enLetterCount || 0,
+                    })
+                ) {
+                    continue;
+                }
+                if (copyFiles && fontsDir) {
+                    const famDir = path.join(fontsDir, slugify(parsed.family));
+                    paths.ensureDir(famDir);
+                    const cleanName = path.basename(t.srcPath).replace(/[<>:"/\\|?*]/g, "_");
+                    const destPath = path.join(famDir, cleanName);
+                    if (!fs.existsSync(destPath)) fs.copyFileSync(t.srcPath, destPath);
+                    parsed.installedPath = destPath;
+                } else {
+                    parsed.installedPath = t.srcPath;
+                }
+                parsed.sourceFileName = path.basename(t.srcPath);
+                inlineResults.push({ ok: true, parsed, taskIndex: t.taskIndex });
+            } catch {}
+        }
+        if (onBatchDone) onBatchDone(inlineResults);
+        return inlineResults;
+    }
+
+    const allResults = [];
+    let nextChunkIdx = 0;
+
+    return new Promise((resolve) => {
+        let finishedWorkers = 0;
+        let failed = false;
+
+        const finishOneWorker = () => {
+            finishedWorkers++;
+            if (finishedWorkers >= workerCount) {
+                resolve(allResults);
+            }
+        };
+
+        const runFallbackRemaining = () => {
+            const remTasks = [];
+            while (nextChunkIdx < chunks.length) {
+                remTasks.push(...chunks[nextChunkIdx++]);
+            }
+            for (const t of remTasks) {
+                try {
+                    const parsed = parseFontFile(t.srcPath);
+                    if (
+                        !detectIconOrSymbolPack({
+                            familyName: parsed.family,
+                            caption: t.caption || "",
+                            script: parsed.script,
+                            puaCount: parsed.capabilities?.puaCount || 0,
+                            enLetterCount: parsed.capabilities?.enLetterCount || 0,
+                        })
+                    ) {
+                        if (copyFiles && fontsDir) {
+                            const famDir = path.join(fontsDir, slugify(parsed.family));
+                            paths.ensureDir(famDir);
+                            const cleanName = path.basename(t.srcPath).replace(/[<>:"/\\|?*]/g, "_");
+                            const destPath = path.join(famDir, cleanName);
+                            if (!fs.existsSync(destPath)) fs.copyFileSync(t.srcPath, destPath);
+                            parsed.installedPath = destPath;
+                        } else {
+                            parsed.installedPath = t.srcPath;
+                        }
+                        parsed.sourceFileName = path.basename(t.srcPath);
+                        const okItem = { ok: true, parsed, taskIndex: t.taskIndex };
+                        allResults.push(okItem);
+                        if (onBatchDone) onBatchDone([okItem]);
+                    }
+                } catch {}
+            }
+        };
+
+        for (let w = 0; w < workerCount; w++) {
+            let worker;
+            try {
+                worker = new Worker(workerScript);
+            } catch {
+                if (!failed) {
+                    failed = true;
+                    runFallbackRemaining();
+                }
+                finishOneWorker();
+                continue;
+            }
+
+            const sendNext = () => {
+                if (nextChunkIdx >= chunks.length) {
+                    worker.terminate().catch(() => {});
+                    finishOneWorker();
+                    return;
+                }
+                const batchId = nextChunkIdx++;
+                worker.postMessage({
+                    batchId,
+                    tasks: chunks[batchId],
+                    fontsDir,
+                    copyFiles,
+                });
+            };
+
+            worker.on("message", (msg) => {
+                if (Array.isArray(msg?.results)) {
+                    for (const r of msg.results) {
+                        if (r.ok) allResults.push(r);
+                    }
+                    if (onBatchDone) onBatchDone(msg.results);
+                }
+                sendNext();
+            });
+
+            worker.on("error", () => {
+                if (!failed) {
+                    failed = true;
+                    runFallbackRemaining();
+                }
+                worker.terminate().catch(() => {});
+                finishOneWorker();
+            });
+
+            sendNext();
+        }
+    });
+}
+
+function recomputeFamilySummaryMetrics(famDoc) {
+    const faces = famDoc.faces || [];
+    const weights = faces.map((f) => f.opticalWeight || f.weightClass || 400);
+    famDoc.minWeight = weights.length ? Math.min(...weights) : 400;
+    famDoc.maxWeight = weights.length ? Math.max(...weights) : 400;
+    famDoc.weightClass = famDoc.minWeight;
+
+    const primary =
+        faces.find((f) => /^(regular|roman|normal|book|medium)$/i.test(f.style)) ||
+        faces[0];
+    if (primary) {
+        famDoc.postscript = primary.ps;
+        if (!famDoc.widthProportion) famDoc.widthProportion = primary.widthProportion || "normal";
+        if (!famDoc.contrast) famDoc.contrast = primary.contrast || "medium";
+    }
+}
+
+function areSameBaseFamilyGroup(families) {
+    if (families.length <= 1) return true;
+    const norm = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]/gi, "");
+    const bases = families.map((f) => norm(f.family)).filter(Boolean);
+    if (bases.length < 2) return false;
+    const shortest = bases.reduce((a, b) => (a.length <= b.length ? a : b));
+    if (shortest.length < 4) return false;
+    return bases.every((b) => b.startsWith(shortest));
+}
+
+function getFastFileFingerprint(filePath) {
+    let fd = null;
+    try {
+        const st = fs.statSync(filePath);
+        if (!st.isFile() || st.size === 0) return null;
+        fd = fs.openSync(filePath, "r");
+        const chunkLen = Math.min(16384, st.size);
+        const buf = Buffer.allocUnsafe(chunkLen);
+        const bytesRead = fs.readSync(fd, buf, 0, chunkLen, 0);
+        const h = crypto.createHash("md5").update(buf.subarray(0, bytesRead)).digest("hex").slice(0, 10);
+        return `${st.size}:${h}`;
+    } catch {
+        return null;
+    } finally {
+        if (fd !== null) {
+            try { fs.closeSync(fd); } catch {}
+        }
+    }
+}
+
+function deduplicatePackPosters(db) {
+    const hashCache = new Map();
+    const groups = new Map();
+
+    const getImgHash = (p) => {
+        if (!p) return null;
+        if (hashCache.has(p)) return hashCache.get(p);
+        const h = getFastFileFingerprint(p);
+        hashCache.set(p, h);
+        return h;
+    };
+
+    for (const fam of db.families) {
+        normalizeFamilyThumbnails(fam);
+        for (const tp of fam.thumbnails) {
+            const h = getImgHash(tp);
+            if (!h) continue;
+            if (!groups.has(h)) groups.set(h, new Set());
+            groups.get(h).add(fam);
+        }
+    }
+
+    let deduplicatedCount = 0;
+    for (const [h, famSet] of groups.entries()) {
+        const fams = Array.from(famSet);
+        if (fams.length >= 6 && !areSameBaseFamilyGroup(fams)) {
+            for (const fam of fams) {
+                const removed = [];
+                fam.thumbnails = fam.thumbnails.filter((tp) => {
+                    if (getImgHash(tp) === h) {
+                        removed.push(tp);
+                        return false;
+                    }
+                    return true;
+                });
+                if (removed.length > 0 && !fam.packPosterPath) {
+                    fam.packPosterPath = removed[0];
+                }
+                fam.posterPath = fam.thumbnails[0] || "";
+                deduplicatedCount++;
+            }
+        }
+    }
+    return deduplicatedCount;
+}
+
+function purgeIconPacksFromDb(db) {
+    const kept = [];
+    const removed = [];
+
+    for (const fam of db.families) {
+        const isIcon = detectIconOrSymbolPack({
+            familyName: fam.family,
+            caption: fam.caption || "",
+            script: fam.script,
+            puaCount: fam.capabilities?.puaCount || 0,
+            enLetterCount: fam.capabilities?.enLetterCount || 0,
+        });
+        if (isIcon) {
+            removed.push(fam.family);
+            // Clean up extracted font files in VAULT_FONTS_DIR for removed icon pack
+            const fontsDir = paths.VAULT_FONTS_DIR;
+            for (const fc of fam.faces || []) {
+                try {
+                    if (fc.file_path && fc.file_path.startsWith(fontsDir) && fs.existsSync(fc.file_path)) {
+                        fs.unlinkSync(fc.file_path);
+                    }
+                } catch {}
+            }
+        } else {
+            kept.push(fam);
+        }
+    }
+
+    db.families = kept;
+    return removed;
+}
+
+function normExactFamilyKey(name) {
+    return String(name || "")
+        .trim()
+        .replace(/\s+/g, " ")
+        .toLowerCase();
+}
+
+function getFaceExt(fc) {
+    return path.extname(fc?.file_path || fc?.sourceFileName || fc?.ext || "").toLowerCase();
+}
+
+function getFaceStem(fc) {
+    const raw = fc?.sourceFileName || fc?.file_path || "";
+    const ext = path.extname(raw);
+    return path.basename(raw, ext).trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function getFaceExactPs(fc) {
+    return String(fc?.ps || "").trim().replace(/\s+/g, "").toLowerCase();
+}
+
+function isVariableFaceRecord(fc) {
+    return /vf\b|variable|gx$|\[/i.test(`${fc?.ps || ""} ${fc?.sourceFileName || ""}`);
+}
+
+function scoreFacePreference(fc) {
+    let score = 0;
+    if (fc?.file_path && fs.existsSync(fc.file_path)) score += 10000;
+    const ext = getFaceExt(fc);
+    if (ext === ".otf") score += 200;
+    else if (ext === ".ttf") score += 100;
+    score += Math.min(Number(fc?.glyphCount) || 0, 5000) * 0.01;
+    score += Math.min(Number(fc?.fileSize) || 0, 5000000) * 0.000001;
+    return score;
+}
+
+/**
+ * Automatically deduplicates exact same family names and duplicate faces
+ * (including exact same font in different formats such as .ttf vs .otf).
+ * Prefers .otf over .ttf and safely deletes redundant copies only inside VAULT_FONTS_DIR.
+ */
+function deduplicateVaultFonts(db) {
+    const fontsDir = path.resolve(paths.VAULT_FONTS_DIR).toLowerCase();
+    let removedFamiliesCount = 0;
+    let removedFacesCount = 0;
+    const removedExamples = [];
+
+    // Pass 1: Merge duplicate families sharing exact same normalized family name
+    const mergedByKey = new Map();
+    const dedupFamilies = [];
+
+    for (const fam of db.families || []) {
+        const key = normExactFamilyKey(fam.family);
+        if (!key) continue;
+
+        if (!mergedByKey.has(key)) {
+            mergedByKey.set(key, fam);
+            dedupFamilies.push(fam);
+            continue;
+        }
+
+        const primary = mergedByKey.get(key);
+        removedFamiliesCount++;
+
+        primary.faces = [...(primary.faces || []), ...(fam.faces || [])];
+        const thumbSet = new Set([...(primary.thumbnails || []), ...(fam.thumbnails || [])]);
+        primary.thumbnails = Array.from(thumbSet);
+        primary.posterPath = primary.thumbnails[0] || "";
+        primary.removedThumbnails = Array.from(
+            new Set([...(primary.removedThumbnails || []), ...(fam.removedThumbnails || [])])
+        );
+        primary.styles = Array.from(new Set([...(primary.styles || []), ...(fam.styles || [])]));
+        primary.sourceFileNames = Array.from(
+            new Set([...(primary.sourceFileNames || []), ...(fam.sourceFileNames || [])])
+        );
+        if (fam.isSystemInstalled) {
+            primary.isSystemInstalled = true;
+            if (!primary.systemOrigin && fam.systemOrigin) primary.systemOrigin = fam.systemOrigin;
+        }
+        if (fam.caption && (!primary.caption || fam.caption.length > primary.caption.length)) {
+            primary.caption = fam.caption;
+        }
+        if (fam.supports_arabic) primary.supports_arabic = true;
+        if (fam.supports_latin) primary.supports_latin = true;
+        if (primary.supports_arabic && primary.supports_latin) primary.script = "AR/EN";
+    }
+
+    // Pass 2: Deduplicate faces inside each family (exact duplicate + cross-format .ttf/.otf duplicate)
+    const droppedPaths = [];
+    for (const fam of dedupFamilies) {
+        const faces = fam.faces || [];
+        if (faces.length <= 1) continue;
+
+        const sorted = faces
+            .map((fc, idx) => ({ fc, idx, score: scoreFacePreference(fc) }))
+            .sort((a, b) => b.score - a.score || a.idx - b.idx);
+
+        const kept = [];
+        for (const entry of sorted) {
+            const fc = entry.fc;
+            const psKey = getFaceExactPs(fc);
+            const stemKey = getFaceStem(fc);
+            const ext = getFaceExt(fc);
+            const isVar = isVariableFaceRecord(fc);
+            const styleKey = (fc.style || "Regular").trim().toLowerCase();
+
+            const dupOf = kept.find((k) => {
+                if (k.fileHash && fc.fileHash && k.fileHash === fc.fileHash) return true;
+                const kPs = getFaceExactPs(k);
+                if (psKey && kPs && psKey === kPs) return true;
+                const kStem = getFaceStem(k);
+                if (stemKey.length >= 3 && kStem && stemKey === kStem && isVar === isVariableFaceRecord(k)) {
+                    return true;
+                }
+                const kExt = getFaceExt(k);
+                const kStyle = (k.style || "Regular").trim().toLowerCase();
+                if (ext && kExt && ext !== kExt && !isVar && !isVariableFaceRecord(k) && styleKey === kStyle) {
+                    return true;
+                }
+                return false;
+            });
+
+            if (dupOf) {
+                removedFacesCount++;
+                if (removedExamples.length < 25) {
+                    removedExamples.push({
+                        family: fam.family,
+                        kept: `${dupOf.ps || dupOf.sourceFileName} (${getFaceExt(dupOf)})`,
+                        removed: `${fc.ps || fc.sourceFileName} (${ext})`,
+                    });
+                }
+                if (fc.file_path && fc.file_path !== dupOf.file_path) {
+                    droppedPaths.push(fc.file_path);
+                }
+            } else {
+                kept.push(fc);
+            }
+        }
+
+        if (kept.length !== faces.length) {
+            kept.sort((a, b) => (a.weightClass || 400) - (b.weightClass || 400));
+            fam.faces = kept;
+            recomputeFamilySummaryMetrics(fam);
+        }
+    }
+
+    db.families = dedupFamilies;
+
+    // Safely delete dropped duplicate files ONLY if inside VAULT_FONTS_DIR and unreferenced
+    if (droppedPaths.length > 0) {
+        const activePaths = new Set();
+        for (const fam of db.families) {
+            for (const fc of fam.faces || []) {
+                if (fc.file_path) activePaths.add(path.resolve(fc.file_path).toLowerCase());
+            }
+        }
+        for (const dp of droppedPaths) {
+            try {
+                const resolved = path.resolve(dp);
+                const lower = resolved.toLowerCase();
+                if (!activePaths.has(lower) && lower.startsWith(fontsDir + path.sep.toLowerCase()) && fs.existsSync(resolved)) {
+                    fs.unlinkSync(resolved);
+                }
+            } catch {}
+        }
+    }
+
+    db.version = 4;
+    return { removedFamiliesCount, removedFacesCount, removedExamples };
+}
+
+function buildDbIndexContext(db) {
+    const famByKey = new Map();
+    const posterExistsCache = new Map();
+    for (const fam of db.families || []) {
+        const key = normExactFamilyKey(fam.family);
+        if (key && !famByKey.has(key)) famByKey.set(key, fam);
+    }
+    return {
+        famByKey,
+        posterExistsCache,
+        existsCached(p) {
+            if (!p) return false;
+            if (posterExistsCache.has(p)) return posterExistsCache.get(p);
+            const ok = fs.existsSync(p);
+            posterExistsCache.set(p, ok);
+            return ok;
+        },
+    };
+}
+
+function applyParsedFontToDb(db, item, meta = {}, ctx = null, nowIso = new Date().toISOString()) {
+    const famKey = normExactFamilyKey(item.family);
+    if (!famKey) return null;
+
+    if (
+        detectIconOrSymbolPack({
+            familyName: item.family,
+            caption: meta.caption || "",
+            script: item.script,
+            puaCount: item.capabilities?.puaCount || 0,
+            enLetterCount: item.capabilities?.enLetterCount || 0,
+        })
+    ) {
+        try {
+            const fontsDir = paths.VAULT_FONTS_DIR;
+            if (item.installedPath && item.installedPath.startsWith(fontsDir) && fs.existsSync(item.installedPath)) {
+                fs.unlinkSync(item.installedPath);
+            }
+        } catch {}
+        return null;
+    }
+
+    let famDoc = ctx
+        ? ctx.famByKey.get(famKey)
+        : db.families.find((f) => normExactFamilyKey(f.family) === famKey);
+
+    const autoTags = autoTagFontStyles({
+        familyName: item.family,
+        caption: meta.caption || "",
+        weightClass: item.weightClass,
+        contrast: item.contrast || "medium",
+        supportsArabic: Boolean(item.supports_arabic),
+        latinClasses: item.latinClasses || [],
+    });
+
+    const incomingThumbs = [];
+    if (Array.isArray(meta.thumbnails)) incomingThumbs.push(...meta.thumbnails);
+    if (meta.posterPath) incomingThumbs.push(meta.posterPath);
+    const checkExists = ctx ? (tp) => ctx.existsCached(tp) : (tp) => fs.existsSync(tp);
+    const validIncomingThumbs = incomingThumbs.filter(
+        (tp, idx) => tp && incomingThumbs.indexOf(tp) === idx && checkExists(tp)
+    );
+
+    const faceObj = {
+        ps: item.postscript,
+        style: item.style,
+        weightClass: item.weightClass || 400,
+        widthProportion: item.widthProportion || "normal",
+        contrast: item.contrast || "medium",
+        file_path: item.installedPath,
+        sourceFileName: item.sourceFileName || path.basename(item.installedPath || ""),
+        fileHash: item.fileHash,
+        ext: item.ext,
+        fileSize: item.fileSize,
+        glyphCount: item.glyphCount,
+    };
+
+    if (!famDoc) {
+        famDoc = {
+            id: crypto.createHash("md5").update(famKey).digest("hex").slice(0, 12),
+            family: item.family,
+            postscript: item.postscript,
+            script: item.script,
+            supports_arabic: item.supports_arabic,
+            supports_latin: item.supports_latin,
+            weightClass: item.weightClass || 400,
+            minWeight: item.weightClass || 400,
+            maxWeight: item.weightClass || 400,
+            widthProportion: item.widthProportion || "normal",
+            contrast: item.contrast || "medium",
+            contrastRatio: null,
+            visualAnalyzed: false,
+            capabilities: item.capabilities || {
+                isVariable: false,
+                supportsTashkeel: false,
+                supportsArabicIndicNumerals: false,
+                isBilingual: item.script === "AR/EN",
+            },
+            styles: autoTags,
+            caption: meta.caption || "",
+            posterPath: validIncomingThumbs[0] || "",
+            thumbnails: validIncomingThumbs,
+            webLookupStatus: "",
+            webSource: "",
+            channel: meta.channel || "",
+            messageId: meta.messageId || null,
+            messageDate: meta.messageDate || null,
+            addedAt: nowIso,
+            source: meta.source || "telegram",
+            isSystemInstalled: Boolean(meta.isSystemInstalled || item.isSystemInstalled),
+            systemOrigin: meta.systemOrigin || item.systemOrigin || "",
+            sourceFileNames: [meta.sourceArchiveName || faceObj.sourceFileName].filter(Boolean),
+            glyphSample: item.glyphSample || { ar: [], en: [] },
+            faces: [faceObj],
+        };
+        db.families.push(famDoc);
+        if (ctx) ctx.famByKey.set(famKey, famDoc);
+    } else {
+        const existingFaceIdx = famDoc.faces.findIndex(
+            (f) => f.ps === faceObj.ps || (f.fileHash && f.fileHash === faceObj.fileHash)
+        );
+        if (existingFaceIdx >= 0) {
+            famDoc.faces[existingFaceIdx] = { ...famDoc.faces[existingFaceIdx], ...faceObj };
+        } else {
+            famDoc.faces.push(faceObj);
+        }
+        famDoc.faces.sort((a, b) => (a.weightClass || 400) - (b.weightClass || 400));
+
+        if (item.supports_arabic) famDoc.supports_arabic = true;
+        if (item.supports_latin) famDoc.supports_latin = true;
+        famDoc.script = famDoc.supports_arabic && famDoc.supports_latin
+            ? "AR/EN"
+            : famDoc.supports_arabic
+                ? "AR"
+                : item.script || famDoc.script;
+
+        const caps = famDoc.capabilities || {};
+        const newCaps = item.capabilities || {};
+        famDoc.capabilities = {
+            isVariable: Boolean(caps.isVariable || newCaps.isVariable),
+            supportsTashkeel: Boolean(caps.supportsTashkeel || newCaps.supportsTashkeel),
+            supportsArabicIndicNumerals: Boolean(caps.supportsArabicIndicNumerals || newCaps.supportsArabicIndicNumerals),
+            supportsCyrillic: Boolean(caps.supportsCyrillic || newCaps.supportsCyrillic),
+            hasItalic: Boolean(caps.hasItalic || newCaps.hasItalic),
+            isMonospace: Boolean(caps.isMonospace || newCaps.isMonospace),
+            isBilingual: famDoc.script === "AR/EN",
+            puaCount: Math.max(caps.puaCount || 0, newCaps.puaCount || 0),
+            enLetterCount: Math.max(caps.enLetterCount || 0, newCaps.enLetterCount || 0),
+        };
+
+        const tagSet = new Set([...(famDoc.styles || []), ...autoTags]);
+        famDoc.styles = Array.from(tagSet);
+
+        if (meta.caption && (!famDoc.caption || meta.caption.length > famDoc.caption.length)) {
+            famDoc.caption = meta.caption;
+        }
+        if (validIncomingThumbs.length > 0) {
+            const blockedSet = new Set(famDoc.removedThumbnails || []);
+            const filteredIncoming = validIncomingThumbs.filter((tp) => !blockedSet.has(tp));
+            const existingValid = (famDoc.thumbnails || []).filter(
+                (tp) => !blockedSet.has(tp) && !String(tp).toLowerCase().includes("generated_thumbnails") && checkExists(tp)
+            );
+            const mergedThumbs = Array.from(new Set([...filteredIncoming, ...existingValid]));
+            famDoc.thumbnails = mergedThumbs;
+            famDoc.posterPath = mergedThumbs[0] || "";
+        }
+        if (meta.isSystemInstalled || item.isSystemInstalled) {
+            famDoc.isSystemInstalled = true;
+            if (!famDoc.systemOrigin && (meta.systemOrigin || item.systemOrigin)) {
+                famDoc.systemOrigin = meta.systemOrigin || item.systemOrigin;
+            }
+        }
+        if (meta.source && meta.source !== "local" && meta.source !== "system") {
+            famDoc.source = meta.source;
+        }
+        if (meta.messageId && !famDoc.messageId) {
+            famDoc.messageId = meta.messageId;
+            famDoc.messageDate = meta.messageDate || famDoc.messageDate;
+        }
+        const srcSet = new Set([...(famDoc.sourceFileNames || []), meta.sourceArchiveName || faceObj.sourceFileName].filter(Boolean));
+        famDoc.sourceFileNames = Array.from(srcSet);
+
+        if (item.glyphSample && (!famDoc.glyphSample || (item.glyphSample.ar?.length || 0) > (famDoc.glyphSample.ar?.length || 0))) {
+            famDoc.glyphSample = item.glyphSample;
+        }
+        recomputeFamilySummaryMetrics(famDoc);
+    }
+
+    return famDoc;
+}
+
+function mergeParsedFontsIntoDb(parsedList, meta = {}) {
+    if (!parsedList || parsedList.length === 0) return [];
+    const db = loadVaultDb();
+    const ctx = buildDbIndexContext(db);
+    const nowIso = new Date().toISOString();
+    const touchedFamilies = [];
+
+    for (const item of parsedList) {
+        const famDoc = applyParsedFontToDb(db, item, meta, ctx, nowIso);
+        if (famDoc && !touchedFamilies.some((t) => t.id === famDoc.id)) {
+            touchedFamilies.push(famDoc);
+        }
+    }
+
+    if (meta.messageId && !db.processedMessageIds.includes(meta.messageId)) {
+        db.processedMessageIds.push(meta.messageId);
+    }
+
+    deduplicateVaultFonts(db);
+    if (!meta.skipPosterDedup) {
+        deduplicatePackPosters(db);
+    }
+    saveVaultDb(db);
+    return touchedFamilies;
+}
+
+async function ingestFontSourceFile(sourceFilePath, meta = {}) {
+    paths.ensureVaultDirectories();
+    const jobId = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const tempDir = path.join(paths.VAULT_DOWNLOADS_DIR, `extract_${jobId}`);
+    const parsedItems = [];
+    const sourceArchiveName = path.basename(sourceFilePath);
+
+    try {
+        const extractedFiles = await extractFontArchive(sourceFilePath, tempDir);
+        const seenHashes = new Set();
+
+        for (const fontFile of extractedFiles) {
+            try {
+                const parsed = parseFontFile(fontFile);
+                if (seenHashes.has(parsed.fileHash)) continue;
+                seenHashes.add(parsed.fileHash);
+
+                const famDir = path.join(paths.VAULT_FONTS_DIR, slugify(parsed.family));
+                paths.ensureDir(famDir);
+
+                const cleanFileName = path.basename(fontFile).replace(/[<>:"/\\|?*]/g, "_");
+                const destPath = path.join(famDir, cleanFileName);
+                if (!fs.existsSync(destPath)) {
+                    fs.copyFileSync(fontFile, destPath);
+                }
+                parsed.installedPath = destPath;
+                parsed.sourceFileName = path.basename(fontFile);
+                parsedItems.push(parsed);
+            } catch {}
+        }
+    } finally {
+        try {
+            fs.rmSync(tempDir, { recursive: true, force: true });
+        } catch {}
+    }
+
+    const families = mergeParsedFontsIntoDb(parsedItems, { ...meta, sourceArchiveName });
+    if (/\.(rar|zip|7z)$/i.test(sourceArchiveName)) {
+        try {
+            const st = fs.statSync(sourceFilePath);
+            const archKey = `${sourceArchiveName}:${st.size}`;
+            const db = loadVaultDb();
+            if (!db.processedArchives.includes(archKey)) {
+                db.processedArchives.push(archKey);
+                saveVaultDb(db);
+            }
+        } catch {}
+    }
+    return {
+        parsedCount: parsedItems.length,
+        families,
+    };
+}
+
+function collectFilesRecursive(targetPath, acc = [], skipWebFontSubdirs = true) {
+    if (!fs.existsSync(targetPath)) return acc;
+    let stat;
+    try {
+        stat = fs.statSync(targetPath);
+    } catch {
+        return acc;
+    }
+    if (stat.isFile()) {
+        acc.push(targetPath);
+        return acc;
+    }
+    let entries = [];
+    try {
+        entries = fs.readdirSync(targetPath, { withFileTypes: true });
+    } catch {
+        return acc;
+    }
+    const webDirRx = /^web[\s_-]*fonts?(\s*&\s*demo)?$|^webfont$/i;
+    for (const entry of entries) {
+        if (entry.name.startsWith(".") || entry.name === "__MACOSX") continue;
+        if (entry.isDirectory() && skipWebFontSubdirs && webDirRx.test(entry.name)) {
+            continue;
+        }
+        collectFilesRecursive(path.join(targetPath, entry.name), acc, skipWebFontSubdirs);
+    }
+    return acc;
+}
+
+/**
+ * Fallback importer for:
+ *  - Telegram Desktop HTML (`messages*.html`) & JSON (`result.json`) exports with Multi-Rule Photo Matching
+ *  - Local folder(s) (recursively across all subfolders) / .zip / .rar / .7z / .ttf / .otf files
+ */
+async function importLocalSources(inputPaths, onProgress = null) {
+    const SUPPORTED = new Set([".zip", ".rar", ".7z", ".ttf", ".otf"]);
+    let parsedFaces = 0;
+
+    const telegramExports = [];
+    const localQueue = [];
+
+    for (const p of inputPaths) {
+        if (!fs.existsSync(p)) continue;
+        const stat = fs.statSync(p);
+
+        if (stat.isDirectory()) {
+            recordImportRoot(p);
+            const tgExport = loadTelegramExportFromDir(p);
+            if (tgExport) {
+                telegramExports.push(tgExport);
+                continue;
+            }
+            // Check 1-level child folders for Telegram export folders too
+            let foundChildExports = false;
+            for (const sub of fs.readdirSync(p, { withFileTypes: true })) {
+                if (sub.isDirectory()) {
+                    const subPath = path.join(p, sub.name);
+                    const subExp = loadTelegramExportFromDir(subPath);
+                    if (subExp) {
+                        recordImportRoot(subPath);
+                        telegramExports.push(subExp);
+                        foundChildExports = true;
+                    }
+                }
+            }
+            if (foundChildExports) continue;
+
+            const collected = collectFilesRecursive(p).filter((f) =>
+                SUPPORTED.has(path.extname(f).toLowerCase())
+            );
+            for (const f of collected) {
+                localQueue.push({ file: f, root: p });
+            }
+        } else if (path.basename(p).toLowerCase() === "result.json") {
+            const exportDir = path.dirname(p);
+            recordImportRoot(exportDir);
+            const { channelName, records } = parseTelegramJsonExport(p);
+            telegramExports.push({
+                kind: "telegram-json",
+                exportDir,
+                channelName,
+                entries: pairTelegramRecords(records),
+            });
+        } else if (/^messages\d*\.html$/i.test(path.basename(p))) {
+            const exportDir = path.dirname(p);
+            recordImportRoot(exportDir);
+            const tgExport = loadTelegramExportFromDir(exportDir);
+            if (tgExport) telegramExports.push(tgExport);
+        } else if (SUPPORTED.has(path.extname(p).toLowerCase())) {
+            localQueue.push({ file: p, root: path.dirname(p) });
+        }
+    }
+
+    const totalExportEntries = telegramExports.reduce((sum, ex) => sum + ex.entries.length, 0);
+    const grandTotal = totalExportEntries + localQueue.length;
+
+    const FONT_ONLY = new Set([".ttf", ".otf"]);
+    const ARCHIVES = new Set([".zip", ".rar", ".7z"]);
+
+    const directFontTasks = [];
+    const archiveQueue = [];
+
+    // 1. Collect Telegram HTML / JSON entries (splitting direct fonts vs archives)
+    for (const exp of telegramExports) {
+        for (const entry of exp.entries) {
+            const ext = path.extname(entry.filePath || entry.fileName || "").toLowerCase();
+            const meta = {
+                caption: entry.caption,
+                posterPath: entry.posterPath,
+                thumbnails: entry.thumbnails || [],
+                channel: entry.channelName || exp.channelName,
+                messageId: entry.messageId,
+                messageDate: entry.isoDate,
+                source: exp.kind,
+                sourceArchiveName: path.basename(entry.filePath || entry.fileName || ""),
+            };
+            if (FONT_ONLY.has(ext)) {
+                directFontTasks.push({ srcPath: entry.filePath, caption: meta.caption || "", meta });
+            } else if (ARCHIVES.has(ext)) {
+                archiveQueue.push({ archivePath: entry.filePath, meta });
+            }
+        }
+    }
+
+    // 2. Collect generic local files (universal folder poster matching + zero redundant copies)
+    const folderPosterCache = new Map();
+    for (const item of localQueue) {
+        const ext = path.extname(item.file).toLowerCase();
+        const pkgMatch = findLocalPostersForFont(item.file, item.root, folderPosterCache);
+        const parentName = path.basename(path.dirname(item.file));
+        const folderHint =
+            pkgMatch.packageName ||
+            (parentName && parentName !== path.basename(item.root) && parentName.toLowerCase() !== "files"
+                ? parentName
+                : "");
+        const meta = {
+            caption: folderHint,
+            posterPath: pkgMatch.thumbnails[0] || "",
+            thumbnails: pkgMatch.thumbnails,
+            source: "local",
+            sourceArchiveName: path.basename(item.file),
+        };
+        if (FONT_ONLY.has(ext)) {
+            directFontTasks.push({ srcPath: item.file, caption: folderHint, meta });
+        } else if (ARCHIVES.has(ext)) {
+            archiveQueue.push({ archivePath: item.file, meta });
+        }
+    }
+
+    paths.ensureVaultDirectories();
+    const db = loadVaultDb();
+    const ctx = buildDbIndexContext(db);
+    const nowIso = new Date().toISOString();
+    const touchedSet = new Set();
+
+    const tempDirs = [];
+    const extractedFontTasks = [];
+    let processedUnits = 0;
+    let lastEmitTs = 0;
+
+    const emitProgress = (currentName, totalUnits, force = false) => {
+        if (!onProgress) return;
+        const now = Date.now();
+        if (!force && now - lastEmitTs < 120) return;
+        lastEmitTs = now;
+        onProgress({
+            processed: Math.min(processedUnits, totalUnits),
+            total: Math.max(totalUnits, 1),
+            importedFamilies: touchedSet.size,
+            parsedFaces,
+            current: currentName,
+        });
+    };
+
+    try {
+        // Phase A: Extract archives in parallel (4 concurrent workers)
+        if (archiveQueue.length > 0) {
+            const batchId = Date.now();
+            let archCursor = 0;
+            const extractConcurrency = Math.min(4, archiveQueue.length);
+
+            const extractWorker = async () => {
+                while (archCursor < archiveQueue.length) {
+                    const idx = archCursor++;
+                    const archItem = archiveQueue[idx];
+                    const tempDir = path.join(paths.VAULT_DOWNLOADS_DIR, `bulk_${batchId}_${idx}`);
+                    tempDirs.push(tempDir);
+                    try {
+                        const extracted = await extractFontArchiveWithMedia(archItem.archivePath, tempDir);
+                        let mergedMeta = archItem.meta;
+                        if (extracted.images && extracted.images.length > 0) {
+                            const archiveCopied = extracted.images
+                                .slice(0, 8)
+                                .map((imgP, imgIdx) => copyPosterToVault(imgP, `${archItem.archivePath}|${imgIdx}`))
+                                .filter(Boolean);
+                            if (archiveCopied.length > 0) {
+                                const combined = Array.from(new Set([...(archItem.meta.thumbnails || []), ...archiveCopied]));
+                                mergedMeta = {
+                                    ...archItem.meta,
+                                    thumbnails: combined,
+                                    posterPath: combined[0] || archItem.meta.posterPath || "",
+                                };
+                            }
+                        }
+                        for (const fPath of extracted.fonts) {
+                            extractedFontTasks.push({
+                                srcPath: fPath,
+                                caption: mergedMeta.caption || "",
+                                meta: mergedMeta,
+                            });
+                        }
+                        const archName = path.basename(archItem.archivePath);
+                        const st = fs.statSync(archItem.archivePath);
+                        const archKey = `${archName}:${st.size}`;
+                        if (!db.processedArchives.includes(archKey)) {
+                            db.processedArchives.push(archKey);
+                        }
+                    } catch {}
+                    processedUnits++;
+                    emitProgress(path.basename(archItem.archivePath), directFontTasks.length + archiveQueue.length);
+                }
+            };
+
+            await Promise.all(Array.from({ length: extractConcurrency }, extractWorker));
+        }
+
+        // Phase B: Parse + copy ALL direct and extracted fonts in parallel across all CPU cores
+        const allFontTasks = [...directFontTasks, ...extractedFontTasks].map((t, i) => ({
+            ...t,
+            taskIndex: i,
+        }));
+        const taskMetaLookup = allFontTasks;
+        const seenWorkerHashes = new Set();
+
+        const effectiveTotal = archiveQueue.length + allFontTasks.length;
+        // Process in waves of 1,500 tasks so peak heap stays low even at 10,000+ fonts
+        const WAVE_SIZE = 1500;
+        for (let wStart = 0; wStart < allFontTasks.length; wStart += WAVE_SIZE) {
+            const waveSlice = allFontTasks.slice(wStart, wStart + WAVE_SIZE);
+            await runFontImportWorkerPool(waveSlice, {
+                fontsDir: paths.VAULT_FONTS_DIR,
+                copyFiles: true,
+                onBatchDone: (results) => {
+                    let lastLabel = "";
+                    for (const r of results) {
+                        processedUnits++;
+                        const taskObj = taskMetaLookup[r.taskIndex];
+                        const meta = taskObj?.meta || { source: "local" };
+                        if (!r.ok || !r.parsed) continue;
+                        if (seenWorkerHashes.has(r.parsed.fileHash)) continue;
+                        seenWorkerHashes.add(r.parsed.fileHash);
+
+                        const famDoc = applyParsedFontToDb(db, r.parsed, meta, ctx, nowIso);
+                        if (famDoc) {
+                            touchedSet.add(famDoc.id);
+                            parsedFaces++;
+                            lastLabel = famDoc.family;
+                        }
+                        if (meta.messageId && !db.processedMessageIds.includes(meta.messageId)) {
+                            db.processedMessageIds.push(meta.messageId);
+                        }
+                    }
+                    emitProgress(lastLabel || "Importing fonts…", effectiveTotal);
+                },
+            });
+        }
+
+        // Deduplicate & persist DB ONCE at the end instead of per-file O(N^2) serialization
+        deduplicateVaultFonts(db);
+        deduplicatePackPosters(db);
+        saveVaultDb(db);
+    } finally {
+        for (const td of tempDirs) {
+            try {
+                fs.rmSync(td, { recursive: true, force: true });
+            } catch {}
+        }
+    }
+
+    if (onProgress) {
+        const finalTotal = Math.max(archiveQueue.length + directFontTasks.length + extractedFontTasks.length, 1);
+        onProgress({
+            processed: finalTotal,
+            total: finalTotal,
+            importedFamilies: touchedSet.size,
+            parsedFaces,
+            current: "Complete",
+        });
+    }
+
+    return {
+        ok: true,
+        totalFiles: directFontTasks.length + archiveQueue.length,
+        importedFamilies: touchedSet.size,
+        parsedFaces,
+        db,
+    };
+}
+
+/**
+ * Re-scans known Telegram export folders (and removes bogus shared/broken posters)
+ * to pair every indexed font family with its exact showcase poster & caption.
+ */
+function discoverCandidateExportDirs(extraDirs = []) {
+    const cfg = loadConfig();
+    const candidates = new Set([...(extraDirs || []), ...(cfg.lastImportRoots || [])]);
+    const tgDownloads = path.join(os.homedir(), "Downloads", "Telegram Desktop");
+    if (fs.existsSync(tgDownloads)) {
+        for (const ent of fs.readdirSync(tgDownloads, { withFileTypes: true })) {
+            if (ent.isDirectory()) {
+                candidates.add(path.join(tgDownloads, ent.name));
+            }
+        }
+    }
+    return Array.from(candidates).filter((d) => fs.existsSync(d));
+}
+
+async function rescanAndMatchPhotos(extraDirs = [], onProgress = null) {
+    let db = loadVaultDb({ validateThumbs: true });
+
+    // Step 1: Detect and purge bogus duplicate posters (e.g. a single .pdf_thumb copied across >10 local fonts)
+    const posterUsage = new Map();
+    for (const fam of db.families) {
+        if (fam.posterPath) {
+            posterUsage.set(fam.posterPath, (posterUsage.get(fam.posterPath) || 0) + 1);
+        }
+    }
+
+    let clearedBroken = 0;
+    for (const fam of db.families) {
+        if (!fam.posterPath) continue;
+        const count = posterUsage.get(fam.posterPath) || 0;
+        const isBulkFolderPoison = path.basename(fam.posterPath).startsWith("folder_") && count > 8;
+        if (isBulkFolderPoison || !fs.existsSync(fam.posterPath)) {
+            fam.posterPath = "";
+            if (fam.caption === "files") fam.caption = "";
+            clearedBroken++;
+        }
+    }
+    if (clearedBroken > 0) {
+        saveVaultDb(db);
+    }
+
+    // Step 2: Load paired entries from all known Telegram export folders & auto-extract any pending .rar/.zip archives
+    const dirs = discoverCandidateExportDirs(extraDirs);
+    const byFileName = new Map();
+    let extractedNewArchiveFonts = 0;
+
+    for (const d of dirs) {
+        const exp = loadTelegramExportFromDir(d);
+        if (exp) {
+            recordImportRoot(d);
+            for (const entry of exp.entries) {
+                const key = entry.fileName.toLowerCase();
+                byFileName.set(key, { ...entry, kind: exp.kind, channel: entry.channelName || exp.channelName });
+
+                // Automatically extract unindexed .rar / .zip / .7z archives to folder & check extracted fonts
+                if (/\.(rar|zip|7z)$/i.test(entry.fileName) && fs.existsSync(entry.filePath)) {
+                    const st = fs.statSync(entry.filePath);
+                    const archKey = `${entry.fileName}:${st.size}`;
+                    db = loadVaultDb();
+                    if (st.size > 0 && !db.processedArchives.includes(archKey)) {
+                        try {
+                            if (onProgress) onProgress({ current: entry.fileName, phase: "extracting-archive" });
+                            const res = await ingestFontSourceFile(entry.filePath, {
+                                caption: entry.caption,
+                                posterPath: entry.posterPath,
+                                channel: entry.channelName || exp.channelName,
+                                messageId: entry.messageId,
+                                messageDate: entry.isoDate,
+                                source: exp.kind,
+                            });
+                            extractedNewArchiveFonts += res.parsedCount;
+                        } catch {}
+                    }
+                }
+            }
+        }
+
+        // Always also scan directory & subfolders for any .rar / .zip / .7z archives not yet extracted
+        const archives = collectFilesRecursive(d).filter((f) => /\.(rar|zip|7z)$/i.test(f));
+        for (const archPath of archives) {
+            const st = fs.statSync(archPath);
+            const archName = path.basename(archPath);
+            const archKey = `${archName}:${st.size}`;
+            db = loadVaultDb();
+            if (st.size > 0 && !db.processedArchives.includes(archKey)) {
+                try {
+                    if (onProgress) onProgress({ current: archName, phase: "extracting-archive" });
+                    const posterPath = findSafeLocalPoster(archPath, d);
+                    const res = await ingestFontSourceFile(archPath, {
+                        caption: path.basename(path.dirname(archPath)) !== "files" ? path.basename(path.dirname(archPath)) : "",
+                        posterPath,
+                        source: "local",
+                    });
+                    extractedNewArchiveFonts += res.parsedCount;
+                } catch {}
+            }
+        }
+    }
+
+    db = loadVaultDb();
+
+    // Step 3: Match indexed font families to their Telegram poster + caption + style tags
+    const normStr = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]/gi, "");
+    const allEntries = Array.from(byFileName.values());
+
+    let matchedCount = 0;
+    for (const fam of db.families) {
+        const candidateNames = new Set([
+            ...(fam.sourceFileNames || []),
+            ...(fam.faces || []).map((fc) => fc.sourceFileName || path.basename(fc.file_path || "")),
+        ]);
+
+        let hit = null;
+        for (const nm of candidateNames) {
+            if (!nm) continue;
+            const found = byFileName.get(String(nm).toLowerCase());
+            if (found) {
+                hit = found;
+                break;
+            }
+        }
+
+        // Rule C fallback: fuzzy match normalized family or face stem against archive filename / caption
+        if (!hit) {
+            const famNorm = normStr(fam.family);
+            const faceStems = (fam.faces || [])
+                .map((fc) => normStr(path.basename(fc.file_path || "", path.extname(fc.file_path || ""))))
+                .filter((x) => x.length >= 4);
+
+            if (famNorm.length >= 4 || faceStems.length > 0) {
+                hit = allEntries.find((e) => {
+                    const fNorm = normStr(path.basename(e.fileName, path.extname(e.fileName)));
+                    const cNorm = normStr(e.caption);
+                    if (famNorm.length >= 4 && (fNorm.includes(famNorm) || famNorm.includes(fNorm) || cNorm.includes(famNorm))) {
+                        return true;
+                    }
+                    return faceStems.some((st) => st.includes(fNorm) || fNorm.includes(st));
+                });
+            }
+        }
+
+        if (hit) {
+            const blockedSet = new Set(fam.removedThumbnails || []);
+            const hitThumbs = (Array.isArray(hit.thumbnails) && hit.thumbnails.length > 0
+                ? hit.thumbnails
+                : (hit.posterPath ? [hit.posterPath] : [])
+            ).filter((tp) => tp && fs.existsSync(tp) && !blockedSet.has(tp));
+
+            if (hitThumbs.length > 0) {
+                const existingWeb = (fam.thumbnails || []).filter(
+                    (tp) => tp.includes("web_thumbnails") && fs.existsSync(tp) && !blockedSet.has(tp)
+                );
+                // Local-first priority: Telegram local thumbnails take precedence
+                fam.thumbnails = Array.from(new Set([...hitThumbs, ...existingWeb]));
+                fam.posterPath = fam.thumbnails[0] || "";
+                fam.packPosterPath = "";
+                matchedCount++;
+            }
+            if (hit.caption) {
+                fam.caption = hit.caption;
+                const newTags = autoTagFontStyles({
+                    familyName: fam.family,
+                    caption: hit.caption,
+                    weightClass: fam.weightClass || 400,
+                });
+                fam.styles = Array.from(new Set([...(fam.styles || []), ...newTags]));
+            }
+            if (hit.messageId) fam.messageId = hit.messageId;
+            if (hit.isoDate) fam.messageDate = hit.isoDate;
+            if (hit.kind) fam.source = hit.kind;
+            if (hit.channel) fam.channel = hit.channel;
+        }
+    }
+
+    const removedIcons = purgeIconPacksFromDb(db);
+    const dedupFonts = deduplicateVaultFonts(db);
+    const deduplicatedCount = deduplicatePackPosters(db);
+    saveVaultDb(db);
+    return {
+        ok: true,
+        clearedBroken,
+        matchedCount,
+        deduplicatedCount,
+        removedDuplicateFaces: dedupFonts.removedFacesCount,
+        removedDuplicateFamilies: dedupFonts.removedFamiliesCount,
+        removedIconsCount: removedIcons.length,
+        removedIcons,
+        extractedNewArchiveFonts,
+        scannedDirs: dirs,
+        families: db.families,
+    };
+}
+
+/**
+ * Re-runs OpenType binary inspection across all stored fonts in vault_db.json,
+ * purges icon packs, deduplicates pack posters, and resets visualAnalyzed.
+ */
+function reanalyzeLibraryOpenType() {
+    const db = loadVaultDb();
+    let updated = 0;
+    for (const fam of db.families) {
+        const latinClassesSet = new Set();
+        for (const face of fam.faces || []) {
+            if (!face.file_path || !fs.existsSync(face.file_path)) continue;
+            try {
+                const parsed = parseFontFile(face.file_path);
+                face.weightClass = parsed.weightClass;
+                face.widthProportion = parsed.widthProportion;
+                face.contrast = parsed.contrast;
+                face.glyphCount = parsed.glyphCount;
+                for (const lc of parsed.latinClasses || []) latinClassesSet.add(lc);
+                fam.capabilities = {
+                    isVariable: Boolean(fam.capabilities?.isVariable || parsed.capabilities.isVariable),
+                    supportsTashkeel: Boolean(fam.capabilities?.supportsTashkeel || parsed.capabilities.supportsTashkeel),
+                    supportsArabicIndicNumerals: Boolean(
+                        fam.capabilities?.supportsArabicIndicNumerals || parsed.capabilities.supportsArabicIndicNumerals
+                    ),
+                    supportsCyrillic: Boolean(fam.capabilities?.supportsCyrillic || parsed.capabilities.supportsCyrillic),
+                    hasItalic: Boolean(fam.capabilities?.hasItalic || parsed.capabilities.hasItalic),
+                    isMonospace: Boolean(fam.capabilities?.isMonospace || parsed.capabilities.isMonospace),
+                    isBilingual: fam.script === "AR/EN",
+                    puaCount: parsed.capabilities.puaCount || 0,
+                    enLetterCount: parsed.capabilities.enLetterCount || 0,
+                };
+                if (parsed.glyphSample) fam.glyphSample = parsed.glyphSample;
+                updated++;
+            } catch {}
+        }
+        fam.styles = autoTagFontStyles({
+            familyName: fam.family,
+            caption: fam.caption || "",
+            weightClass: fam.weightClass || 400,
+            supportsArabic: Boolean(fam.supports_arabic),
+            latinClasses: Array.from(latinClassesSet),
+        });
+        fam.visualAnalyzed = false;
+        recomputeFamilySummaryMetrics(fam);
+    }
+    const removedIcons = purgeIconPacksFromDb(db);
+    const dedupFonts = deduplicateVaultFonts(db);
+    const deduplicatedCount = deduplicatePackPosters(db);
+    saveVaultDb(db);
+    return {
+        ok: true,
+        updated,
+        removedIconsCount: removedIcons.length,
+        removedIcons,
+        removedDuplicateFaces: dedupFonts.removedFacesCount,
+        removedDuplicateFamilies: dedupFonts.removedFamiliesCount,
+        deduplicatedCount,
+        families: db.families,
+    };
+}
+
+function updateVisualMetricsBatch(updates) {
+    if (!Array.isArray(updates) || updates.length === 0) return { ok: true };
+    const db = loadVaultDb();
+    const byId = new Map(db.families.map((f) => [f.id, f]));
+
+    for (const u of updates) {
+        const fam = byId.get(u.id);
+        if (!fam) continue;
+        if (typeof u.opticalWeight === "number") {
+            fam.opticalWeight = u.opticalWeight;
+            if (fam.faces && fam.faces.length === 1 && fam.faces[0].weightClass === 400) {
+                fam.faces[0].opticalWeight = u.opticalWeight;
+                fam.weightClass = u.opticalWeight;
+                fam.minWeight = u.opticalWeight;
+                fam.maxWeight = u.opticalWeight;
+            }
+        }
+        if (u.contrast) fam.contrast = u.contrast;
+        if (typeof u.contrastRatio === "number") fam.contrastRatio = u.contrastRatio;
+        if (u.widthProportion) fam.widthProportion = u.widthProportion;
+        fam.styles = autoTagFontStyles({
+            familyName: fam.family,
+            caption: fam.caption || "",
+            weightClass: fam.weightClass || 400,
+            contrast: fam.contrast || "medium",
+            supportsArabic: Boolean(fam.supports_arabic),
+        });
+        fam.visualAnalyzed = true;
+    }
+
+    saveVaultDb(db);
+    return { ok: true };
+}
+
+/**
+ * Priority 2 Web Lookup (Per-Font or Batch).
+ * Strictly enforces Local-First Priority: skips fonts that already have valid local thumbnails unless forced.
+ */
+async function fetchWebThumbnailsForFamily(familyId, force = false) {
+    const db = loadVaultDb();
+    const fam = db.families.find((f) => f.id === familyId);
+    if (!fam) throw new Error("Font family not found.");
+
+    const localThumbs = (fam.thumbnails || []).filter(
+        (tp) => !tp.includes("web_thumbnails") && !String(tp).toLowerCase().includes("generated_thumbnails") && fs.existsSync(tp)
+    );
+    if (!force && localThumbs.length > 0) {
+        return {
+            ok: true,
+            skippedLocal: true,
+            verified: true,
+            thumbnails: fam.thumbnails,
+            families: db.families,
+        };
+    }
+
+    const res = await findVerifiedWebThumbnails(fam);
+    fam.webLookupCheckedAt = new Date().toISOString();
+
+    if (res.verified && res.thumbnails.length > 0) {
+        fam.thumbnails = Array.from(new Set([...localThumbs, ...res.thumbnails]));
+        fam.posterPath = fam.thumbnails[0] || "";
+        fam.webLookupStatus = "verified";
+        fam.webSource = res.source;
+    } else {
+        fam.webLookupStatus = "unverified_not_found";
+    }
+
+    saveVaultDb(db);
+    return {
+        ok: true,
+        verified: res.verified,
+        source: res.source,
+        matchedTitle: res.matchedTitle,
+        addedCount: res.thumbnails.length,
+        thumbnails: fam.thumbnails,
+        families: db.families,
+    };
+}
+
+async function batchFetchMissingWebThumbnails(onProgress = null) {
+    let db = loadVaultDb();
+    // Strict Local-First Rule: ONLY check fonts with zero real local/web thumbnails
+    const targets = db.families.filter((f) => {
+        const hasAnyValid = (f.thumbnails || []).some(
+            (tp) => !String(tp).toLowerCase().includes("generated_thumbnails") && fs.existsSync(tp)
+        );
+        return !hasAnyValid && f.webLookupStatus !== "unverified_not_found";
+    });
+
+    let checked = 0;
+    let verifiedCount = 0;
+
+    for (const fam of targets) {
+        checked++;
+        if (onProgress) {
+            onProgress({ checked, total: targets.length, verifiedCount, current: fam.family });
+        }
+        try {
+            const r = await fetchWebThumbnailsForFamily(fam.id, false);
+            if (r.verified && r.addedCount > 0) verifiedCount++;
+        } catch {}
+    }
+
+    db = loadVaultDb();
+    return {
+        ok: true,
+        checked,
+        total: targets.length,
+        verifiedCount,
+        families: db.families,
+    };
+}
+
+function readMagicHeader4(filePath) {
+    let fd = null;
+    try {
+        fd = fs.openSync(filePath, "r");
+        const buf = Buffer.alloc(4);
+        const bytes = fs.readSync(fd, buf, 0, 4, 0);
+        if (bytes < 4) return null;
+        return buf;
+    } catch {
+        return null;
+    } finally {
+        if (fd !== null) {
+            try { fs.closeSync(fd); } catch {}
+        }
+    }
+}
+
+function isExtensionlessSfntFont(filePath) {
+    const buf = readMagicHeader4(filePath);
+    if (!buf) return false;
+    const isTtf = buf[0] === 0x00 && buf[1] === 0x01 && buf[2] === 0x00 && buf[3] === 0x00;
+    const isOtf = buf.toString("ascii") === "OTTO";
+    const isTrue = buf.toString("ascii") === "true";
+    return isTtf || isOtf || isTrue;
+}
+
+/**
+ * Scans Windows System Fonts, User Fonts, and Adobe CoreSync LiveType fonts
+ * and indexes Arabic and English/Latin fonts (excluding symbol/icon/emoji packs).
+ */
+function scanSystemArabicFonts(onProgress = null) {
+    const db = loadVaultDb();
+    const existingByHash = new Map();
+    const existingPathToFam = new Map();
+
+    for (const fam of db.families) {
+        for (const fc of fam.faces || []) {
+            if (fc.fileHash) existingByHash.set(fc.fileHash, fam);
+            if (fc.file_path) existingPathToFam.set(fc.file_path.toLowerCase(), fam);
+        }
+    }
+
+    const candidates = [];
+    const seenPaths = new Set();
+    const addCandidate = (filePath, origin) => {
+        const key = filePath.toLowerCase();
+        if (seenPaths.has(key)) return;
+        seenPaths.add(key);
+        candidates.push({ filePath, origin });
+    };
+
+    const fontExtRe = /\.(ttf|otf)$/i;
+    for (const dirInfo of [
+        { dir: paths.SYSTEM_WIN_FONTS_DIR, origin: "windows" },
+        { dir: paths.USER_WIN_FONTS_DIR, origin: "user" },
+    ]) {
+        if (!dirInfo.dir || !fs.existsSync(dirInfo.dir)) continue;
+        try {
+            for (const ent of fs.readdirSync(dirInfo.dir, { withFileTypes: true })) {
+                if (ent.isFile() && fontExtRe.test(ent.name)) {
+                    addCandidate(path.join(dirInfo.dir, ent.name), dirInfo.origin);
+                }
+            }
+        } catch {}
+    }
+
+    // Adobe Creative Cloud CoreSync synced fonts (extensionless SFNT files inside w/ and r/)
+    if (paths.ADOBE_CORESYNC_DIR && fs.existsSync(paths.ADOBE_CORESYNC_DIR)) {
+        for (const sub of ["w", "r"]) {
+            const subDir = path.join(paths.ADOBE_CORESYNC_DIR, sub);
+            if (!fs.existsSync(subDir)) continue;
+            try {
+                for (const ent of fs.readdirSync(subDir, { withFileTypes: true })) {
+                    if (!ent.isFile() || ent.name.startsWith(".")) continue;
+                    const fp = path.join(subDir, ent.name);
+                    if (isExtensionlessSfntFont(fp)) {
+                        addCandidate(fp, "adobe-coresync");
+                    }
+                }
+            } catch {}
+        }
+    }
+
+    const newItems = [];
+    const seenNewHashes = new Set();
+    let scannedCount = 0;
+    let markedExisting = 0;
+    let skippedNonArabic = 0;
+
+    for (const item of candidates) {
+        scannedCount++;
+        if (onProgress && scannedCount % 40 === 0) {
+            onProgress({ scanned: scannedCount, total: candidates.length, current: path.basename(item.filePath) });
+        }
+
+        const existingFamByPath = existingPathToFam.get(item.filePath.toLowerCase());
+        if (existingFamByPath) {
+            if (!existingFamByPath.isSystemInstalled) {
+                existingFamByPath.isSystemInstalled = true;
+                if (!existingFamByPath.systemOrigin) existingFamByPath.systemOrigin = item.origin;
+                markedExisting++;
+            }
+            continue;
+        }
+
+        try {
+            const parsed = parseFontFile(item.filePath);
+            if (!parsed.supports_arabic && !parsed.supports_latin) {
+                skippedNonArabic++;
+                continue;
+            }
+            if (
+                detectIconOrSymbolPack({
+                    familyName: parsed.family,
+                    caption: "",
+                    script: parsed.script,
+                    puaCount: parsed.capabilities?.puaCount || 0,
+                    enLetterCount: parsed.capabilities?.enLetterCount || 0,
+                })
+            ) {
+                continue;
+            }
+
+            const existingFamByHash = existingByHash.get(parsed.fileHash);
+            if (existingFamByHash) {
+                if (!existingFamByHash.isSystemInstalled) {
+                    existingFamByHash.isSystemInstalled = true;
+                    if (!existingFamByHash.systemOrigin) existingFamByHash.systemOrigin = item.origin;
+                    markedExisting++;
+                }
+                continue;
+            }
+
+            if (seenNewHashes.has(parsed.fileHash)) continue;
+            seenNewHashes.add(parsed.fileHash);
+
+            parsed.installedPath = item.filePath;
+            parsed.sourceFileName = path.basename(item.filePath);
+            parsed.isSystemInstalled = true;
+            parsed.systemOrigin = item.origin;
+            newItems.push(parsed);
+        } catch {}
+    }
+
+    db.systemScannedAt = new Date().toISOString();
+    db.systemAllScriptsScannedAt = db.systemScannedAt;
+    if (markedExisting > 0 || newItems.length === 0) {
+        saveVaultDb(db);
+    }
+
+    let touched = [];
+    if (newItems.length > 0) {
+        touched = mergeParsedFontsIntoDb(newItems, {
+            source: "system",
+            isSystemInstalled: true,
+            skipPosterDedup: true,
+        });
+    }
+
+    const updatedDb = loadVaultDb();
+    return {
+        ok: true,
+        scannedCount,
+        skippedNonArabic,
+        markedExisting,
+        newFacesCount: newItems.length,
+        newFamiliesCount: touched.length,
+        families: updatedDb.families,
+    };
+}
+
+function rewritePathPrefix(value, oldRoot, newRoot) {
+    if (typeof value !== "string" || !value) return value;
+    const oldNorm = path.resolve(oldRoot);
+    const valNorm = path.resolve(value);
+    if (valNorm.toLowerCase().startsWith((oldNorm + path.sep).toLowerCase())) {
+        return path.join(newRoot, valNorm.slice(oldNorm.length + 1));
+    }
+    return value;
+}
+
+/**
+ * Changes the active Vault root data directory (AppData Default, Portable Current Dir, or Custom Path),
+ * optionally migrating existing database, config, fonts, and thumbnails into the new location.
+ */
+function changeRootDirectory({ mode, customPath = "", migrateData = true }) {
+    const oldConfig = paths.getRootConfig();
+    const oldDir = oldConfig.activeDir;
+
+    let targetDir = paths.DEFAULT_VAULT_DATA_DIR;
+    if (mode === "portable") {
+        targetDir = paths.PORTABLE_VAULT_DATA_DIR;
+    } else if (mode === "custom") {
+        const cleaned = String(customPath || "").trim();
+        if (!cleaned || !path.isAbsolute(cleaned)) {
+            throw new Error("Please select a valid absolute folder path for custom root storage.");
+        }
+        targetDir = path.resolve(cleaned);
+    }
+
+    if (path.resolve(targetDir).toLowerCase() === path.resolve(oldDir).toLowerCase()) {
+        const saved = paths.setRootConfig({ mode, customPath: mode === "custom" ? targetDir : "" });
+        paths.ensureVaultDirectories();
+        return { ok: true, unchanged: true, rootConfig: saved, families: loadVaultDb().families };
+    }
+
+    paths.ensureDir(targetDir);
+
+    if (migrateData && fs.existsSync(oldDir)) {
+        for (const sub of ["fonts", "posters", "web_thumbnails", "downloads"]) {
+            const srcSub = path.join(oldDir, sub);
+            const dstSub = path.join(targetDir, sub);
+            if (fs.existsSync(srcSub)) {
+                fs.cpSync(srcSub, dstSub, { recursive: true, force: false, errorOnExist: false });
+            }
+        }
+
+        const oldCfgFile = path.join(oldDir, "config.json");
+        const newCfgFile = path.join(targetDir, "config.json");
+        if (fs.existsSync(oldCfgFile) && !fs.existsSync(newCfgFile)) {
+            fs.copyFileSync(oldCfgFile, newCfgFile);
+        }
+
+        const oldDbFile = path.join(oldDir, "vault_db.json");
+        const newDbFile = path.join(targetDir, "vault_db.json");
+        if (fs.existsSync(oldDbFile) && !fs.existsSync(newDbFile)) {
+            try {
+                const rawDb = JSON.parse(fs.readFileSync(oldDbFile, "utf8"));
+                if (Array.isArray(rawDb.families)) {
+                    for (const fam of rawDb.families) {
+                        if (Array.isArray(fam.thumbnails)) {
+                            fam.thumbnails = fam.thumbnails.map((p) => rewritePathPrefix(p, oldDir, targetDir));
+                        }
+                        if (fam.posterPath) fam.posterPath = rewritePathPrefix(fam.posterPath, oldDir, targetDir);
+                        if (fam.packPosterPath) fam.packPosterPath = rewritePathPrefix(fam.packPosterPath, oldDir, targetDir);
+                        if (Array.isArray(fam.faces)) {
+                            for (const fc of fam.faces) {
+                                if (fc.file_path) fc.file_path = rewritePathPrefix(fc.file_path, oldDir, targetDir);
+                            }
+                        }
+                    }
+                }
+                fs.writeFileSync(newDbFile, JSON.stringify(rawDb, null, 2), "utf8");
+            } catch {
+                fs.copyFileSync(oldDbFile, newDbFile);
+            }
+        }
+    }
+
+    const saved = paths.setRootConfig({ mode, customPath: mode === "custom" ? targetDir : "" });
+    paths.ensureVaultDirectories();
+    const db = loadVaultDb();
+
+    return {
+        ok: true,
+        migrated: Boolean(migrateData),
+        rootConfig: saved,
+        families: db.families,
+    };
+}
+
+function removeThumbnailFromFamily(familyId, thumbPath) {
+    const db = loadVaultDb();
+    const fam = db.families.find((f) => f.id === familyId);
+    if (!fam) throw new Error("Font family not found.");
+
+    const normTarget = path.resolve(String(thumbPath || "")).toLowerCase();
+    fam.thumbnails = (fam.thumbnails || []).filter((tp) => path.resolve(String(tp)).toLowerCase() !== normTarget);
+    if (fam.posterPath && path.resolve(String(fam.posterPath)).toLowerCase() === normTarget) {
+        fam.posterPath = fam.thumbnails[0] || "";
+    } else {
+        fam.posterPath = fam.thumbnails[0] || "";
+    }
+    if (!Array.isArray(fam.removedThumbnails)) fam.removedThumbnails = [];
+    if (thumbPath && !fam.removedThumbnails.includes(thumbPath)) {
+        fam.removedThumbnails.push(thumbPath);
+    }
+
+    // Delete cached web thumbnail from disk so it does not waste space
+    try {
+        const webDir = path.resolve(paths.VAULT_WEB_THUMBS_DIR).toLowerCase();
+        if (normTarget.startsWith(webDir + path.sep.toLowerCase()) && fs.existsSync(thumbPath)) {
+            fs.unlinkSync(thumbPath);
+        }
+    } catch {}
+
+    saveVaultDb(db);
+    return { ok: true, family: fam, families: db.families };
+}
+
+function deduplicateLibrary() {
+    const db = loadVaultDb();
+    const res = deduplicateVaultFonts(db);
+    saveVaultDb(db);
+    return {
+        ok: true,
+        ...res,
+        families: db.families,
+    };
+}
+
+module.exports = {
+    loadConfig,
+    saveConfig,
+    loadVaultDb,
+    saveVaultDb,
+    ingestFontSourceFile,
+    importLocalSources,
+    rescanAndMatchPhotos,
+    reanalyzeLibraryOpenType,
+    updateVisualMetricsBatch,
+    fetchWebThumbnailsForFamily,
+    batchFetchMissingWebThumbnails,
+    scanSystemArabicFonts,
+    changeRootDirectory,
+    removeThumbnailFromFamily,
+    deduplicateVaultFonts,
+    deduplicateLibrary,
+};

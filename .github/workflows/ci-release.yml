@@ -1,0 +1,70 @@
+name: CI & Windows Release
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ main ]
+
+permissions:
+  contents: write
+
+jobs:
+  validate:
+    name: Syntax & Sanity Check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: font-vault/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Check Python syntax
+        run: python -m py_compile sync_engine.py
+
+      - name: Check JS syntax
+        run: |
+          node -c font-vault/src/main/index.js
+          node -c font-vault/src/main/paths.js
+          node -c font-vault/src/main/preload.js
+          node -c font-vault/src/main/updaterService.js
+          node -c font-vault/src/main/vaultStore.js
+          node -c font-vault/src/renderer/boot_theme.js
+          node -c font-vault/src/renderer/app.js
+          node -c cep/js/main.js
+
+  build-release:
+    name: Build Windows NSIS Installer
+    needs: validate
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: font-vault/package-lock.json
+
+      - name: Install dependencies
+        working-directory: font-vault
+        run: npm ci
+
+      - name: Build Windows Installer
+        working-directory: font-vault
+        run: npm run dist
+
+      - name: Publish Release Asset
+        uses: softprops/action-gh-release@v2
+        with:
+          files: font-vault/dist/Arabic Font Vault Setup *.exe
+          generate_release_notes: true

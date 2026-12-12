@@ -1,0 +1,774 @@
+const path = require("path");
+const fs = require("fs");
+const { app, BrowserWindow, ipcMain, dialog, shell, session, Tray, Menu, nativeImage } = require("electron");
+const paths = require("./paths");
+const {
+    loadConfig,
+    saveConfig,
+    loadVaultDb,
+    saveVaultDb,
+    importLocalSources,
+    rescanAndMatchPhotos,
+    reanalyzeLibraryOpenType,
+    updateVisualMetricsBatch,
+    fetchWebThumbnailsForFamily,
+    batchFetchMissingWebThumbnails,
+    scanSystemArabicFonts,
+    changeRootDirectory,
+    removeThumbnailFromFamily,
+    deduplicateLibrary,
+} = require("./vaultStore");
+const {
+    getActivationStatusMap,
+    activateFontFaces,
+    deactivateFontFaces,
+    grantAdobeCommonFontsAccess,
+    watchMasterFavorites,
+} = require("./adobeBridge");
+const { TelegramService, parseProxyLink, fetchSoliSpiritProxies } = require("./telegramService");
+const { createSocks5HttpBridge } = require("./socksHttpBridge");
+const { checkForUpdates, downloadAndInstallUpdate } = require("./updaterService");
+
+let mainWindow = null;
+let telegramService = null;
+let masterWatcher = null;
+let tray = null;
+let isQuitting = false;
+
+const isSmokeTest = process.env.FONT_VAULT_SMOKE_TEST === "1";
+const launchInBackgroundFlag = process.argv.includes("--background") || process.argv.includes("--tray");
+
+if (!isSmokeTest) {
+    const gotLock = app.requestSingleInstanceLock();
+    if (!gotLock) {
+        app.quit();
+        process.exit(0);
+    }
+    app.on("second-instance", (_ev, argv) => {
+        const bgArg = Array.isArray(argv) && (argv.includes("--background") || argv.includes("--tray"));
+        if (!bgArg) showAndFocusMainWindow();
+    });
+}
+
+function getAppIconPath() {
+    const p1 = path.join(__dirname, "../../build/icon.png");
+    if (fs.existsSync(p1)) return p1;
+    const p2 = path.join(__dirname, "../../build/icon.ico");
+    if (fs.existsSync(p2)) return p2;
+    return "";
+}
+
+function writeLauncherManifest(cfgOverride = null) {
+    try {
+        const cfg = cfgOverride || loadConfig();
+        paths.ensureDir(paths.ADOBE_SYNC_DIR);
+        const payload = {
+            enabled: cfg.settings?.autoLaunchWithAdobePlugin !== false,
+            exePath: process.execPath,
+            appDir: app.isPackaged ? "" : app.getAppPath(),
+            isPackaged: Boolean(app.isPackaged),
+            launchArgs: ["--background"],
+            updatedAt: new Date().toISOString(),
+        };
+        fs.writeFileSync(paths.PLUGIN_LAUNCHER_FILE, JSON.stringify(payload, null, 2), "utf8");
+    } catch {}
+}
+
+function showAndFocusMainWindow() {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+        createWindow(true);
+        return;
+    }
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    if (!mainWindow.isVisible()) mainWindow.show();
+    mainWindow.focus();
+}
+
+function createTray() {
+    if (tray || isSmokeTest) return;
+    try {
+        const iconPath = getAppIconPath();
+        const icon = iconPath ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
+        tray = new Tray(icon);
+        tray.setToolTip("Arabic Font Vault — Running in Background");
+        const menu = Menu.buildFromTemplate([
+            { label: "Open Arabic Font Vault", click: () => showAndFocusMainWindow() },
+            {
+                label: "Scan Installed Fonts",
+                click: () => {
+                    try {
+                        const sysRes = scanSystemArabicFonts();
+                        if (sysRes) emitToRenderer("vault-updated-batch", { systemScan: sysRes });
+                    } catch {}
+                },
+            },
+            { type: "separator" },
+            {
+                label: "Quit Completely",
+                click: () => {
+                    isQuitting = true;
+                    app.quit();
+                },
+            },
+        ]);
+        tray.setContextMenu(menu);
+        tray.on("click", showAndFocusMainWindow);
+        tray.on("double-click", showAndFocusMainWindow);
+    } catch {}
+}
+
+function emitToRenderer(channel, payload) {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(channel, payload);
+    }
+}
+
+function createWindow(forceShow = null) {
+    const cfg = loadConfig();
+    const shouldHideInitially =
+        !isSmokeTest &&
+        forceShow !== true &&
+        (launchInBackgroundFlag || Boolean(cfg.settings?.startMinimized));
+    const iconPath = getAppIconPath();
+
+    mainWindow = new BrowserWindow({
+        width: 1400,
+        height: 890,
+        minWidth: 1000,
+        minHeight: 680,
+        show: false,
+        backgroundColor: cfg.lightTheme ? "#FFFFFF" : "#141416",
+        icon: iconPath || undefined,
+        title: "Arabic Font Vault v5.3 — Adobe Fonts & MyFonts Specimen Browser",
+        autoHideMenuBar: true,
+        webPreferences: {
+            preload: path.join(__dirname, "preload.js"),
+            contextIsolation: true,
+            nodeIntegration: false,
+            sandbox: false,
+        },
+    });
+
+    if (!shouldHideInitially) {
+        let shown = false;
+        let domReady = false;
+        let firstPaintSignaled = false;
+        const revealWindow = () => {
+            if (shown || !mainWindow || mainWindow.isDestroyed()) return;
+            shown = true;
+            mainWindow.show();
+        };
+        const onPaintReady = () => {
+            firstPaintSignaled = true;
+            if (domReady) revealWindow();
+        };
+        ipcMain.once("app:first-paint-ready", onPaintReady);
+        mainWindow.once("ready-to-show", () => {
+            domReady = true;
+            if (firstPaintSignaled || isSmokeTest) {
+                revealWindow();
+            } else {
+                setTimeout(revealWindow, 350);
+            }
+        });
+        mainWindow.once("closed", () => {
+            ipcMain.removeListener("app:first-paint-ready", onPaintReady);
+        });
+    }
+
+    mainWindow.on("close", (ev) => {
+        if (isQuitting || isSmokeTest) return;
+        const latestCfg = loadConfig();
+        if (latestCfg.settings?.minimizeToTray !== false && tray) {
+            ev.preventDefault();
+            mainWindow.hide();
+        }
+    });
+
+    mainWindow.loadFile(path.join(__dirname, "../renderer/index.html"), {
+        query: {
+            theme: cfg.lightTheme ? "light" : "dark",
+            mode: cfg.appMode === "developer" ? "developer" : "user",
+        },
+    });
+
+    if (process.env.FONT_VAULT_SMOKE_TEST === "1") {
+        mainWindow.webContents.on("did-finish-load", () => {
+            setTimeout(async () => {
+                try {
+                    const checks = await mainWindow.webContents.executeJavaScript(`
+                        (async () => {
+                            const domTitle = document.title;
+                            const versionBadge = document.querySelector(".version-badge")?.textContent;
+                            const hasBridge = typeof window.fontVault.getState === "function";
+                            const countText = document.getElementById("adobe-active-count")?.textContent;
+                            const devToolbarHidden = getComputedStyle(document.getElementById("dev-toolbar")).display === "none";
+                            const carouselBtns = document.querySelectorAll(".carousel-btn").length;
+                            const carouselDots = document.querySelectorAll(".carousel-dot").length;
+                            const initialRenderedCards = document.querySelectorAll(".font-card").length;
+
+                            // Switch to MyFonts List View and check sequential horizontal filmstrip + Black weight matching
+                            document.getElementById("btn-view-tester").click();
+                            const filmstrips = document.querySelectorAll(".list-filmstrip").length;
+                            const filmstripImgs = document.querySelectorAll(".filmstrip-thumb").length;
+                            const blackPill = document.querySelector('.weight-pill[data-w="900"]');
+                            blackPill.click();
+                            const styleBadgeCount = document.querySelectorAll(".tester-face-badge").length;
+                            blackPill.click();
+
+                            // Open & close General Settings Modal
+                            document.getElementById("btn-open-settings").click();
+                            const settingsVisible = !document.getElementById("settings-modal-backdrop").classList.contains("hidden");
+                            document.getElementById("btn-close-settings").click();
+
+                            // Switch to Developer Mode and check visibility, then restore User Mode
+                            document.getElementById("btn-mode-dev").click();
+                            const devToolbarVisible = getComputedStyle(document.getElementById("dev-toolbar")).display !== "none";
+                            const batchWebVisible = getComputedStyle(document.getElementById("btn-batch-web-thumbs")).display !== "none";
+                            const rootFolderControlVisible = getComputedStyle(document.getElementById("dev-root-bar")).display !== "none";
+                            const thumbSizeVisible = getComputedStyle(document.getElementById("dev-thumb-size-slider")).display !== "none";
+                            const onlySystemVisible = getComputedStyle(document.getElementById("btn-dev-only-system")).display !== "none";
+                            const thumbRemoveBtnsDev = document.querySelectorAll(".thumb-remove-btn").length;
+                            const installedScopeLabel = document.querySelector('.nav-filter[data-scope="system"] span')?.textContent;
+                            const sidebarWidth = Math.round(document.getElementById("sidebar").getBoundingClientRect().width);
+                            const accordions = Array.from(document.querySelectorAll(".mf-accordion"));
+                            const accordionsOpen = accordions.filter(d => d.open).length;
+                            const accordionsTotal = accordions.length;
+                            const specimenCardsCount = document.querySelectorAll(".specimen-style-card").length;
+
+                            // Test specimen card filter & Reset link + explicit Light & Dark sidebar surfaces
+                            const kuficCard = document.querySelector('.specimen-style-card[data-style="kufic"]');
+                            kuficCard.click();
+                            const specimenCardHeight = Math.round(kuficCard.getBoundingClientRect().height);
+                            const arLabelFontSize = getComputedStyle(kuficCard.querySelector(".sc-ar")).fontSize;
+                            const kuficActiveBorderColor = getComputedStyle(kuficCard).borderColor;
+                            const bootThemeAttr = document.documentElement.getAttribute("data-theme");
+                            const resetVisible = !document.getElementById("btn-sidebar-reset").classList.contains("hidden");
+                            document.getElementById("btn-sidebar-reset").click();
+                            const allCountBeforeHide = Number(document.getElementById("count-all")?.textContent || "0");
+                            const hideChk = document.getElementById("chk-hide-win-defaults");
+                            hideChk.click();
+                            const allCountAfterHide = Number(document.getElementById("count-all")?.textContent || "0");
+                            hideChk.click();
+                            const startedLight = document.body.classList.contains("light-theme");
+                            if (!startedLight) document.getElementById("btn-surface-toggle").click();
+                            const lightSidebarBg = getComputedStyle(document.getElementById("sidebar")).backgroundColor;
+                            document.getElementById("btn-surface-toggle").click();
+                            const darkSidebarBg = getComputedStyle(document.getElementById("sidebar")).backgroundColor;
+                            if (startedLight) document.getElementById("btn-surface-toggle").click();
+                            document.getElementById("btn-mode-user").click();
+                            document.getElementById("btn-view-grid").click();
+
+                            const firstImg = document.querySelector(".card-poster-img");
+                            const firstImgSrc = firstImg ? firstImg.getAttribute("src") : null;
+                            const firstImgLoaded = firstImg ? (firstImg.complete && firstImg.naturalWidth > 0) : false;
+                            const loadedImgs = Array.from(document.querySelectorAll(".card-poster-img")).slice(0, 12).filter(i => i.complete && i.naturalWidth > 0).length;
+                            const hasAnyGeneratedImgInDom = Array.from(document.querySelectorAll("img")).some(i => (i.getAttribute("src") || "").includes("generated_thumbnails"));
+                            const liveSpecimenCardsCount = document.querySelectorAll(".card-generated-specimen").length;
+
+                            return {
+                                domTitle,
+                                versionBadge,
+                                hasBridge,
+                                countText,
+                                devToolbarHidden,
+                                initialRenderedCards,
+                                firstImgSrc,
+                                firstImgLoaded,
+                                loadedImgsInFirst12: loadedImgs,
+                                hasAnyGeneratedImgInDom,
+                                liveSpecimenCardsCount,
+                                carouselBtns,
+                                carouselDots,
+                                filmstrips,
+                                filmstripImgs,
+                                styleBadgeCount,
+                                settingsVisible,
+                                devToolbarVisible,
+                                batchWebVisible,
+                                rootFolderControlVisible,
+                                thumbSizeVisible,
+                                onlySystemVisible,
+                                thumbRemoveBtnsDev,
+                                installedScopeLabel,
+                                sidebarWidth,
+                                accordionsOpen,
+                                accordionsTotal,
+                                specimenCardsCount,
+                                specimenCardHeight,
+                                arLabelFontSize,
+                                kuficActiveBorderColor,
+                                bootThemeAttr,
+                                resetVisible,
+                                lightSidebarBg,
+                                darkSidebarBg,
+                                allCountBeforeHide,
+                                allCountAfterHide,
+                            };
+                        })();
+                    `);
+                    console.log("SMOKE_OK", JSON.stringify(checks));
+                } catch (e) {
+                    console.error("SMOKE_ERR", e);
+                    process.exitCode = 1;
+                } finally {
+                    app.quit();
+                }
+            }, 3500);
+        });
+    }
+}
+
+app.whenReady().then(async () => {
+    paths.ensureVaultDirectories();
+    writeLauncherManifest();
+    telegramService = new TelegramService(emitToRenderer);
+
+    createTray();
+    createWindow();
+
+    masterWatcher = watchMasterFavorites((statusObj) => {
+        emitToRenderer("adobe-activation-changed", statusObj);
+    });
+
+    // Auto-connect saved Telegram session & scan installed Arabic system fonts if not scanned yet
+    setTimeout(() => {
+        telegramService.initFromSavedSession().catch(() => {});
+        if (!isSmokeTest) {
+            try {
+                const db = loadVaultDb();
+                if ((db.version || 3) < 4) {
+                    const dedupRes = deduplicateLibrary();
+                    if (dedupRes && (dedupRes.removedFacesCount > 0 || dedupRes.removedFamiliesCount > 0)) {
+                        emitToRenderer("vault-updated-batch", { dedup: dedupRes });
+                    }
+                }
+                if (!db.systemScannedAt || !db.systemAllScriptsScannedAt) {
+                    const sysRes = scanSystemArabicFonts();
+                    if (sysRes && (sysRes.newFamiliesCount > 0 || sysRes.markedExisting > 0)) {
+                        emitToRenderer("vault-updated-batch", { systemScan: sysRes });
+                    }
+                }
+            } catch {}
+        }
+    }, 1000);
+
+    // Quietly check GitHub Releases for app updates on startup if enabled
+    setTimeout(async () => {
+        if (isSmokeTest) return;
+        try {
+            const cfg = loadConfig();
+            if (cfg.settings?.autoCheckUpdates === false) return;
+            const res = await checkForUpdates();
+            if (res && res.ok && res.updateAvailable) {
+                emitToRenderer("update-status", res);
+            }
+        } catch {}
+    }, 4500);
+
+    app.on("activate", () => {
+        showAndFocusMainWindow();
+    });
+});
+
+app.on("before-quit", () => {
+    isQuitting = true;
+});
+
+app.on("window-all-closed", () => {
+    if (!isQuitting && tray && !isSmokeTest) {
+        return; // Keep running quietly in system tray
+    }
+    if (masterWatcher) {
+        try {
+            masterWatcher.close();
+        } catch {}
+    }
+    if (process.platform !== "darwin") app.quit();
+});
+
+// -----------------------------------------------------------------
+// IPC HANDLERS
+// -----------------------------------------------------------------
+ipcMain.handle("vault:get-state", async () => {
+    const db = loadVaultDb();
+    const activation = getActivationStatusMap();
+    const cfg = loadConfig();
+    return {
+        ok: true,
+        families: db.families,
+        activationMap: activation.map,
+        adobeCommonWritable: activation.adobeCommonWritable,
+        masterFavoritesCount: activation.master.count,
+        masterFavoritesPath: paths.MASTER_FAVORITES_FILE,
+        vaultDataDir: paths.VAULT_DATA_DIR,
+        rootConfig: paths.getRootConfig(),
+        telegramStatus: telegramService ? telegramService.getStatus() : {},
+        savedConfigHint: {
+            apiId: cfg.apiId || "",
+            phone: cfg.phone || "",
+            channelInput: cfg.channelInput || "",
+            appMode: cfg.appMode || "user",
+            lightTheme: Boolean(cfg.lightTheme),
+            devThumbHeight: Number(cfg.devThumbHeight) || 190,
+            settings: cfg.settings || {},
+            proxy: cfg.proxy || {},
+        },
+    };
+});
+
+ipcMain.handle("vault:import-local", async (_ev, mode) => {
+    const options =
+        mode === "folder"
+            ? { title: "Select Font Folder to Import", properties: ["openDirectory", "multiSelections"] }
+            : {
+                  title: "Import Font Archives (.zip, .rar), Font Files, or Telegram result.json",
+                  properties: ["openFile", "multiSelections"],
+                  filters: [
+                      { name: "Font Archives, Fonts & Telegram Export", extensions: ["zip", "rar", "7z", "ttf", "otf", "json"] },
+                  ],
+              };
+
+    const pick = await dialog.showOpenDialog(mainWindow, options);
+    if (pick.canceled || !pick.filePaths || pick.filePaths.length === 0) {
+        return { ok: true, canceled: true };
+    }
+
+    const res = await importLocalSources(pick.filePaths, (prog) => {
+        emitToRenderer("local-import-progress", prog);
+    });
+    return res;
+});
+
+ipcMain.handle("vault:delete-family", async (_ev, familyId) => {
+    const db = loadVaultDb();
+    db.families = db.families.filter((f) => f.id !== familyId);
+    saveVaultDb(db);
+    return { ok: true, families: db.families };
+});
+
+ipcMain.handle("vault:rescan-photos", async (_ev, pickFolder) => {
+    let extraDirs = [];
+    if (pickFolder) {
+        const pick = await dialog.showOpenDialog(mainWindow, {
+            title: "Select Telegram Export Folder (containing messages.html / result.json / photos)",
+            properties: ["openDirectory"],
+        });
+        if (pick.canceled || !pick.filePaths?.length) {
+            return { ok: true, canceled: true };
+        }
+        extraDirs = pick.filePaths;
+    }
+    return await rescanAndMatchPhotos(extraDirs);
+});
+
+ipcMain.handle("vault:reanalyze-library", async () => {
+    return reanalyzeLibraryOpenType();
+});
+
+ipcMain.handle("vault:update-visual-metrics", async (_ev, updates) => {
+    return updateVisualMetricsBatch(updates);
+});
+
+ipcMain.handle("vault:fetch-web-family", async (_ev, { familyId, force }) => {
+    return await fetchWebThumbnailsForFamily(familyId, Boolean(force));
+});
+
+ipcMain.handle("vault:batch-fetch-web", async () => {
+    return await batchFetchMissingWebThumbnails((prog) => {
+        emitToRenderer("web-fetch-progress", prog);
+    });
+});
+
+ipcMain.handle("vault:set-app-mode", async (_ev, mode) => {
+    const clean = mode === "developer" ? "developer" : "user";
+    saveConfig({ appMode: clean });
+    return { ok: true, appMode: clean };
+});
+
+ipcMain.handle("vault:save-preferences", async (_ev, patch) => {
+    const saved = saveConfig(patch || {});
+    if (patch && patch.settings && typeof patch.settings.launchAtLogin === "boolean") {
+        try {
+            if (app.isPackaged) {
+                app.setLoginItemSettings({
+                    openAtLogin: Boolean(saved.settings?.launchAtLogin),
+                    args: ["--background"],
+                });
+            } else {
+                app.setLoginItemSettings({
+                    openAtLogin: Boolean(saved.settings?.launchAtLogin),
+                    path: process.execPath,
+                    args: [app.getAppPath(), "--background"],
+                });
+            }
+        } catch {}
+    }
+    writeLauncherManifest(saved);
+    return { ok: true, saved };
+});
+
+ipcMain.handle("vault:remove-thumbnail", async (_ev, { familyId, thumbPath }) => {
+    return removeThumbnailFromFamily(familyId, thumbPath);
+});
+
+ipcMain.handle("vault:open-data-folder", async () => {
+    shell.openPath(paths.VAULT_DATA_DIR);
+    return { ok: true };
+});
+
+ipcMain.handle("vault:scan-system-fonts", async () => {
+    return scanSystemArabicFonts();
+});
+
+ipcMain.handle("vault:deduplicate-fonts", async () => {
+    return deduplicateLibrary();
+});
+
+ipcMain.handle("vault:get-root-config", async () => {
+    return { ok: true, rootConfig: paths.getRootConfig() };
+});
+
+ipcMain.handle("vault:pick-custom-root", async () => {
+    const pick = await dialog.showOpenDialog(mainWindow, {
+        title: "Select Custom Vault Root Folder",
+        properties: ["openDirectory", "createDirectory"],
+    });
+    if (pick.canceled || !pick.filePaths?.length) {
+        return { ok: true, canceled: true };
+    }
+    return { ok: true, path: pick.filePaths[0] };
+});
+
+ipcMain.handle("vault:change-root-folder", async (_ev, opts) => {
+    return changeRootDirectory(opts || {});
+});
+
+ipcMain.handle("adobe:activate", async (_ev, { familyId, facePostscripts }) => {
+    const db = loadVaultDb();
+    const fam = db.families.find((f) => f.id === familyId);
+    if (!fam) throw new Error("Font family not found in Vault.");
+    const res = await activateFontFaces(fam, facePostscripts);
+    const activation = getActivationStatusMap();
+    return {
+        ...res,
+        activationMap: activation.map,
+        adobeCommonWritable: activation.adobeCommonWritable,
+        masterFavoritesCount: activation.master.count,
+    };
+});
+
+ipcMain.handle("adobe:deactivate", async (_ev, { familyId, facePostscripts, removeFiles }) => {
+    const db = loadVaultDb();
+    const fam = db.families.find((f) => f.id === familyId);
+    if (!fam) throw new Error("Font family not found in Vault.");
+    const res = await deactivateFontFaces(fam, facePostscripts, removeFiles !== false);
+    const activation = getActivationStatusMap();
+    return {
+        ...res,
+        activationMap: activation.map,
+        adobeCommonWritable: activation.adobeCommonWritable,
+        masterFavoritesCount: activation.master.count,
+    };
+});
+
+ipcMain.handle("adobe:grant-common-access", async () => {
+    return await grantAdobeCommonFontsAccess();
+});
+
+// Telegram IPC
+ipcMain.handle("tg:get-status", async () => telegramService.getStatus());
+
+ipcMain.handle("tg:start-login", async (_ev, creds) => {
+    // Run startLogin asynchronously so auth-step events drive the UI modal
+    telegramService.startLogin(creds).catch((err) => {
+        emitToRenderer("auth-step", { step: "error", message: err.message || String(err) });
+    });
+    return { ok: true };
+});
+
+ipcMain.handle("tg:submit-code", async (_ev, code) => telegramService.submitLoginCode(code));
+ipcMain.handle("tg:submit-password", async (_ev, password) => telegramService.submitLoginPassword(password));
+ipcMain.handle("tg:logout", async () => await telegramService.logout());
+ipcMain.handle("tg:list-channels", async () => await telegramService.listJoinedChannels());
+ipcMain.handle("tg:connect-channel", async (_ev, channelInput) => await telegramService.connectChannel(channelInput));
+ipcMain.handle("tg:sync-history", async (_ev, opts) => await telegramService.syncHistory(opts || {}));
+ipcMain.handle("tg:cancel-sync", async () => telegramService.cancelSync());
+ipcMain.handle("tg:parse-proxy-link", async (_ev, raw) => parseProxyLink(raw));
+ipcMain.handle("tg:save-proxy", async (_ev, proxyCfg) => await telegramService.saveProxySettings(proxyCfg));
+ipcMain.handle("tg:fetch-solispirit", async () => {
+    const alive = await fetchSoliSpiritProxies();
+    const fastest = alive[0];
+    await telegramService.saveProxySettings(fastest);
+    return { ok: true, fastest, proxies: alive.slice(0, 15) };
+});
+
+let portalWindow = null;
+let portalBridge = null;
+
+function renderPortalFallbackHtml(title, message, canRetryDirect) {
+    const safeMsg = String(message || "").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const retryBtn = canRetryDirect
+        ? `<button onclick="location.href='https://my.telegram.org/auth?to=apps'" style="padding:10px 16px;border-radius:8px;border:none;background:#3b82f6;color:#fff;font-weight:600;cursor:pointer;">Try Loading Again</button>`
+        : "";
+    return "data:text/html;charset=utf-8," + encodeURIComponent(`
+        <!DOCTYPE html><html><body style="margin:0;background:#141417;color:#e5e7eb;font-family:Segoe UI,sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;">
+        <div style="max-width:460px;padding:28px;background:#1b1b20;border:1px solid #2e2e38;border-radius:14px;text-align:center;">
+            <h2 style="margin:0 0 10px;font-size:18px;">${title}</h2>
+            <p style="margin:0 0 18px;color:#9ca3af;font-size:13px;line-height:1.5;">${safeMsg}</p>
+            ${retryBtn}
+        </div></body></html>
+    `);
+}
+
+ipcMain.handle("tg:open-api-portal", async (_ev, proxyCfg) => {
+    if (portalWindow && !portalWindow.isDestroyed()) {
+        portalWindow.focus();
+        return { ok: true };
+    }
+
+    if (portalBridge) {
+        portalBridge.close();
+        portalBridge = null;
+    }
+
+    const portalSession = session.fromPartition("persist:tg_portal");
+    const cfg = proxyCfg || loadConfig().proxy || {};
+    let usingSocksBridge = false;
+    let lastProxyError = "";
+
+    if (cfg.enabled && cfg.mode === "socks5" && cfg.host && cfg.port) {
+        try {
+            portalBridge = await createSocks5HttpBridge(cfg, (err) => {
+                lastProxyError = err ? err.message : "SOCKS5 connection failed";
+            });
+            await portalSession.setProxy({
+                proxyRules: `http=127.0.0.1:${portalBridge.port};https=127.0.0.1:${portalBridge.port}`,
+            });
+            usingSocksBridge = true;
+        } catch (err) {
+            lastProxyError = err.message;
+            await portalSession.setProxy({ mode: "system" });
+        }
+    } else {
+        await portalSession.setProxy({ mode: "system" });
+    }
+
+    portalWindow = new BrowserWindow({
+        width: 840,
+        height: 720,
+        backgroundColor: "#141417",
+        parent: mainWindow || undefined,
+        title: "Telegram API Key Creator (my.telegram.org)",
+        autoHideMenuBar: true,
+        webPreferences: {
+            session: portalSession,
+            contextIsolation: true,
+            nodeIntegration: false,
+        },
+    });
+
+    const tryCaptureKeys = async () => {
+        if (!portalWindow || portalWindow.isDestroyed()) return;
+        const url = portalWindow.webContents.getURL() || "";
+        if (!url.includes("my.telegram.org")) return;
+        try {
+            const extracted = await portalWindow.webContents.executeJavaScript(`
+                (() => {
+                    const inputs = Array.from(document.querySelectorAll("input, span, strong, code, td"));
+                    let apiId = "";
+                    let apiHash = "";
+                    for (const el of inputs) {
+                        const v = (el.value || el.innerText || "").trim();
+                        if (!apiId && /^\\d{5,12}$/.test(v)) apiId = v;
+                        if (!apiHash && /^[a-f0-9]{32}$/i.test(v)) apiHash = v;
+                    }
+                    return { apiId, apiHash, isAppsPage: location.pathname.includes("/apps") };
+                })();
+            `);
+            if (extracted && extracted.apiId && extracted.apiHash) {
+                emitToRenderer("api-keys-captured", {
+                    apiId: extracted.apiId,
+                    apiHash: extracted.apiHash,
+                });
+            }
+        } catch {}
+    };
+
+    portalWindow.webContents.on("did-finish-load", tryCaptureKeys);
+    portalWindow.webContents.on("did-navigate-in-page", tryCaptureKeys);
+    portalWindow.webContents.on("did-fail-load", async (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
+        if (!isMainFrame || errorCode === -3) return;
+        // If SOCKS5 proxy failed to load my.telegram.org (some Telegram-only proxies block web), fallback to system/WARP!
+        if (usingSocksBridge) {
+            usingSocksBridge = false;
+            await portalSession.setProxy({ mode: "system" });
+            if (portalWindow && !portalWindow.isDestroyed()) {
+                portalWindow.loadURL("https://my.telegram.org/auth?to=apps").catch(() => {});
+            }
+            return;
+        }
+        if (portalWindow && !portalWindow.isDestroyed()) {
+            const proxyNote = lastProxyError
+                ? `Proxy Error (${cfg.host}:${cfg.port}): ${lastProxyError}. Also failed direct fallback (${errorDescription}).`
+                : `Error ${errorCode}: ${errorDescription}.`;
+            portalWindow.loadURL(
+                renderPortalFallbackHtml(
+                    "Could not reach my.telegram.org",
+                    `${proxyNote} Turn on Cloudflare WARP (in your system tray) or use a valid general SOCKS5 proxy, then click Try Loading Again.`,
+                    true
+                )
+            );
+        }
+    });
+
+    portalWindow.on("closed", () => {
+        portalWindow = null;
+        if (portalBridge) {
+            portalBridge.close();
+            portalBridge = null;
+        }
+    });
+
+    // Show immediate dark loading state, then navigate without blocking IPC
+    portalWindow.loadURL(
+        renderPortalFallbackHtml(
+            "Connecting to my.telegram.org…",
+            usingSocksBridge
+                ? `Routing via SOCKS5 proxy ${cfg.host}:${cfg.port}…`
+                : "Connecting via system network / Cloudflare WARP…",
+            false
+        )
+    );
+    setTimeout(() => {
+        if (portalWindow && !portalWindow.isDestroyed()) {
+            portalWindow.loadURL("https://my.telegram.org/auth?to=apps").catch(() => {});
+        }
+    }, 150);
+
+    return { ok: true };
+});
+
+ipcMain.handle("app:open-external", async (_ev, url) => {
+    if (url && /^https?:\/\//i.test(url)) await shell.openExternal(url);
+    return { ok: true };
+});
+
+ipcMain.handle("app:reveal-path", async (_ev, targetPath) => {
+    if (targetPath && fs.existsSync(targetPath)) {
+        shell.showItemInFolder(targetPath);
+    }
+    return { ok: true };
+});
+
+ipcMain.handle("app:check-updates", async () => {
+    const res = await checkForUpdates();
+    if (res && res.ok) emitToRenderer("update-status", res);
+    return res;
+});
+
+ipcMain.handle("app:install-update", async (_ev, opts) => {
+    return await downloadAndInstallUpdate(opts || {}, (prog) => {
+        emitToRenderer("update-download-progress", prog);
+    });
+});
