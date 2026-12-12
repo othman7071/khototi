@@ -1,28 +1,28 @@
 :root {
-    --bg-app: #141416;
-    --bg-panel: #18181A;
-    --bg-surface: #1F2024;
-    --bg-subtle: #26272B;
-    --bg-hover: #2E3036;
-    --border: #2C2E35;
-    --border-strong: #4B4F5A;
+    --bg-app: #121214;
+    --bg-panel: #18181B;
+    --bg-surface: #1E1E22;
+    --bg-subtle: #232328;
+    --bg-hover: #27272A;
+    --border: #27272A;
+    --border-strong: #3F3F46;
     --text-main: #F4F5F7;
-    --text-muted: #C2C6CE;
-    --text-dim: #9298A3;
+    --text-muted: #A1A1AA;
+    --text-dim: #71717A;
     --specimen-ink: #FFFFFF;
-    --accent: #E5E7EB;
-    --accent-btn: #E5E7EB;
-    --accent-btn-text: #111827;
+    --accent: #F4F5F7;
+    --accent-btn: #F4F5F7;
+    --accent-btn-text: #121214;
     --accent-hover: #FFFFFF;
-    --accent-soft: #262629;
-    --neutral-active-border: #E5E7EB;
-    --neutral-active-bg: #262629;
-    --neutral-track: #3A3F4B;
-    --neutral-fill: #D1D5DB;
-    --green: #3FB984;
-    --green-soft: rgba(63, 185, 132, 0.16);
-    --red: #F47067;
-    --focus-ring: 0 0 0 2px #6B7280;
+    --accent-soft: #27272A;
+    --neutral-active-border: #F4F5F7;
+    --neutral-active-bg: #27272A;
+    --neutral-track: #27272A;
+    --neutral-fill: #D4D4D8;
+    --green: #A1A1AA;
+    --green-soft: #27272A;
+    --red: #A1A1AA;
+    --focus-ring: 0 0 0 2px #52525B;
 }
 
 :root[data-theme="light"],
@@ -30,26 +30,26 @@ body.light-theme {
     --bg-app: #FFFFFF;
     --bg-panel: #FFFFFF;
     --bg-surface: #FFFFFF;
-    --bg-subtle: #F3F4F6;
-    --bg-hover: #E5E7EB;
+    --bg-subtle: #F8F9FA;
+    --bg-hover: #F3F4F6;
     --border: #E5E7EB;
     --border-strong: #D1D5DB;
     --text-main: #111827;
     --text-muted: #4B5563;
     --text-dim: #6B7280;
-    --specimen-ink: #000000;
-    --accent: #1F2328;
-    --accent-btn: #1F2328;
+    --specimen-ink: #111827;
+    --accent: #111827;
+    --accent-btn: #111827;
     --accent-btn-text: #FFFFFF;
-    --accent-hover: #111827;
+    --accent-hover: #1F2937;
     --accent-soft: #F3F4F6;
-    --neutral-active-border: #1F2328;
+    --neutral-active-border: #111827;
     --neutral-active-bg: #F3F4F6;
-    --neutral-track: #D1D5DB;
+    --neutral-track: #E5E7EB;
     --neutral-fill: #374151;
-    --green: #0E6B47;
-    --green-soft: #E5F5EE;
-    --red: #CF222E;
+    --green: #111827;
+    --green-soft: #F3F4F6;
+    --red: #4B5563;
     --focus-ring: 0 0 0 2px #9CA3AF;
 }
 
@@ -195,7 +195,6 @@ select:focus-visible {
     padding: 0 32px 0 36px;
     font-size: 13px;
     outline: none;
-    transition: border-color 0.14s, background 0.14s;
 }
 #global-search::placeholder,
 #tester-text::placeholder {
@@ -234,7 +233,6 @@ select:focus-visible {
     font-size: 11.5px;
     font-weight: 600;
     color: var(--text-muted);
-    transition: background 0.14s, color 0.14s;
 }
 .mode-btn.active {
     background: var(--accent-btn);
@@ -262,7 +260,6 @@ select:focus-visible {
     color: var(--text-main);
     font-weight: 600;
     font-size: 12px;
-    transition: background 0.12s, border-color 0.12s;
 }
 .btn-outline:hover {
     background: var(--bg-hover);
@@ -286,25 +283,25 @@ select:focus-visible {
     color: var(--text-main);
 }
 .update-pill {
-    border-color: var(--green);
-    background: var(--green-soft);
-    color: var(--green);
+    border-color: var(--neutral-active-border);
+    background: var(--bg-subtle);
+    color: var(--text-main);
 }
 .update-pill:hover {
-    background: var(--green-soft);
-    opacity: 0.92;
+    background: var(--bg-hover);
 }
 .btn-danger-ghost {
     height: 32px;
     padding: 0 12px;
     border-radius: 16px;
-    border: 1px solid rgba(227, 72, 80, 0.4);
-    color: var(--red);
+    border: 1px solid var(--border-strong);
+    color: var(--text-muted);
     font-size: 12px;
     font-weight: 600;
 }
 .btn-danger-ghost:hover {
-    background: rgba(227, 72, 80, 0.12);
+    background: var(--bg-hover);
+    color: var(--text-main);
 }
 .icon-btn {
     width: 30px;
@@ -326,8 +323,9 @@ select:focus-visible {
     height: 34px;
     padding: 0 13px;
     border-radius: 17px;
-    background: var(--green-soft);
-    color: var(--green);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    color: var(--text-main);
     font-size: 12px;
     font-weight: 600;
     display: flex;
@@ -338,7 +336,7 @@ select:focus-visible {
     width: 7px;
     height: 7px;
     border-radius: 50%;
-    background: var(--green);
+    background: var(--text-main);
 }
 
 .dropdown-wrap {
@@ -517,7 +515,7 @@ select:focus-visible {
 }
 
 /* =========================================================
-   MAIN WORKSPACE & LEFT MYFONTS FILTER SIDEBAR (V5.3)
+   MAIN WORKSPACE & LEFT MYFONTS FILTER SIDEBAR (V6.0)
    ========================================================= */
 .workspace {
     flex: 1;
@@ -527,8 +525,8 @@ select:focus-visible {
 }
 
 .sidebar {
-    width: 290px;
-    background: #18181A;
+    width: 300px;
+    background: #18181B;
     border-right: 1px solid #27272A;
     padding: 20px 22px 32px;
     display: flex;
@@ -547,23 +545,19 @@ body.light-theme .sidebar {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 0 0 14px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    margin-bottom: 10px;
+    padding: 0 0 12px;
+    border-bottom: 1px solid #27272A;
+    margin-bottom: 8px;
 }
 :root[data-theme="light"] .sidebar-top-header,
 body.light-theme .sidebar-top-header {
-    border-bottom-color: #EAECEF;
+    border-bottom-color: #E5E7EB;
 }
 .filters-heading {
     font-size: 14px;
     font-weight: 500;
-    color: #9CA3AF;
+    color: var(--text-dim);
     letter-spacing: 0.1px;
-}
-:root[data-theme="light"] .filters-heading,
-body.light-theme .filters-heading {
-    color: #6B7280;
 }
 .sidebar-reset-link {
     font-size: 12.5px;
@@ -576,20 +570,20 @@ body.light-theme .filters-heading {
 .sidebar-reset-link:hover {
     color: var(--text-main);
     text-decoration: underline;
-    background: var(--neutral-active-bg);
+    background: var(--bg-hover);
 }
 
-/* Clean Browse Scope List (Calm neutral alignment) */
+/* Clean Browse Scope List (Monochrome editorial) */
 .sidebar-browse-list {
     display: flex;
     flex-direction: column;
     gap: 2px;
-    padding-bottom: 14px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    padding-bottom: 12px;
+    border-bottom: 1px solid #27272A;
 }
 :root[data-theme="light"] .sidebar-browse-list,
 body.light-theme .sidebar-browse-list {
-    border-bottom-color: #EAECEF;
+    border-bottom-color: #E5E7EB;
 }
 .nav-filter {
     width: 100%;
@@ -604,36 +598,30 @@ body.light-theme .sidebar-browse-list {
     font-weight: 500;
 }
 .nav-filter:hover {
-    background: rgba(255, 255, 255, 0.05);
+    background: var(--bg-subtle);
     color: var(--text-main);
-}
-:root[data-theme="light"] .nav-filter:hover,
-body.light-theme .nav-filter:hover {
-    background: #F3F4F6;
 }
 .nav-filter.active {
-    background: var(--neutral-active-bg);
+    background: var(--bg-hover);
     color: var(--text-main);
     font-weight: 600;
 }
-.nav-count {
+.nav-count,
+.nav-count.accent {
     font-size: 11.5px;
     color: var(--text-dim);
+    font-weight: 500;
     font-variant-numeric: tabular-nums;
 }
-.nav-count.accent {
-    color: var(--green);
-    font-weight: 600;
-}
 
-/* MyFonts Collapsible Accordion Sections (Generous 18px spacing) */
+/* MyFonts Collapsible Accordion Sections */
 .mf-accordion {
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    padding: 18px 0;
+    border-bottom: 1px solid #27272A;
+    padding: 15px 0;
 }
 :root[data-theme="light"] .mf-accordion,
 body.light-theme .mf-accordion {
-    border-bottom-color: #EAECEF;
+    border-bottom-color: #E5E7EB;
 }
 .mf-accordion:last-child {
     border-bottom: none;
@@ -665,8 +653,8 @@ body.light-theme .mf-accordion {
     width: 15px;
     height: 15px;
     border-radius: 50%;
-    background: #3F4552;
-    color: #E5E7EB;
+    background: #3F3F46;
+    color: #F4F5F7;
     font-size: 10px;
     font-weight: 700;
     font-style: italic;
@@ -693,26 +681,26 @@ body.light-theme .mf-info-icon {
     transform: rotate(180deg);
 }
 .mf-acc-body {
-    padding-top: 14px;
+    padding-top: 12px;
 }
 
-/* 2-Column Visual Specimen Style Cards (54px tall, legible Arabic script + neutral active states) */
+/* 2-Column Visual Specimen Style Cards (60px tall, 20px crisp Arabic text, monochrome) */
 .specimen-card-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 9px;
+    gap: 8px;
 }
 .more-styles-wrap {
-    margin-top: 9px;
+    margin-top: 8px;
 }
 .specimen-mini-card,
 .specimen-style-card {
-    height: 54px;
-    padding: 6px 10px;
+    height: 60px;
+    padding: 8px 10px;
     border-radius: 7px;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    background: #212328;
-    color: var(--text-main);
+    border: 1px solid #27272A;
+    background: #1F1F23;
+    color: #F4F5F7;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -723,49 +711,50 @@ body.light-theme .mf-info-icon {
     overflow: hidden;
 }
 .specimen-mini-card {
-    height: 46px;
+    height: 48px;
+    padding: 6px 8px;
 }
 :root[data-theme="light"] .specimen-mini-card,
 :root[data-theme="light"] .specimen-style-card,
 body.light-theme .specimen-mini-card,
 body.light-theme .specimen-style-card {
     background: #FFFFFF;
-    border: 1px solid #E2E5E9;
+    border: 1px solid #E5E7EB;
     color: #111827;
 }
 .specimen-mini-card:hover,
 .specimen-style-card:hover {
-    border-color: #9CA3AF;
-    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.12);
+    background: #27272A;
+    border-color: #52525B;
 }
 :root[data-theme="light"] .specimen-mini-card:hover,
 :root[data-theme="light"] .specimen-style-card:hover,
 body.light-theme .specimen-mini-card:hover,
 body.light-theme .specimen-style-card:hover {
-    border-color: #9CA3AF;
-    box-shadow: 0 2px 6px rgba(17, 24, 39, 0.06);
+    background: #F8F9FA;
+    border-color: #D1D5DB;
 }
 .specimen-mini-card.active,
 .specimen-style-card.active {
-    border: 1.5px solid #E5E7EB;
-    background: #262629;
-    color: #F9FAFB;
+    border: 1.5px solid #F4F5F7;
+    background: #27272A;
+    color: #F4F5F7;
 }
 :root[data-theme="light"] .specimen-mini-card.active,
 :root[data-theme="light"] .specimen-style-card.active,
 body.light-theme .specimen-mini-card.active,
 body.light-theme .specimen-style-card.active {
-    border: 1.5px solid #1F2328;
+    border: 1.5px solid #111827;
     background: #F3F4F6;
     color: #111827;
 }
 
 .specimen-mini-card .sc-label {
-    font-size: 13.5px;
+    font-size: 14px;
     font-weight: 600;
 }
 .specimen-mini-card .sc-sub {
-    font-size: 10px;
+    font-size: 10.5px;
     color: var(--text-dim);
 }
 .specimen-mini-card.active .sc-sub {
@@ -773,15 +762,21 @@ body.light-theme .specimen-style-card.active {
 }
 
 .specimen-style-card .sc-ar {
-    font-size: 18px;
-    line-height: 1.25;
+    font-size: 20px;
+    line-height: 1.3;
+    color: #F4F5F7;
     display: block;
+    font-style: normal;
+}
+:root[data-theme="light"] .specimen-style-card .sc-ar,
+body.light-theme .specimen-style-card .sc-ar {
+    color: #111827;
 }
 .specimen-style-card .sc-en {
-    font-size: 10px;
+    font-size: 11px;
     font-weight: 500;
-    color: #9CA3AF;
-    line-height: 1.1;
+    color: #A1A1AA;
+    line-height: 1.15;
     font-family: "Segoe UI", sans-serif;
 }
 :root[data-theme="light"] .specimen-style-card .sc-en,
@@ -789,50 +784,41 @@ body.light-theme .specimen-style-card .sc-en {
     color: #6B7280;
 }
 
-/* Representative Typeface Treatments per Card (Large legible Arabic calligraphy) */
+/* Verified Monochrome Arabic Typeface Stacks (Connected Arabic GSUB only, uniform 20px crisp scale) */
 .specimen-style-card[data-specimen="kufic"] .sc-ar {
-    font-family: "Noto Kufi Arabic", "Segoe UI", sans-serif;
-    font-size: 17.5px;
-    font-weight: 800;
-    letter-spacing: 0.4px;
+    font-family: "AXtKufiLayout Unicode", "Simplified Arabic", "Segoe UI", sans-serif;
+    font-weight: 700;
 }
 .specimen-style-card[data-specimen="naskh"] .sc-ar {
-    font-family: "Traditional Arabic", "Amiri", "Sakkal Majalla", "Georgia", serif;
-    font-size: 20px;
+    font-family: "Arabic Typesetting", "Traditional Arabic", "Segoe UI", serif;
     font-weight: 600;
 }
 .specimen-style-card[data-specimen="ruqaa"] .sc-ar {
-    font-family: "Andalus", "Aref Ruqaa", "Segoe Print", "Times New Roman", serif;
-    font-size: 19px;
-    font-style: italic;
+    font-family: "Andalus", "Sakkal Majalla", "Traditional Arabic", serif;
+    font-weight: 600;
 }
 .specimen-style-card[data-specimen="diwani"] .sc-ar {
-    font-family: "Diwani Letter", "Sakkal Majalla", "Andalus", Georgia, serif;
-    font-size: 19.5px;
-    font-style: italic;
+    font-family: "Aldhabi", "Sakkal Majalla", "Arabic Typesetting", serif;
+    font-weight: 400;
 }
 .specimen-style-card[data-specimen="thuluth"] .sc-ar {
-    font-family: "DecoType Thuluth", "Traditional Arabic", "Georgia", serif;
-    font-size: 20px;
+    font-family: "AXtThuluth Mubassat Unicode", "Aldhabi", "Arabic Typesetting", serif;
     font-weight: 700;
 }
 .specimen-style-card[data-specimen="handwritten"] .sc-ar {
-    font-family: "Segoe Script", "Comic Sans MS", cursive;
-    font-size: 18px;
+    font-family: "Sakkal Majalla", "Segoe UI", sans-serif;
+    font-weight: 600;
 }
 .specimen-style-card[data-specimen="geometric"] .sc-ar {
-    font-family: "Century Gothic", "Bahnschrift", "Segoe UI", sans-serif;
-    font-size: 17.5px;
+    font-family: "Frutiger LT Arabic 55 Roman", "Segoe UI", sans-serif;
     font-weight: 700;
 }
 .specimen-style-card[data-specimen="display"] .sc-ar {
-    font-family: "Arial Black", "Impact", "Segoe UI Black", sans-serif;
-    font-size: 18px;
-    font-weight: 900;
+    font-family: "Frutiger LT Arabic 75 Black", "Simplified Arabic Bold", "Segoe UI", sans-serif;
+    font-weight: 800;
 }
 .specimen-style-card[data-specimen="editorial"] .sc-ar {
-    font-family: "Georgia", "Palatino Linotype", serif;
-    font-size: 18.5px;
+    font-family: "Arabic Typesetting", "Traditional Arabic", serif;
     font-weight: 600;
 }
 
@@ -875,7 +861,7 @@ body.light-theme .specimen-style-card .sc-en {
 
 .mf-show-all-link {
     width: 100%;
-    margin-top: 12px;
+    margin-top: 10px;
     padding: 4px 0 0;
     display: inline-flex;
     align-items: center;
@@ -883,7 +869,7 @@ body.light-theme .specimen-style-card .sc-en {
     gap: 4px;
     background: transparent;
     color: var(--text-muted);
-    font-size: 12.5px;
+    font-size: 12px;
     font-weight: 500;
 }
 .mf-show-all-link:hover {
@@ -891,11 +877,11 @@ body.light-theme .specimen-style-card .sc-en {
     text-decoration: underline;
 }
 
-/* Visual Property Sliders with "A" Glyph Indicators (Calm neutral gray tracks & white handles) */
+/* Visual Property Sliders (Compact 12px vertical rhythm, monochrome tracks & thumbs) */
 .mf-sliders-stack {
     display: flex;
     flex-direction: column;
-    gap: 18px;
+    gap: 12px;
 }
 .prop-slider-block {
     display: flex;
@@ -1449,13 +1435,12 @@ body.light-theme .cap-check.mf-check input[type="checkbox"] {
     background: var(--neutral-active-bg);
 }
 .btn-activate.is-active {
-    background: var(--green-soft);
-    border-color: var(--green);
-    color: var(--green);
+    background: var(--accent-btn);
+    border-color: var(--accent-btn);
+    color: var(--accent-btn-text);
 }
 .btn-activate.is-active:hover {
-    background: rgba(227, 72, 80, 0.14);
-    color: var(--red);
+    opacity: 0.86;
 }
 
 .btn-web-mini {
@@ -1481,7 +1466,6 @@ body.light-theme .cap-check.mf-check input[type="checkbox"] {
     padding: 24px 6px;
     border-bottom: 1px solid var(--border);
     cursor: pointer;
-    transition: background 0.1s;
 }
 .tester-row:hover {
     background: var(--bg-subtle);
@@ -1553,7 +1537,6 @@ body.light-theme .cap-check.mf-check input[type="checkbox"] {
     border: 1px solid var(--border);
     flex-shrink: 0;
     cursor: zoom-in;
-    transition: transform 0.14s, border-color 0.14s;
 }
 .filmstrip-thumb:hover {
     transform: translateY(-2px);

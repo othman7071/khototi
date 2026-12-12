@@ -593,23 +593,132 @@
         }
     }
 
-    function applyRepresentativeStyleCardFonts() {
-        const arCards = document.querySelectorAll(".specimen-style-card[data-style] .sc-ar");
-        arCards.forEach((spanEl) => {
+    const VERIFIED_AR_CACHE = new Map();
+
+    /**
+     * Strict runtime glyph validator: verifies an Arabic font renders connected
+     * monochrome calligraphy (rejects COLR/SVG color glyphs, broken Unicode maps,
+     * disconnected Arabic glyphs like "د  ا", and undersized fonts).
+     */
+    async function verifyArabicSpecimenFont(fontAlias, sampleWord) {
+        const key = `${fontAlias}::${sampleWord}`;
+        if (VERIFIED_AR_CACHE.has(key)) return VERIFIED_AR_CACHE.get(key);
+
+        let ok = false;
+        try {
+            await document.fonts.load(`24px "${fontAlias}"`, sampleWord);
+            const canvas = document.createElement("canvas");
+            canvas.width = 220;
+            canvas.height = 68;
+            const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+            // 1) Draw connected word in pure black
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = "#000000";
+            ctx.direction = "rtl";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.font = `24px "${fontAlias}", sans-serif`;
+            const connectedW = ctx.measureText(sampleWord).width;
+            ctx.fillText(sampleWord, canvas.width / 2, canvas.height / 2);
+
+            const img = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+            let minX = canvas.width, maxX = -1, minY = canvas.height, maxY = -1;
+            let inkCount = 0;
+            let coloredPixels = 0;
+
+            for (let y = 0; y < canvas.height; y++) {
+                for (let x = 0; x < canvas.width; x++) {
+                    const idx = (y * canvas.width + x) * 4;
+                    const a = img[idx + 3];
+                    if (a < 28) continue;
+                    inkCount++;
+                    const r = img[idx], g = img[idx + 1], b = img[idx + 2];
+                    if (Math.max(Math.abs(r - g), Math.abs(g - b), Math.abs(r - b)) > 16) {
+                        coloredPixels++;
+                    }
+                    if (x < minX) minX = x;
+                    if (x > maxX) maxX = x;
+                    if (y < minY) minY = y;
+                    if (y > maxY) maxY = y;
+                }
+            }
+
+            // 2) Draw disconnected spaced characters for cursive-joining check
+            const isolatedWord = Array.from(sampleWord).join(" ");
+            const isolatedW = ctx.measureText(isolatedWord).width;
+
+            // 3) Check ink bounding box proportions and strict monochrome
+            const boxW = maxX - minX + 1;
+            const boxH = maxY - minY + 1;
+            const allCharsSupported = Array.from(sampleWord).every((ch) => ctx.measureText(ch).width >= 3);
+
+            ok =
+                coloredPixels === 0 &&
+                inkCount >= 70 &&
+                allCharsSupported &&
+                boxW >= 18 &&
+                boxH >= 11 &&
+                boxH <= 54 &&
+                connectedW >= 16 &&
+                isolatedW > 0 &&
+                connectedW <= isolatedW * 0.86;
+        } catch {
+            ok = false;
+        }
+        VERIFIED_AR_CACHE.set(key, ok);
+        return ok;
+    }
+
+    async function applyRepresentativeStyleCardFonts() {
+        const STYLE_NAME_HINTS = {
+            kufic: /kuf[iy]|كوفي/i,
+            naskh: /naskh|نسخ|traditional|arabic typesetting/i,
+            ruqaa: /ruqaa|reqaa|رقعة|andalus/i,
+            diwani: /diwani|ديواني|aldhabi/i,
+            thuluth: /thuluth|ثلث/i,
+            handwritten: /freehand|hand|brush|majalla|حر/i,
+            geometric: /geometr|frutiger|cairo|tajawal|هندسي/i,
+            display: /display|poster|black|advert|عناوين/i,
+            editorial: /editor|book|serif|typesetting|مطبعي/i,
+        };
+        const arCards = Array.from(document.querySelectorAll(".specimen-style-card[data-style] .sc-ar"));
+        for (const spanEl of arCards) {
             const btn = spanEl.closest(".specimen-style-card");
             const st = btn?.dataset.style;
-            if (!st) return;
-            const match = state.families.find(
-                (f) => f.supports_arabic && Array.isArray(f.styles) && f.styles.includes(st) && !f.isSystemInstalled
-            ) || state.families.find(
-                (f) => f.supports_arabic && Array.isArray(f.styles) && f.styles.includes(st)
-            );
-            const face = match ? getPrimaryFace(match) : null;
-            if (face) {
-                const alias = ensureFontFaceLoaded(face, match.family);
-                spanEl.style.fontFamily = `"${alias}", "Segoe UI", sans-serif`;
+            const word = (spanEl.textContent || "").trim();
+            if (!st || !word) continue;
+
+            const hintRe = STYLE_NAME_HINTS[st];
+            const candidates = state.families
+                .filter((f) => f.supports_arabic && Array.isArray(f.styles) && f.styles.includes(st))
+                .sort((a, b) => {
+                    const aHint = hintRe && hintRe.test(a.family || "") ? 2 : 0;
+                    const bHint = hintRe && hintRe.test(b.family || "") ? 2 : 0;
+                    if (bHint !== aHint) return bHint - aHint;
+                    return (b.isSystemInstalled ? 1 : 0) - (a.isSystemInstalled ? 1 : 0);
+                })
+                .slice(0, 6);
+
+            let verifiedAlias = "";
+            for (const cand of candidates) {
+                if (hintRe && !hintRe.test(cand.family || "")) continue;
+                const face = getPrimaryFace(cand);
+                if (!face || !face.file_path) continue;
+                const alias = ensureFontFaceLoaded(face, cand.family);
+                const passed = await verifyArabicSpecimenFont(alias, word);
+                if (passed) {
+                    verifiedAlias = alias;
+                    break;
+                }
             }
-        });
+
+            if (verifiedAlias) {
+                spanEl.style.fontFamily = `"${verifiedAlias}", "Traditional Arabic", "Segoe UI", sans-serif`;
+            } else {
+                spanEl.style.removeProperty("font-family");
+            }
+        }
     }
 
     function renderActiveFilterBar(matchCount) {
@@ -1504,7 +1613,7 @@
     function applyUpdateStatusUI(info) {
         if (!settingsUpdateStatus) return;
         if (!info) {
-            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v5.3.0).";
+            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v6.0.0).";
             if (btnInstallUpdate) btnInstallUpdate.classList.add("hidden");
             return;
         }
@@ -2196,10 +2305,12 @@
             applyAppMode(res.savedConfigHint?.appMode || "user");
             updateTelegramHeaderPill(res.telegramStatus || {});
             updateDualRangeUI();
-            applyRepresentativeStyleCardFonts();
             renderMainViewport();
+            applyRepresentativeStyleCardFonts().catch(() => {});
             if (window.fontVault.signalFirstPaintReady) {
-                requestAnimationFrame(() => window.fontVault.signalFirstPaintReady());
+                requestAnimationFrame(() =>
+                    requestAnimationFrame(() => window.fontVault.signalFirstPaintReady())
+                );
             }
             setTimeout(runBackgroundVisualAnalysis, 1500);
         } else if (window.fontVault.signalFirstPaintReady) {

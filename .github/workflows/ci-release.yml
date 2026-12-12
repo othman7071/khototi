@@ -37,7 +37,6 @@ jobs:
           node -c font-vault/src/main/preload.js
           node -c font-vault/src/main/updaterService.js
           node -c font-vault/src/main/vaultStore.js
-          node -c font-vault/src/renderer/boot_theme.js
           node -c font-vault/src/renderer/app.js
           node -c cep/js/main.js
 

@@ -137,9 +137,9 @@ function createWindow(forceShow = null) {
         minWidth: 1000,
         minHeight: 680,
         show: false,
-        backgroundColor: cfg.lightTheme ? "#FFFFFF" : "#141416",
+        backgroundColor: cfg.lightTheme ? "#FFFFFF" : "#121214",
         icon: iconPath || undefined,
-        title: "Arabic Font Vault v5.3 — Adobe Fonts & MyFonts Specimen Browser",
+        title: "Arabic Font Vault v6.0 — Adobe Fonts & MyFonts Specimen Browser",
         autoHideMenuBar: true,
         webPreferences: {
             preload: path.join(__dirname, "preload.js"),
@@ -168,7 +168,7 @@ function createWindow(forceShow = null) {
             if (firstPaintSignaled || isSmokeTest) {
                 revealWindow();
             } else {
-                setTimeout(revealWindow, 350);
+                setTimeout(revealWindow, 2200);
             }
         });
         mainWindow.once("closed", () => {
@@ -241,9 +241,59 @@ function createWindow(forceShow = null) {
                             kuficCard.click();
                             const specimenCardHeight = Math.round(kuficCard.getBoundingClientRect().height);
                             const arLabelFontSize = getComputedStyle(kuficCard.querySelector(".sc-ar")).fontSize;
+                            const enLabelFontSize = getComputedStyle(kuficCard.querySelector(".sc-en")).fontSize;
                             const kuficActiveBorderColor = getComputedStyle(kuficCard).borderColor;
                             const bootThemeAttr = document.documentElement.getAttribute("data-theme");
                             const resetVisible = !document.getElementById("btn-sidebar-reset").classList.contains("hidden");
+
+                            // Verify ALL Arabic style cards render monochrome connected calligraphy (zero colored / broken glyphs)
+                            const styleCardAudit = await Promise.all(
+                                Array.from(document.querySelectorAll(".specimen-style-card[data-style]")).map(async (cardEl) => {
+                                    const arEl = cardEl.querySelector(".sc-ar");
+                                    if (!arEl) return null;
+                                    const word = arEl.textContent.trim();
+                                    const cs = getComputedStyle(arEl);
+                                    const cv = document.createElement("canvas");
+                                    cv.width = 220;
+                                    cv.height = 68;
+                                    const c2 = cv.getContext("2d");
+                                    c2.fillStyle = "#000000";
+                                    c2.direction = "rtl";
+                                    c2.textAlign = "center";
+                                    c2.textBaseline = "middle";
+                                    c2.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
+                                    const connW = c2.measureText(word).width;
+                                    const isoW = c2.measureText(Array.from(word).join(" ")).width;
+                                    c2.fillText(word, 110, 34);
+                                    const px = c2.getImageData(0, 0, 220, 68).data;
+                                    let ink = 0, colored = 0, minY = 68, maxY = -1;
+                                    for (let y = 0; y < 68; y++) {
+                                        for (let x = 0; x < 220; x++) {
+                                            const i = (y * 220 + x) * 4;
+                                            if (px[i + 3] < 28) continue;
+                                            ink++;
+                                            if (Math.max(Math.abs(px[i] - px[i + 1]), Math.abs(px[i + 1] - px[i + 2]), Math.abs(px[i] - px[i + 2])) > 16) colored++;
+                                            if (y < minY) minY = y;
+                                            if (y > maxY) maxY = y;
+                                        }
+                                    }
+                                    return {
+                                        style: cardEl.dataset.style,
+                                        word,
+                                        color: cs.color,
+                                        fontSize: cs.fontSize,
+                                        appliedFont: arEl.style.fontFamily || cs.fontFamily,
+                                        connectedRatio: Number((connW / Math.max(1, isoW)).toFixed(2)),
+                                        boxH: maxY - minY + 1,
+                                        ink,
+                                        coloredPixels: colored,
+                                    };
+                                })
+                            );
+                            const arabicCardsReport = styleCardAudit.filter(Boolean);
+                            const brokenOrColoredCards = arabicCardsReport.filter(
+                                (r) => r.coloredPixels > 0 || r.connectedRatio > 0.88 || r.boxH < 10 || r.ink < 50
+                            );
                             document.getElementById("btn-sidebar-reset").click();
                             const allCountBeforeHide = Number(document.getElementById("count-all")?.textContent || "0");
                             const hideChk = document.getElementById("chk-hide-win-defaults");
@@ -297,9 +347,13 @@ function createWindow(forceShow = null) {
                                 specimenCardsCount,
                                 specimenCardHeight,
                                 arLabelFontSize,
+                                enLabelFontSize,
                                 kuficActiveBorderColor,
                                 bootThemeAttr,
                                 resetVisible,
+                                arabicCardsCount: arabicCardsReport.length,
+                                brokenOrColoredCards,
+                                arabicCardsReport,
                                 lightSidebarBg,
                                 darkSidebarBg,
                                 allCountBeforeHide,

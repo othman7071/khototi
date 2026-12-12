@@ -1,11 +1,24 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+    <script>
+        (function () {
+            try {
+                var p = new URLSearchParams(window.location.search || "");
+                var t = p.get("theme") || window.localStorage.getItem("afv_theme") || "light";
+                var m = p.get("mode") || window.localStorage.getItem("afv_mode") || "user";
+                document.documentElement.dataset.theme = (t === "light") ? "light" : "dark";
+                document.documentElement.dataset.mode = (m === "developer") ? "developer" : "user";
+            } catch (_) {
+                document.documentElement.dataset.theme = "light";
+                document.documentElement.dataset.mode = "user";
+            }
+        })();
+    </script>
     <meta charset="UTF-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; font-src 'self' file: data:; script-src 'self';" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; font-src 'self' file: data:; script-src 'self' 'unsafe-inline';" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Arabic Font Vault v5.3 — Adobe Fonts &amp; MyFonts Specimen Browser</title>
-    <script src="./boot_theme.js"></script>
+    <title>Arabic Font Vault v6.0 — Adobe Fonts &amp; MyFonts Specimen Browser</title>
     <style id="vault-font-faces"></style>
     <link rel="stylesheet" href="./styles.css" />
 </head>
@@ -18,7 +31,7 @@
                 <div class="brand-text">
                     <div class="brand-title-row">
                         <span class="brand-title">Arabic Font Vault</span>
-                        <span class="version-badge">v5.3</span>
+                        <span class="version-badge">v6.0</span>
                     </div>
                     <span class="brand-sub">Arabic Typography &amp; Adobe Creative Cloud</span>
                 </div>
@@ -196,41 +209,41 @@
                     <div class="mf-acc-body">
                         <div id="style-filter-list" class="specimen-card-grid">
                             <button class="style-chip specimen-style-card" data-style="kufic" data-specimen="kufic">
-                                <span class="sc-ar">كوفي</span>
+                                <span class="sc-ar" dir="rtl" lang="ar">كوفي</span>
                                 <span class="sc-en">Kufic</span>
                             </button>
                             <button class="style-chip specimen-style-card" data-style="naskh" data-specimen="naskh">
-                                <span class="sc-ar">نسخ</span>
+                                <span class="sc-ar" dir="rtl" lang="ar">نسخ</span>
                                 <span class="sc-en">Naskh</span>
                             </button>
                             <button class="style-chip specimen-style-card" data-style="ruqaa" data-specimen="ruqaa">
-                                <span class="sc-ar">رقعة</span>
+                                <span class="sc-ar" dir="rtl" lang="ar">رقعة</span>
                                 <span class="sc-en">Ruqaa</span>
                             </button>
                             <button class="style-chip specimen-style-card" data-style="diwani" data-specimen="diwani">
-                                <span class="sc-ar">ديواني</span>
+                                <span class="sc-ar" dir="rtl" lang="ar">ديواني</span>
                                 <span class="sc-en">Diwani</span>
                             </button>
                             <button class="style-chip specimen-style-card" data-style="thuluth" data-specimen="thuluth">
-                                <span class="sc-ar">ثلث</span>
+                                <span class="sc-ar" dir="rtl" lang="ar">ثلث</span>
                                 <span class="sc-en">Thuluth</span>
                             </button>
                             <button class="style-chip specimen-style-card" data-style="handwritten" data-specimen="handwritten">
-                                <span class="sc-ar">حر</span>
+                                <span class="sc-ar" dir="rtl" lang="ar">حر</span>
                                 <span class="sc-en">Freehand</span>
                             </button>
                             <button class="style-chip specimen-style-card" data-style="geometric" data-specimen="geometric">
-                                <span class="sc-ar">هندسي</span>
+                                <span class="sc-ar" dir="rtl" lang="ar">هندسي</span>
                                 <span class="sc-en">Geometric</span>
                             </button>
                             <button class="style-chip specimen-style-card" data-style="display" data-specimen="display">
-                                <span class="sc-ar">عناوين</span>
+                                <span class="sc-ar" dir="rtl" lang="ar">عناوين</span>
                                 <span class="sc-en">Display</span>
                             </button>
                         </div>
                         <div id="more-styles-wrap" class="specimen-card-grid more-styles-wrap hidden">
                             <button class="style-chip specimen-style-card" data-style="editorial" data-specimen="editorial">
-                                <span class="sc-ar">مطبعي</span>
+                                <span class="sc-ar" dir="rtl" lang="ar">مطبعي</span>
                                 <span class="sc-en">Editorial</span>
                             </button>
                         </div>
@@ -736,7 +749,7 @@
                 <div class="setting-row">
                     <div>
                         <div class="setting-title">Software Updates</div>
-                        <div id="settings-update-status" class="setting-desc">Current version: v5.3.0</div>
+                        <div id="settings-update-status" class="setting-desc">Current version: v6.0.0</div>
                     </div>
                     <div style="display:flex;gap:8px;align-items:center;">
                         <button id="btn-check-updates" class="btn-outline">Check Now</button>
