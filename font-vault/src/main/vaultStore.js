@@ -388,9 +388,10 @@ function loadVaultDb({ validateThumbs = false } = {}) {
             systemAllScriptsScannedAt: parsed.systemAllScriptsScannedAt || null,
             systemCopiesRelocatedAt: parsed.systemCopiesRelocatedAt || null,
             variableAxesExtractedAt: parsed.variableAxesExtractedAt || null,
+            watchedExportsPhotosMatchedAt: parsed.watchedExportsPhotosMatchedAt || null,
         };
     } catch {
-        return { version: 4, families: [], processedMessageIds: [], processedArchives: [], systemScannedAt: null, systemAllScriptsScannedAt: null, systemCopiesRelocatedAt: null, variableAxesExtractedAt: null };
+        return { version: 4, families: [], processedMessageIds: [], processedArchives: [], systemScannedAt: null, systemAllScriptsScannedAt: null, systemCopiesRelocatedAt: null, variableAxesExtractedAt: null, watchedExportsPhotosMatchedAt: null };
     }
 }
 
@@ -1462,18 +1463,231 @@ async function importLocalSources(inputPaths, onProgress = null, opts = {}) {
  * Re-scans known Telegram export folders (and removes bogus shared/broken posters)
  * to pair every indexed font family with its exact showcase poster & caption.
  */
-function discoverCandidateExportDirs(extraDirs = []) {
+function isTelegramExportFolder(dirPath) {
+    if (!dirPath || !fs.existsSync(dirPath)) return false;
+    if (fs.existsSync(path.join(dirPath, "result.json"))) return true;
+    try {
+        return fs.readdirSync(dirPath).some((f) => /^messages\d*\.html$/i.test(f));
+    } catch {
+        return false;
+    }
+}
+
+function discoverCandidateExportDirs(extraDirs = [], db = null) {
     const cfg = loadConfig();
-    const candidates = new Set([...(extraDirs || []), ...(cfg.lastImportRoots || [])]);
-    const tgDownloads = path.join(os.homedir(), "Downloads", "Telegram Desktop");
-    if (fs.existsSync(tgDownloads)) {
-        for (const ent of fs.readdirSync(tgDownloads, { withFileTypes: true })) {
-            if (ent.isDirectory()) {
-                candidates.add(path.join(tgDownloads, ent.name));
+    const rawRoots = new Set([
+        ...(extraDirs || []),
+        ...(cfg.lastImportRoots || []),
+        ...((cfg.watchedFolders || []).map((w) => w && w.path).filter(Boolean)),
+    ]);
+    if (db && Array.isArray(db.families)) {
+        for (const fam of db.families) {
+            for (const fc of fam.faces || []) {
+                if (fc.watchedRoot) rawRoots.add(fc.watchedRoot);
             }
         }
     }
+
+    const candidates = new Set();
+    for (const rootDir of rawRoots) {
+        if (!rootDir || !fs.existsSync(rootDir)) continue;
+        const resolved = path.resolve(rootDir);
+        candidates.add(resolved);
+        try {
+            if (!isTelegramExportFolder(resolved)) {
+                for (const ent of fs.readdirSync(resolved, { withFileTypes: true })) {
+                    if (ent.isDirectory()) {
+                        const sub = path.join(resolved, ent.name);
+                        if (isTelegramExportFolder(sub)) candidates.add(sub);
+                    }
+                }
+            }
+        } catch {}
+    }
+
+    const tgDownloads = path.join(os.homedir(), "Downloads", "Telegram Desktop");
+    if (fs.existsSync(tgDownloads)) {
+        try {
+            for (const ent of fs.readdirSync(tgDownloads, { withFileTypes: true })) {
+                if (ent.isDirectory()) {
+                    candidates.add(path.join(tgDownloads, ent.name));
+                }
+            }
+        } catch {}
+    }
     return Array.from(candidates).filter((d) => fs.existsSync(d));
+}
+
+function buildTelegramExportIndex(dirs = []) {
+    const byFileName = new Map();
+    const allEntries = [];
+    const scannedExportDirs = [];
+
+    for (const d of dirs || []) {
+        const exp = loadTelegramExportFromDir(d);
+        if (!exp) continue;
+        scannedExportDirs.push(d);
+        for (const entry of exp.entries) {
+            const enriched = {
+                ...entry,
+                kind: exp.kind,
+                channel: entry.channelName || exp.channelName,
+            };
+            const key = String(entry.fileName || "").toLowerCase();
+            if (key) byFileName.set(key, enriched);
+            allEntries.push(enriched);
+        }
+    }
+    return { byFileName, allEntries, scannedExportDirs };
+}
+
+function matchSingleFamilyLocalPhotos(fam, tgIndex, dirs = [], localFolderPosterCache = new Map(), opts = {}) {
+    if (!fam) return false;
+    const normStr = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]/gi, "");
+    const blockedSet = new Set(fam.removedThumbnails || []);
+    const byFileName = tgIndex?.byFileName || new Map();
+    const allEntries = tgIndex?.allEntries || [];
+
+    const candidateNames = new Set([
+        ...(fam.sourceFileNames || []),
+        ...(fam.faces || []).map((fc) => fc.sourceFileName || path.basename(fc.file_path || "")),
+    ]);
+
+    let hit = null;
+    for (const nm of candidateNames) {
+        if (!nm) continue;
+        const found = byFileName.get(String(nm).toLowerCase());
+        if (found) {
+            hit = found;
+            break;
+        }
+    }
+
+    // Rule C fallback: fuzzy match (disabled for OS default system fonts; requires >= 4 chars on both sides)
+    const isWinDefault = fam.systemOrigin === "windows" && fam.source === "system";
+    if (!hit && !isWinDefault && allEntries.length > 0) {
+        const famNorm = normStr(fam.family);
+        const faceStems = (fam.faces || [])
+            .map((fc) => normStr(path.basename(fc.file_path || "", path.extname(fc.file_path || ""))))
+            .filter((x) => x.length >= 4);
+
+        if (famNorm.length >= 4 || faceStems.length > 0) {
+            hit = allEntries.find((e) => {
+                const fNorm = normStr(path.basename(e.fileName || "", path.extname(e.fileName || "")));
+                const cNorm = normStr(e.caption);
+                if (famNorm.length >= 4 && ((fNorm.length >= 4 && (fNorm.includes(famNorm) || famNorm.includes(fNorm))) || cNorm.includes(famNorm))) {
+                    return true;
+                }
+                return fNorm.length >= 4 && faceStems.some((st) => st.includes(fNorm) || fNorm.includes(st));
+            });
+        }
+    }
+
+    let matched = false;
+    if (hit) {
+        const hitThumbs = (Array.isArray(hit.thumbnails) && hit.thumbnails.length > 0
+            ? hit.thumbnails
+            : (hit.posterPath ? [hit.posterPath] : [])
+        ).filter((tp) => tp && fs.existsSync(tp) && !blockedSet.has(tp));
+
+        if (hitThumbs.length > 0) {
+            const existingLocal = (fam.thumbnails || []).filter(
+                (tp) => tp && !String(tp).includes("web_thumbnails") && !String(tp).toLowerCase().includes("generated_thumbnails") && fs.existsSync(tp) && !blockedSet.has(tp)
+            );
+            const dropAutoWeb = Boolean(opts.replaceAutoWeb && !fam.manualWebFetch);
+            const existingWeb = dropAutoWeb
+                ? []
+                : (fam.thumbnails || []).filter(
+                      (tp) => tp && String(tp).includes("web_thumbnails") && fs.existsSync(tp) && !blockedSet.has(tp)
+                  );
+            // Local-first priority: Telegram local thumbnails always take precedence
+            fam.thumbnails = Array.from(new Set([...hitThumbs, ...existingLocal, ...existingWeb]));
+            fam.posterPath = fam.thumbnails[0] || "";
+            fam.packPosterPath = "";
+            if (dropAutoWeb) {
+                fam.webLookupStatus = "";
+                fam.webSource = "";
+                fam.webLookupCheckedAt = "";
+            }
+            matched = true;
+        }
+        if (hit.caption) {
+            fam.caption = hit.caption;
+            if (!fam.manualOverride) {
+                const newTags = autoTagFontStyles({
+                    familyName: fam.family,
+                    caption: hit.caption,
+                    weightClass: fam.weightClass || 400,
+                    supportsArabic: Boolean(fam.supports_arabic),
+                });
+                fam.styles = Array.from(new Set([...(fam.styles || []), ...newTags]));
+            }
+        }
+        if (hit.messageId) fam.messageId = hit.messageId;
+        if (hit.isoDate) fam.messageDate = hit.isoDate;
+        if (hit.kind && fam.source !== "telegram") fam.source = hit.kind;
+        if (hit.channel) fam.channel = hit.channel;
+        return matched;
+    }
+
+    // Plain local / watched folder fallback: check if a showcase image exists near sourcePath
+    for (const fc of fam.faces || []) {
+        const srcFile = fc.sourcePath || fc.file_path;
+        if (!srcFile || !fs.existsSync(srcFile)) continue;
+        const rootDir =
+            fc.watchedRoot ||
+            dirs.find((d) => path.resolve(srcFile).toLowerCase().startsWith(path.resolve(d).toLowerCase())) ||
+            "";
+        if (!rootDir) continue;
+        const pkg = findLocalPostersForFont(srcFile, rootDir, localFolderPosterCache, fam.family);
+        const validFound = (pkg.thumbnails || []).filter((tp) => tp && fs.existsSync(tp) && !blockedSet.has(tp));
+        if (validFound.length > 0) {
+            const existingLocal = (fam.thumbnails || []).filter(
+                (tp) => tp && !String(tp).includes("web_thumbnails") && !String(tp).toLowerCase().includes("generated_thumbnails") && fs.existsSync(tp) && !blockedSet.has(tp)
+            );
+            const dropAutoWeb = Boolean(opts.replaceAutoWeb && !fam.manualWebFetch);
+            const existingWeb = dropAutoWeb
+                ? []
+                : (fam.thumbnails || []).filter(
+                      (tp) => tp && String(tp).includes("web_thumbnails") && fs.existsSync(tp) && !blockedSet.has(tp)
+                  );
+            const merged = Array.from(new Set([...validFound, ...existingLocal, ...existingWeb]));
+            fam.thumbnails = merged;
+            fam.posterPath = merged[0] || "";
+            fam.posterSources = { ...(fam.posterSources || {}), ...(pkg.sourceMap || {}) };
+            if (dropAutoWeb) {
+                fam.webLookupStatus = "";
+                fam.webSource = "";
+                fam.webLookupCheckedAt = "";
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+function matchMissingLocalPhotosInDb(extraDirs = []) {
+    const db = loadVaultDb({ validateThumbs: true });
+    const dirs = discoverCandidateExportDirs(extraDirs, db);
+    if (dirs.length === 0) {
+        db.watchedExportsPhotosMatchedAt = new Date().toISOString();
+        saveVaultDb(db);
+        return { ok: true, matchedCount: 0, families: db.families };
+    }
+    const tgIndex = buildTelegramExportIndex(dirs);
+    const localFolderPosterCache = new Map();
+    let matchedCount = 0;
+    for (const fam of db.families) {
+        if (matchSingleFamilyLocalPhotos(fam, tgIndex, dirs, localFolderPosterCache, { replaceAutoWeb: true })) {
+            matchedCount++;
+        }
+    }
+    if (matchedCount > 0) {
+        deduplicateDatabasePhotos(db, paths.VAULT_DATA_DIR);
+    }
+    db.watchedExportsPhotosMatchedAt = new Date().toISOString();
+    saveVaultDb(db);
+    return { ok: true, matchedCount, families: db.families };
 }
 
 async function rescanAndMatchPhotos(extraDirs = [], onProgress = null) {
@@ -1502,9 +1716,9 @@ async function rescanAndMatchPhotos(extraDirs = [], onProgress = null) {
         saveVaultDb(db);
     }
 
-    // Step 2: Load paired entries from all known Telegram export folders & auto-extract any pending .rar/.zip archives
-    const dirs = discoverCandidateExportDirs(extraDirs);
-    const byFileName = new Map();
+    // Step 2: Load paired entries from all known Telegram export & watched folders & extract pending archives
+    const dirs = discoverCandidateExportDirs(extraDirs, db);
+    const tgIndex = buildTelegramExportIndex(dirs);
     let extractedNewArchiveFonts = 0;
 
     for (const d of dirs) {
@@ -1512,10 +1726,6 @@ async function rescanAndMatchPhotos(extraDirs = [], onProgress = null) {
         if (exp) {
             recordImportRoot(d);
             for (const entry of exp.entries) {
-                const key = entry.fileName.toLowerCase();
-                byFileName.set(key, { ...entry, kind: exp.kind, channel: entry.channelName || exp.channelName });
-
-                // Automatically extract unindexed .rar / .zip / .7z archives to folder & check extracted fonts
                 if (/\.(rar|zip|7z)$/i.test(entry.fileName) && fs.existsSync(entry.filePath)) {
                     const st = fs.statSync(entry.filePath);
                     const archKey = `${entry.fileName}:${st.size}`;
@@ -1526,6 +1736,7 @@ async function rescanAndMatchPhotos(extraDirs = [], onProgress = null) {
                             const res = await ingestFontSourceFile(entry.filePath, {
                                 caption: entry.caption,
                                 posterPath: entry.posterPath,
+                                thumbnails: entry.thumbnails || [],
                                 channel: entry.channelName || exp.channelName,
                                 messageId: entry.messageId,
                                 messageDate: entry.isoDate,
@@ -1563,98 +1774,11 @@ async function rescanAndMatchPhotos(extraDirs = [], onProgress = null) {
     db = loadVaultDb();
 
     // Step 3: Match indexed font families to their Telegram OR plain local folder posters
-    const normStr = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]/gi, "");
-    const allEntries = Array.from(byFileName.values());
     const localFolderPosterCache = new Map();
-
     let matchedCount = 0;
     for (const fam of db.families) {
-        const candidateNames = new Set([
-            ...(fam.sourceFileNames || []),
-            ...(fam.faces || []).map((fc) => fc.sourceFileName || path.basename(fc.file_path || "")),
-        ]);
-
-        let hit = null;
-        for (const nm of candidateNames) {
-            if (!nm) continue;
-            const found = byFileName.get(String(nm).toLowerCase());
-            if (found) {
-                hit = found;
-                break;
-            }
-        }
-
-        // Rule C fallback: fuzzy match normalized family or face stem against archive filename / caption
-        if (!hit) {
-            const famNorm = normStr(fam.family);
-            const faceStems = (fam.faces || [])
-                .map((fc) => normStr(path.basename(fc.file_path || "", path.extname(fc.file_path || ""))))
-                .filter((x) => x.length >= 4);
-
-            if (famNorm.length >= 4 || faceStems.length > 0) {
-                hit = allEntries.find((e) => {
-                    const fNorm = normStr(path.basename(e.fileName, path.extname(e.fileName)));
-                    const cNorm = normStr(e.caption);
-                    if (famNorm.length >= 4 && (fNorm.includes(famNorm) || famNorm.includes(fNorm) || cNorm.includes(famNorm))) {
-                        return true;
-                    }
-                    return faceStems.some((st) => st.includes(fNorm) || fNorm.includes(st));
-                });
-            }
-        }
-
-        if (hit) {
-            const blockedSet = new Set(fam.removedThumbnails || []);
-            const hitThumbs = (Array.isArray(hit.thumbnails) && hit.thumbnails.length > 0
-                ? hit.thumbnails
-                : (hit.posterPath ? [hit.posterPath] : [])
-            ).filter((tp) => tp && fs.existsSync(tp) && !blockedSet.has(tp));
-
-            if (hitThumbs.length > 0) {
-                const existingWeb = (fam.thumbnails || []).filter(
-                    (tp) => tp.includes("web_thumbnails") && fs.existsSync(tp) && !blockedSet.has(tp)
-                );
-                // Local-first priority: Telegram local thumbnails take precedence
-                fam.thumbnails = Array.from(new Set([...hitThumbs, ...existingWeb]));
-                fam.posterPath = fam.thumbnails[0] || "";
-                fam.packPosterPath = "";
-                matchedCount++;
-            }
-            if (hit.caption) {
-                fam.caption = hit.caption;
-                const newTags = autoTagFontStyles({
-                    familyName: fam.family,
-                    caption: hit.caption,
-                    weightClass: fam.weightClass || 400,
-                });
-                fam.styles = Array.from(new Set([...(fam.styles || []), ...newTags]));
-            }
-            if (hit.messageId) fam.messageId = hit.messageId;
-            if (hit.isoDate) fam.messageDate = hit.isoDate;
-            if (hit.kind) fam.source = hit.kind;
-            if (hit.channel) fam.channel = hit.channel;
-        } else {
-            // Plain local / watched folder fallback: check if a new showcase image now exists near sourcePath
-            const blockedSet = new Set(fam.removedThumbnails || []);
-            for (const fc of fam.faces || []) {
-                const srcFile = fc.sourcePath || fc.file_path;
-                if (!srcFile || !fs.existsSync(srcFile)) continue;
-                const rootDir = fc.watchedRoot || dirs.find((d) => path.resolve(srcFile).toLowerCase().startsWith(path.resolve(d).toLowerCase())) || "";
-                if (!rootDir && !srcFile) continue;
-                const pkg = findLocalPostersForFont(srcFile, rootDir, localFolderPosterCache, fam.family);
-                const validFound = (pkg.thumbnails || []).filter((tp) => tp && fs.existsSync(tp) && !blockedSet.has(tp));
-                if (validFound.length > 0) {
-                    const existingValid = (fam.thumbnails || []).filter((tp) => tp && fs.existsSync(tp) && !blockedSet.has(tp));
-                    const merged = Array.from(new Set([...validFound, ...existingValid]));
-                    if (merged.length > existingValid.length || !fam.posterPath) {
-                        fam.thumbnails = merged;
-                        fam.posterPath = merged[0] || "";
-                        fam.posterSources = { ...(fam.posterSources || {}), ...(pkg.sourceMap || {}) };
-                        matchedCount++;
-                    }
-                    break;
-                }
-            }
+        if (matchSingleFamilyLocalPhotos(fam, tgIndex, dirs, localFolderPosterCache, { replaceAutoWeb: true })) {
+            matchedCount++;
         }
     }
 
@@ -1663,6 +1787,7 @@ async function rescanAndMatchPhotos(extraDirs = [], onProgress = null) {
     const deduplicatedCount = deduplicatePackPosters(db);
     const photoDedup = deduplicateDatabasePhotos(db, paths.VAULT_DATA_DIR);
     db.photosDeduplicatedAt = new Date().toISOString();
+    db.watchedExportsPhotosMatchedAt = db.photosDeduplicatedAt;
     saveVaultDb(db);
     return {
         ok: true,
@@ -1821,7 +1946,7 @@ function extractMissingVariableAxesInDb(existingDb = null) {
  * Priority 2 Web Lookup (Per-Font or Batch).
  * Strictly enforces Local-First Priority: skips fonts that already have valid local thumbnails unless forced.
  */
-async function fetchWebThumbnailsForFamily(familyId, force = false, signal = null) {
+async function fetchWebThumbnailsForFamily(familyId, force = false, signal = null, prebuiltTgIndex = null, prebuiltDirs = null) {
     const db = loadVaultDb();
     const fam = db.families.find((f) => f.id === familyId);
     if (!fam) throw new Error("Font family not found.");
@@ -1832,8 +1957,8 @@ async function fetchWebThumbnailsForFamily(familyId, force = false, signal = nul
         !String(tp).toLowerCase().includes("generated_thumbnails") &&
         fs.existsSync(tp);
 
-    const localThumbs = Array.from(
-        new Set([...(fam.thumbnails || []), fam.posterPath].filter(isValidLocalThumb))
+    let localThumbs = Array.from(
+        new Set([...(fam.thumbnails || []), fam.posterPath, fam.packPosterPath].filter(isValidLocalThumb))
     );
     if (!force && localThumbs.length > 0) {
         return {
@@ -1843,6 +1968,34 @@ async function fetchWebThumbnailsForFamily(familyId, force = false, signal = nul
             thumbnails: fam.thumbnails,
             families: db.families,
         };
+    }
+
+    // Before making ANY web request, verify if local Telegram export / folder photos exist on disk
+    if (localThumbs.length === 0) {
+        const dirs = prebuiltDirs || discoverCandidateExportDirs([], db);
+        const tgIndex = prebuiltTgIndex || buildTelegramExportIndex(dirs);
+        const recovered = matchSingleFamilyLocalPhotos(fam, tgIndex, dirs, new Map(), { replaceAutoWeb: !force });
+        if (recovered) {
+            deduplicateFamilyThumbnails(fam);
+            saveVaultDb(db);
+            localThumbs = Array.from(
+                new Set([...(fam.thumbnails || []), fam.posterPath, fam.packPosterPath].filter(isValidLocalThumb))
+            );
+            if (!force && localThumbs.length > 0) {
+                return {
+                    ok: true,
+                    skippedLocal: true,
+                    recoveredLocal: true,
+                    verified: true,
+                    thumbnails: fam.thumbnails,
+                    families: db.families,
+                };
+            }
+        }
+    }
+
+    if (force) {
+        fam.manualWebFetch = true;
     }
 
     const res = await findVerifiedWebThumbnails(fam, { signal });
@@ -1871,7 +2024,7 @@ async function fetchWebThumbnailsForFamily(familyId, force = false, signal = nul
 
     if (res.verified && res.thumbnails.length > 0) {
         fam.thumbnails = Array.from(new Set([...localThumbs, ...res.thumbnails]));
-        fam.posterPath = fam.thumbnails[0] || "";
+        fam.posterPath = localThumbs[0] || fam.thumbnails[0] || "";
         fam.webLookupStatus = "verified";
         fam.webSource = res.source;
         deduplicateFamilyThumbnails(fam);
@@ -1904,6 +2057,27 @@ async function batchFetchMissingWebThumbnails(onProgress = null) {
         !String(tp).toLowerCase().includes("generated_thumbnails") &&
         fs.existsSync(tp);
 
+    // Pre-pass: recover any unmatched local photos from Telegram exports / watched folders BEFORE querying the web
+    const dirs = discoverCandidateExportDirs([], db);
+    const tgIndex = buildTelegramExportIndex(dirs);
+    const localPosterCache = new Map();
+    let recoveredLocalCount = 0;
+    if (dirs.length > 0) {
+        for (const fam of db.families) {
+            const hasLocalAlready = (fam.thumbnails || []).some(
+                (tp) => tp && !String(tp).includes("web_thumbnails") && !String(tp).toLowerCase().includes("generated_thumbnails") && fs.existsSync(tp)
+            );
+            if (hasLocalAlready) continue;
+            if (matchSingleFamilyLocalPhotos(fam, tgIndex, dirs, localPosterCache, { replaceAutoWeb: true })) {
+                recoveredLocalCount++;
+            }
+        }
+        if (recoveredLocalCount > 0) {
+            deduplicateDatabasePhotos(db, paths.VAULT_DATA_DIR);
+            saveVaultDb(db);
+        }
+    }
+
     // Strict Local-First Rule: ONLY check non-icon, non-OS-default fonts with zero existing thumbnails
     const targets = db.families.filter((f) => {
         if (f.isIconFont) return false;
@@ -1911,7 +2085,8 @@ async function batchFetchMissingWebThumbnails(onProgress = null) {
         if (f.webLookupStatus === "unverified_not_found" || f.webLookupCheckedAt) return false;
         const hasAnyValid =
             (Array.isArray(f.thumbnails) && f.thumbnails.some(isValidThumbPath)) ||
-            isValidThumbPath(f.posterPath);
+            isValidThumbPath(f.posterPath) ||
+            isValidThumbPath(f.packPosterPath);
         return !hasAnyValid;
     });
 
@@ -1936,7 +2111,7 @@ async function batchFetchMissingWebThumbnails(onProgress = null) {
                 });
             }
             try {
-                const r = await fetchWebThumbnailsForFamily(fam.id, false, ctrl.signal);
+                const r = await fetchWebThumbnailsForFamily(fam.id, false, ctrl.signal, tgIndex, dirs);
                 if (r.verified && r.addedCount > 0) verifiedCount++;
                 if (r.cancelled || ctrl.signal.aborted) {
                     cancelled = true;
@@ -1957,6 +2132,7 @@ async function batchFetchMissingWebThumbnails(onProgress = null) {
             checked,
             total: targets.length,
             verifiedCount,
+            recoveredLocalCount,
             current: cancelled ? "Stopped" : "Done",
         });
     }
@@ -1968,6 +2144,7 @@ async function batchFetchMissingWebThumbnails(onProgress = null) {
         checked,
         total: targets.length,
         verifiedCount,
+        recoveredLocalCount,
         families: db.families,
     };
 }
@@ -2723,4 +2900,8 @@ module.exports = {
     deduplicateVaultFonts,
     deduplicateLibrary,
     deduplicateLibraryPhotos,
+    discoverCandidateExportDirs,
+    buildTelegramExportIndex,
+    matchSingleFamilyLocalPhotos,
+    matchMissingLocalPhotosInDb,
 };

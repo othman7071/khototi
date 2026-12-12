@@ -17,6 +17,7 @@ const {
     scanSystemArabicFonts,
     relocateSystemFontCopiesFromVault,
     extractMissingVariableAxesInDb,
+    matchMissingLocalPhotosInDb,
     changeRootDirectory,
     removeThumbnailFromFamily,
     saveManualFamilyOverride,
@@ -587,6 +588,13 @@ app.whenReady().then(async () => {
                     if (sum && sum.changed) {
                         emitToRenderer("watched-folders-synced", sum);
                         emitToRenderer("vault-updated-batch", { watchedSync: sum });
+                    }
+                    const latestDb = loadVaultDb();
+                    if (!latestDb.watchedExportsPhotosMatchedAt) {
+                        const r = matchMissingLocalPhotosInDb();
+                        if (r && r.matchedCount > 0) {
+                            emitToRenderer("vault-updated-batch", { rescanPhotos: r });
+                        }
                     }
                 })
                 .catch(() => {});

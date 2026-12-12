@@ -13,9 +13,11 @@ const {
     deduplicatePackPosters,
     linkWatchedFolder,
     unlinkWatchedFolder,
+    buildTelegramExportIndex,
+    matchSingleFamilyLocalPhotos,
 } = require("./vaultStore");
 const { extractFontArchiveWithMedia } = require("./archiveExtractor");
-const { findLocalPostersForFont, copyPosterToVault } = require("./telegramExportParser");
+const { findLocalPostersForFont, copyPosterToVault, loadTelegramExportFromDir } = require("./telegramExportParser");
 const { deduplicateDatabasePhotos } = require("./photoDeduplicator");
 const { deactivateFontFaces } = require("./adobeBridge");
 
@@ -94,6 +96,31 @@ function isUnderOrEqual(childPath, parentDir) {
     }
 }
 
+function collectTelegramExportDirsUnder(rootDir) {
+    if (!rootDir || !fs.existsSync(rootDir)) return [];
+    const found = [];
+    const hasExportMarker = (dir) => {
+        if (fs.existsSync(path.join(dir, "result.json"))) return true;
+        try {
+            return fs.readdirSync(dir).some((f) => /^messages\d*\.html$/i.test(f));
+        } catch {
+            return false;
+        }
+    };
+    if (hasExportMarker(rootDir)) {
+        found.push(rootDir);
+        return found;
+    }
+    try {
+        for (const ent of fs.readdirSync(rootDir, { withFileTypes: true })) {
+            if (!ent.isDirectory()) continue;
+            const sub = path.join(rootDir, ent.name);
+            if (hasExportMarker(sub)) found.push(sub);
+        }
+    } catch {}
+    return found;
+}
+
 /**
  * Computes fast size+mtimeMs delta and applies added fonts, added archives,
  * newly added showcase photos (even without font changes), moves, and deletions.
@@ -122,8 +149,11 @@ async function syncWatchedFolder(folderPath, opts = {}) {
                 : cfg.settings?.linkImportedFoldersInPlace !== false;
 
         const snapshots = loadWatchSnapshots();
-        const prevFiles = (!opts.forceFull && snapshots.folders[normKey]?.files) || {};
+        const prevSnap = snapshots.folders[normKey] || {};
+        const prevFiles = (!opts.forceFull && prevSnap.files) || {};
         const currFiles = scanFolderTreeStats(resolvedRoot);
+        const tgExportDirs = collectTelegramExportDirsUnder(resolvedRoot);
+        const needsTelegramBackfill = tgExportDirs.length > 0 && (!prevSnap.telegramExportMatched || Boolean(opts.forceFull));
 
         const addedOrChangedFonts = [];
         const addedOrChangedArchives = [];
@@ -154,7 +184,7 @@ async function syncWatchedFolder(folderPath, opts = {}) {
             removedFonts.length +
             removedImages.length;
 
-        if (totalDelta === 0) {
+        if (totalDelta === 0 && !needsTelegramBackfill) {
             if (folderEntry) {
                 const updatedList = (loadConfig().watchedFolders || []).map((w) =>
                     path.resolve(w.path).toLowerCase() === normKey
@@ -165,6 +195,7 @@ async function syncWatchedFolder(folderPath, opts = {}) {
             }
             snapshots.folders[normKey] = {
                 files: currFiles,
+                telegramExportMatched: Boolean(prevSnap.telegramExportMatched || tgExportDirs.length > 0),
                 updatedAt: new Date().toISOString(),
             };
             saveWatchSnapshots(snapshots);
@@ -178,6 +209,8 @@ async function syncWatchedFolder(folderPath, opts = {}) {
                 changed: false,
             };
         }
+
+        const tgIndex = tgExportDirs.length > 0 ? buildTelegramExportIndex(tgExportDirs) : null;
 
         paths.ensureVaultDirectories();
         const db = loadVaultDb();
@@ -295,10 +328,35 @@ async function syncWatchedFolder(folderPath, opts = {}) {
                 }
             }
 
-            // 4. Add remaining truly new/changed loose fonts (with poster matching)
+            // 4. Add remaining truly new/changed loose fonts (with Telegram export + folder poster matching)
             for (const parsed of parsedNewFonts) {
                 if (parsed._consumedAsMove) continue;
                 const srcFile = parsed.sourcePath || parsed.installedPath;
+                const baseKey = path.basename(srcFile).toLowerCase();
+                const tgHit = tgIndex?.byFileName?.get(baseKey) || null;
+                if (tgHit && (tgHit.thumbnails?.length || tgHit.posterPath)) {
+                    const thumbs = Array.isArray(tgHit.thumbnails) && tgHit.thumbnails.length > 0
+                        ? tgHit.thumbnails
+                        : [tgHit.posterPath].filter(Boolean);
+                    const meta = {
+                        caption: tgHit.caption || "",
+                        posterPath: thumbs[0] || "",
+                        thumbnails: thumbs,
+                        watchedRoot: resolvedRoot,
+                        linkInPlace,
+                        channel: tgHit.channel || "",
+                        messageId: tgHit.messageId || null,
+                        messageDate: tgHit.isoDate || null,
+                        source: tgHit.kind || "telegram-html",
+                        sourceArchiveName: parsed.sourceFileName || path.basename(srcFile),
+                    };
+                    const famDoc = applyParsedFontToDb(db, parsed, meta, ctx, nowIso);
+                    if (famDoc) {
+                        addedFontsCount++;
+                        addedPhotosCount += thumbs.length;
+                    }
+                    continue;
+                }
                 const pkgMatch = findLocalPostersForFont(srcFile, resolvedRoot, folderPosterCache, parsed.family);
                 const parentName = path.basename(path.dirname(srcFile));
                 const folderHint =
@@ -331,9 +389,13 @@ async function syncWatchedFolder(folderPath, opts = {}) {
                     const tempDir = path.join(paths.VAULT_DOWNLOADS_DIR, `watch_${batchTs}_${idx}`);
                     tempDirs.push(tempDir);
                     try {
+                        const tgArchHit = tgIndex?.byFileName?.get(path.basename(archPath).toLowerCase()) || null;
                         const pkgMatch = findLocalPostersForFont(archPath, resolvedRoot, folderPosterCache);
                         const extracted = await extractFontArchiveWithMedia(archPath, tempDir);
-                        let mergedThumbs = [...(pkgMatch.thumbnails || [])];
+                        let mergedThumbs = [
+                            ...((tgArchHit?.thumbnails) || (tgArchHit?.posterPath ? [tgArchHit.posterPath] : [])),
+                            ...(pkgMatch.thumbnails || []),
+                        ];
                         const sourceMap = { ...(pkgMatch.sourceMap || {}) };
                         if (extracted.images && extracted.images.length > 0) {
                             extracted.images.slice(0, 8).forEach((imgP, imgIdx) => {
@@ -346,7 +408,7 @@ async function syncWatchedFolder(folderPath, opts = {}) {
                         if (extracted.fonts.length > 0) {
                             const tasks = extracted.fonts.map((fPath, fi) => ({
                                 srcPath: fPath,
-                                caption: pkgMatch.packageName || "",
+                                caption: tgArchHit?.caption || pkgMatch.packageName || "",
                                 taskIndex: fi,
                             }));
                             await runFontImportWorkerPool(tasks, {
@@ -356,13 +418,16 @@ async function syncWatchedFolder(folderPath, opts = {}) {
                                     for (const r of results) {
                                         if (!r.ok || !r.parsed) continue;
                                         const meta = {
-                                            caption: pkgMatch.packageName || "",
+                                            caption: tgArchHit?.caption || pkgMatch.packageName || "",
                                             posterPath: mergedThumbs[0] || "",
                                             thumbnails: mergedThumbs,
                                             posterSources: sourceMap,
                                             watchedRoot: resolvedRoot,
                                             linkInPlace: false,
-                                            source: "local",
+                                            channel: tgArchHit?.channel || "",
+                                            messageId: tgArchHit?.messageId || null,
+                                            messageDate: tgArchHit?.isoDate || null,
+                                            source: tgArchHit?.kind || "local",
                                             sourceArchiveName: path.basename(archPath),
                                         };
                                         if (applyParsedFontToDb(db, r.parsed, meta, ctx, nowIso)) {
@@ -373,6 +438,22 @@ async function syncWatchedFolder(folderPath, opts = {}) {
                             });
                         }
                     } catch {}
+                }
+            }
+
+            // 5b. Backfill Telegram Export photos for already-indexed families under this watched folder
+            if (tgIndex && (needsTelegramBackfill || addedOrChangedImages.length > 0)) {
+                for (const fam of db.families) {
+                    const belongsHere = (fam.faces || []).some((fc) => {
+                        const sp = fc.sourcePath || fc.file_path || "";
+                        return (sp && isUnderOrEqual(sp, resolvedRoot)) || (fc.watchedRoot && path.resolve(fc.watchedRoot).toLowerCase() === normKey);
+                    });
+                    if (!belongsHere) continue;
+                    const prevCount = (fam.thumbnails || []).filter((tp) => !String(tp).includes("web_thumbnails")).length;
+                    if (matchSingleFamilyLocalPhotos(fam, tgIndex, [resolvedRoot, ...tgExportDirs], folderPosterCache, { replaceAutoWeb: true })) {
+                        const nextCount = (fam.thumbnails || []).filter((tp) => !String(tp).includes("web_thumbnails")).length;
+                        if (nextCount > prevCount) addedPhotosCount += (nextCount - prevCount);
+                    }
                 }
             }
 
@@ -444,6 +525,7 @@ async function syncWatchedFolder(folderPath, opts = {}) {
         // Persist updated stat snapshot & folder lastSyncedAt
         snapshots.folders[normKey] = {
             files: currFiles,
+            telegramExportMatched: tgExportDirs.length > 0,
             updatedAt: new Date().toISOString(),
         };
         saveWatchSnapshots(snapshots);
