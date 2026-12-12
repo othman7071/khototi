@@ -298,17 +298,13 @@ async function runFontImportWorkerPool(tasks, { fontsDir = "", copyFiles = true,
         for (const t of tasks) {
             try {
                 const parsed = parseFontFile(t.srcPath);
-                if (
-                    detectIconOrSymbolPack({
-                        familyName: parsed.family,
-                        caption: t.caption || "",
-                        script: parsed.script,
-                        puaCount: parsed.capabilities?.puaCount || 0,
-                        enLetterCount: parsed.capabilities?.enLetterCount || 0,
-                    })
-                ) {
-                    continue;
-                }
+                parsed.isIconFont = detectIconOrSymbolPack({
+                    familyName: parsed.family,
+                    caption: t.caption || "",
+                    script: parsed.script,
+                    puaCount: parsed.capabilities?.puaCount || 0,
+                    enLetterCount: parsed.capabilities?.enLetterCount || 0,
+                });
                 if (copyFiles && fontsDir) {
                     const famDir = path.join(fontsDir, slugify(parsed.family));
                     paths.ensureDir(famDir);
@@ -349,30 +345,27 @@ async function runFontImportWorkerPool(tasks, { fontsDir = "", copyFiles = true,
             for (const t of remTasks) {
                 try {
                     const parsed = parseFontFile(t.srcPath);
-                    if (
-                        !detectIconOrSymbolPack({
-                            familyName: parsed.family,
-                            caption: t.caption || "",
-                            script: parsed.script,
-                            puaCount: parsed.capabilities?.puaCount || 0,
-                            enLetterCount: parsed.capabilities?.enLetterCount || 0,
-                        })
-                    ) {
-                        if (copyFiles && fontsDir) {
-                            const famDir = path.join(fontsDir, slugify(parsed.family));
-                            paths.ensureDir(famDir);
-                            const cleanName = path.basename(t.srcPath).replace(/[<>:"/\\|?*]/g, "_");
-                            const destPath = path.join(famDir, cleanName);
-                            if (!fs.existsSync(destPath)) fs.copyFileSync(t.srcPath, destPath);
-                            parsed.installedPath = destPath;
-                        } else {
-                            parsed.installedPath = t.srcPath;
-                        }
-                        parsed.sourceFileName = path.basename(t.srcPath);
-                        const okItem = { ok: true, parsed, taskIndex: t.taskIndex };
-                        allResults.push(okItem);
-                        if (onBatchDone) onBatchDone([okItem]);
+                    parsed.isIconFont = detectIconOrSymbolPack({
+                        familyName: parsed.family,
+                        caption: t.caption || "",
+                        script: parsed.script,
+                        puaCount: parsed.capabilities?.puaCount || 0,
+                        enLetterCount: parsed.capabilities?.enLetterCount || 0,
+                    });
+                    if (copyFiles && fontsDir) {
+                        const famDir = path.join(fontsDir, slugify(parsed.family));
+                        paths.ensureDir(famDir);
+                        const cleanName = path.basename(t.srcPath).replace(/[<>:"/\\|?*]/g, "_");
+                        const destPath = path.join(famDir, cleanName);
+                        if (!fs.existsSync(destPath)) fs.copyFileSync(t.srcPath, destPath);
+                        parsed.installedPath = destPath;
+                    } else {
+                        parsed.installedPath = t.srcPath;
                     }
+                    parsed.sourceFileName = path.basename(t.srcPath);
+                    const okItem = { ok: true, parsed, taskIndex: t.taskIndex };
+                    allResults.push(okItem);
+                    if (onBatchDone) onBatchDone([okItem]);
                 } catch {}
             }
         };
@@ -522,36 +515,22 @@ function deduplicatePackPosters(db) {
     return deduplicatedCount;
 }
 
-function purgeIconPacksFromDb(db) {
-    const kept = [];
-    const removed = [];
-
-    for (const fam of db.families) {
-        const isIcon = detectIconOrSymbolPack({
-            familyName: fam.family,
-            caption: fam.caption || "",
-            script: fam.script,
-            puaCount: fam.capabilities?.puaCount || 0,
-            enLetterCount: fam.capabilities?.enLetterCount || 0,
-        });
-        if (isIcon) {
-            removed.push(fam.family);
-            // Clean up extracted font files in VAULT_FONTS_DIR for removed icon pack
-            const fontsDir = paths.VAULT_FONTS_DIR;
-            for (const fc of fam.faces || []) {
-                try {
-                    if (fc.file_path && fc.file_path.startsWith(fontsDir) && fs.existsSync(fc.file_path)) {
-                        fs.unlinkSync(fc.file_path);
-                    }
-                } catch {}
-            }
-        } else {
-            kept.push(fam);
-        }
+function categorizeIconFontsInDb(db) {
+    const categorized = [];
+    for (const fam of db.families || []) {
+        const isIcon = Boolean(
+            detectIconOrSymbolPack({
+                familyName: fam.family,
+                caption: fam.caption || "",
+                script: fam.script,
+                puaCount: fam.capabilities?.puaCount || 0,
+                enLetterCount: fam.capabilities?.enLetterCount || 0,
+            })
+        );
+        fam.isIconFont = isIcon;
+        if (isIcon) categorized.push(fam.family);
     }
-
-    db.families = kept;
-    return removed;
+    return categorized;
 }
 
 function normExactFamilyKey(name) {
@@ -749,23 +728,16 @@ function applyParsedFontToDb(db, item, meta = {}, ctx = null, nowIso = new Date(
     const famKey = normExactFamilyKey(item.family);
     if (!famKey) return null;
 
-    if (
-        detectIconOrSymbolPack({
-            familyName: item.family,
-            caption: meta.caption || "",
-            script: item.script,
-            puaCount: item.capabilities?.puaCount || 0,
-            enLetterCount: item.capabilities?.enLetterCount || 0,
-        })
-    ) {
-        try {
-            const fontsDir = paths.VAULT_FONTS_DIR;
-            if (item.installedPath && item.installedPath.startsWith(fontsDir) && fs.existsSync(item.installedPath)) {
-                fs.unlinkSync(item.installedPath);
-            }
-        } catch {}
-        return null;
-    }
+    const isIconFont = Boolean(
+        item.isIconFont ||
+            detectIconOrSymbolPack({
+                familyName: item.family,
+                caption: meta.caption || "",
+                script: item.script,
+                puaCount: item.capabilities?.puaCount || 0,
+                enLetterCount: item.capabilities?.enLetterCount || 0,
+            })
+    );
 
     let famDoc = ctx
         ? ctx.famByKey.get(famKey)
@@ -808,6 +780,7 @@ function applyParsedFontToDb(db, item, meta = {}, ctx = null, nowIso = new Date(
             family: item.family,
             postscript: item.postscript,
             script: item.script,
+            isIconFont,
             supports_arabic: item.supports_arabic,
             supports_latin: item.supports_latin,
             weightClass: item.weightClass || 400,
@@ -853,6 +826,8 @@ function applyParsedFontToDb(db, item, meta = {}, ctx = null, nowIso = new Date(
         }
         famDoc.faces.sort((a, b) => (a.weightClass || 400) - (b.weightClass || 400));
 
+        if (isIconFont) famDoc.isIconFont = true;
+        else if (typeof famDoc.isIconFont !== "boolean") famDoc.isIconFont = false;
         if (item.supports_arabic) famDoc.supports_arabic = true;
         if (item.supports_latin) famDoc.supports_latin = true;
         famDoc.script = famDoc.supports_arabic && famDoc.supports_latin
@@ -1472,7 +1447,7 @@ async function rescanAndMatchPhotos(extraDirs = [], onProgress = null) {
         }
     }
 
-    const removedIcons = purgeIconPacksFromDb(db);
+    const categorizedIcons = categorizeIconFontsInDb(db);
     const dedupFonts = deduplicateVaultFonts(db);
     const deduplicatedCount = deduplicatePackPosters(db);
     saveVaultDb(db);
@@ -1483,8 +1458,8 @@ async function rescanAndMatchPhotos(extraDirs = [], onProgress = null) {
         deduplicatedCount,
         removedDuplicateFaces: dedupFonts.removedFacesCount,
         removedDuplicateFamilies: dedupFonts.removedFamiliesCount,
-        removedIconsCount: removedIcons.length,
-        removedIcons,
+        removedIconsCount: 0,
+        categorizedIconsCount: categorizedIcons.length,
         extractedNewArchiveFonts,
         scannedDirs: dirs,
         families: db.families,
@@ -1536,15 +1511,16 @@ function reanalyzeLibraryOpenType() {
         fam.visualAnalyzed = false;
         recomputeFamilySummaryMetrics(fam);
     }
-    const removedIcons = purgeIconPacksFromDb(db);
+    const categorizedIcons = categorizeIconFontsInDb(db);
     const dedupFonts = deduplicateVaultFonts(db);
     const deduplicatedCount = deduplicatePackPosters(db);
+    db.iconsCategorizedAt = new Date().toISOString();
     saveVaultDb(db);
     return {
         ok: true,
         updated,
-        removedIconsCount: removedIcons.length,
-        removedIcons,
+        removedIconsCount: 0,
+        categorizedIconsCount: categorizedIcons.length,
         removedDuplicateFaces: dedupFonts.removedFacesCount,
         removedDuplicateFamilies: dedupFonts.removedFamiliesCount,
         deduplicatedCount,
@@ -1773,21 +1749,20 @@ function scanSystemArabicFonts(onProgress = null) {
 
         try {
             const parsed = parseFontFile(item.filePath);
-            if (!parsed.supports_arabic && !parsed.supports_latin) {
+            if (!parsed.supports_arabic && !parsed.supports_latin && !parsed.isIconFont) {
                 skippedNonArabic++;
                 continue;
             }
-            if (
-                detectIconOrSymbolPack({
-                    familyName: parsed.family,
-                    caption: "",
-                    script: parsed.script,
-                    puaCount: parsed.capabilities?.puaCount || 0,
-                    enLetterCount: parsed.capabilities?.enLetterCount || 0,
-                })
-            ) {
-                continue;
-            }
+            parsed.isIconFont = Boolean(
+                parsed.isIconFont ||
+                    detectIconOrSymbolPack({
+                        familyName: parsed.family,
+                        caption: "",
+                        script: parsed.script,
+                        puaCount: parsed.capabilities?.puaCount || 0,
+                        enLetterCount: parsed.capabilities?.enLetterCount || 0,
+                    })
+            );
 
             const existingFamByHash = existingByHash.get(parsed.fileHash);
             if (existingFamByHash) {
@@ -1812,6 +1787,8 @@ function scanSystemArabicFonts(onProgress = null) {
 
     db.systemScannedAt = new Date().toISOString();
     db.systemAllScriptsScannedAt = db.systemScannedAt;
+    db.iconsCategorizedAt = db.systemScannedAt;
+    categorizeIconFontsInDb(db);
     if (markedExisting > 0 || newItems.length === 0) {
         saveVaultDb(db);
     }

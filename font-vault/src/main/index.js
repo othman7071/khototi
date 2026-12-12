@@ -139,7 +139,7 @@ function createWindow(forceShow = null) {
         show: false,
         backgroundColor: cfg.lightTheme ? "#FFFFFF" : "#121214",
         icon: iconPath || undefined,
-        title: "Arabic Font Vault v6.1 — Adobe Fonts & MyFonts Specimen Browser",
+        title: "Arabic Font Vault v6.2 — Adobe Fonts & MyFonts Specimen Browser",
         autoHideMenuBar: true,
         webPreferences: {
             preload: path.join(__dirname, "preload.js"),
@@ -251,7 +251,18 @@ function createWindow(forceShow = null) {
                             const kuficActiveBg = getComputedStyle(kuficCard).backgroundColor;
                             const kuficActiveColor = getComputedStyle(kuficCard).color;
                             const bootThemeAttr = document.documentElement.getAttribute("data-theme");
-                            const resetVisible = !document.getElementById("btn-sidebar-reset").classList.contains("hidden");
+                            // Check dedicated Icon Fonts category vs normal filtration in Grid View
+                            document.getElementById("btn-view-grid").click();
+                            const iconScopeBtn = document.querySelector('.nav-filter[data-scope="icons"]');
+                            const iconCountBadge = Number(document.getElementById("count-icons")?.textContent || "0");
+                            const allCountBeforeIcons = Number(document.getElementById("count-all")?.textContent || "0");
+                            iconScopeBtn.click();
+                            const iconScopeVisibleCards = document.querySelectorAll(".font-card").length;
+                            const iconFirstSampleText = document.querySelector(".font-card .card-specimen-sample")?.textContent || "";
+                            const iconResetVisible = !document.getElementById("btn-sidebar-reset").classList.contains("hidden");
+                            document.getElementById("btn-sidebar-reset").click();
+                            const allScopeAfterReset = Number(document.getElementById("count-all")?.textContent || "0");
+                            document.getElementById("btn-view-tester").click();
 
                             // Verify ALL Arabic style cards render monochrome connected calligraphy (zero colored / broken glyphs)
                             const styleCardAudit = await Promise.all(
@@ -301,6 +312,7 @@ function createWindow(forceShow = null) {
                             const brokenOrColoredCards = arabicCardsReport.filter(
                                 (r) => r.coloredPixels > 0 || r.connectedRatio > 0.88 || r.boxH < 10 || r.ink < 50
                             );
+                            const resetVisible = !document.getElementById("btn-sidebar-reset").classList.contains("hidden");
                             document.getElementById("btn-sidebar-reset").click();
                             const allCountBeforeHide = Number(document.getElementById("count-all")?.textContent || "0");
                             const hideChk = document.getElementById("chk-hide-win-defaults");
@@ -348,6 +360,13 @@ function createWindow(forceShow = null) {
                                 onlySystemVisible,
                                 thumbRemoveBtnsDev,
                                 installedScopeLabel,
+                                iconScopeButtonExists: Boolean(iconScopeBtn),
+                                iconCountBadge,
+                                iconScopeVisibleCards,
+                                iconFirstSampleText,
+                                iconResetVisible,
+                                allCountBeforeIcons,
+                                allScopeAfterReset,
                                 sidebarWidth,
                                 accordionsOpen,
                                 accordionsTotal,
@@ -410,9 +429,9 @@ app.whenReady().then(async () => {
                         emitToRenderer("vault-updated-batch", { dedup: dedupRes });
                     }
                 }
-                if (!db.systemScannedAt || !db.systemAllScriptsScannedAt) {
+                if (!db.systemScannedAt || !db.systemAllScriptsScannedAt || !db.iconsCategorizedAt) {
                     const sysRes = scanSystemArabicFonts();
-                    if (sysRes && (sysRes.newFamiliesCount > 0 || sysRes.markedExisting > 0)) {
+                    if (sysRes && (sysRes.newFamiliesCount > 0 || sysRes.markedExisting > 0 || db.families.some((f) => f.isIconFont))) {
                         emitToRenderer("vault-updated-batch", { systemScan: sysRes });
                     }
                 }

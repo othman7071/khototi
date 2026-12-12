@@ -145,6 +145,7 @@
     const countActivatedEl = $("count-activated");
     const countSystemEl = $("count-system");
     const countRecentEl = $("count-recent");
+    const countIconsEl = $("count-icons");
 
     const weightMinSlider = $("weight-min-slider");
     const weightMaxSlider = $("weight-max-slider");
@@ -416,8 +417,23 @@
         return Boolean(rec && rec.activePostscripts && rec.activePostscripts.includes(ps));
     }
 
+    function isIconOrSymbolFont(fam) {
+        return Boolean(fam && (fam.isIconFont || fam.script === "SYM"));
+    }
+
     function getSampleForFont(fam, userText) {
         const trimmed = (userText || "").trim();
+        if (isIconOrSymbolFont(fam)) {
+            const symList = fam.glyphSample?.sym;
+            if (Array.isArray(symList) && symList.length > 0) {
+                return symList.slice(0, 14).join(" ");
+            }
+            const enList = fam.glyphSample?.en;
+            if (Array.isArray(enList) && enList.length > 0) {
+                return enList.slice(0, 18).join(" ");
+            }
+            return "★ ♥ ● ▲ ■ A B C D E a b c 1 2 3";
+        }
         if (!trimmed) {
             return fam.supports_arabic ? DEFAULT_AR_SAMPLE : DEFAULT_EN_SAMPLE;
         }
@@ -461,10 +477,17 @@
         const q = state.searchQuery.trim().toLowerCase();
 
         const list = state.families.filter((fam) => {
-            if (state.hideSystemDefaultFonts && isSystemDefaultFont(fam)) return false;
-            if (state.scope === "activated" && !isFamilyActivated(fam)) return false;
-            if (state.scope === "system" && !fam.isSystemInstalled) return false;
-            if (state.scope === "recent" && fam.source === "local" && !fam.messageId) return false;
+            const isIcon = isIconOrSymbolFont(fam);
+            if (state.scope === "icons") {
+                if (!isIcon) return false;
+            } else {
+                // Exclude icon/symbol fonts completely from all normal scopes & filtration
+                if (isIcon) return false;
+                if (state.hideSystemDefaultFonts && isSystemDefaultFont(fam)) return false;
+                if (state.scope === "activated" && !isFamilyActivated(fam)) return false;
+                if (state.scope === "system" && !fam.isSystemInstalled) return false;
+                if (state.scope === "recent" && fam.source === "local" && !fam.messageId) return false;
+            }
 
             if (state.scriptFilter !== "ALL" && fam.script !== state.scriptFilter) return false;
 
@@ -731,11 +754,13 @@
         }
         if (state.scope !== "all") {
             const scopeLabel =
-                state.scope === "activated"
-                    ? "Active in Adobe"
-                    : state.scope === "system"
-                        ? "Installed Fonts"
-                        : "Recently Added";
+                state.scope === "icons"
+                    ? "Icon Fonts"
+                    : state.scope === "activated"
+                        ? "Active in Adobe"
+                        : state.scope === "system"
+                            ? "Installed Fonts"
+                            : "Recently Added";
             chips.push({ label: scopeLabel, clear: () => { state.scope = "all"; document.querySelectorAll(".nav-filter").forEach((b) => b.classList.toggle("active", b.dataset.scope === "all")); } });
         }
         if (state.scriptFilter !== "ALL") {
@@ -794,13 +819,16 @@
     }
 
     function updateCounters() {
+        const normalFamilies = state.families.filter((f) => !isIconOrSymbolFont(f));
+        const iconFamilies = state.families.filter((f) => isIconOrSymbolFont(f));
         const visiblePool = state.hideSystemDefaultFonts
-            ? state.families.filter((f) => !isSystemDefaultFont(f))
-            : state.families;
+            ? normalFamilies.filter((f) => !isSystemDefaultFont(f))
+            : normalFamilies;
         countAllEl.textContent = String(visiblePool.length);
         countActivatedEl.textContent = String(visiblePool.filter(isFamilyActivated).length);
         countSystemEl.textContent = String(visiblePool.filter((f) => Boolean(f.isSystemInstalled)).length);
         countRecentEl.textContent = String(visiblePool.filter((f) => f.source !== "local" || f.messageId).length);
+        if (countIconsEl) countIconsEl.textContent = String(iconFamilies.length);
 
         const totalMasterCount = Object.keys(state.activationMap).length;
         adobeActiveCount.textContent = `${totalMasterCount} Active in Adobe`;
@@ -1033,7 +1061,8 @@
         const wCount = fam.faces?.length || 1;
         const subMeta = document.createElement("div");
         subMeta.className = "card-sub-meta";
-        subMeta.textContent = `${styleBadge ? `${styleBadge} · ` : ""}${wCount} ${wCount === 1 ? "style" : "styles"} · ${fam.script || "AR"}${fam.isSystemInstalled ? " · Installed" : ""}`;
+        const scriptLabel = isIconOrSymbolFont(fam) ? "ICON" : (fam.script || "AR");
+        subMeta.textContent = `${styleBadge ? `${styleBadge} · ` : ""}${wCount} ${wCount === 1 ? "style" : "styles"} · ${scriptLabel}${fam.isSystemInstalled ? " · Installed" : ""}`;
 
         metaCol.appendChild(famName);
         metaCol.appendChild(subMeta);
@@ -1088,7 +1117,8 @@
         const metaLine = document.createElement("div");
         metaLine.className = "tester-meta-line";
         const wCount = fam.faces?.length || 1;
-        metaLine.innerHTML = `<span class="tester-family"></span>${styleBadge ? `<span class="tester-face-badge"></span>` : ""}<span>${wCount} ${wCount === 1 ? "style" : "styles"}</span><span>${fam.script || "AR"}</span>${fam.isSystemInstalled ? "<span>Installed</span>" : ""}`;
+        const scriptLabel = isIconOrSymbolFont(fam) ? "ICON" : (fam.script || "AR");
+        metaLine.innerHTML = `<span class="tester-family"></span>${styleBadge ? `<span class="tester-face-badge"></span>` : ""}<span>${wCount} ${wCount === 1 ? "style" : "styles"}</span><span>${scriptLabel}</span>${fam.isSystemInstalled ? "<span>Installed</span>" : ""}`;
         metaLine.querySelector(".tester-family").textContent = fam.family;
         if (styleBadge) metaLine.querySelector(".tester-face-badge").textContent = styleBadge;
 
@@ -1226,7 +1256,7 @@
         detailDrawer.classList.remove("hidden");
 
         drawerFamilyName.textContent = fam.family;
-        drawerScriptBadge.textContent = fam.script || "AR";
+        drawerScriptBadge.textContent = isIconOrSymbolFont(fam) ? "ICON" : (fam.script || "AR");
         const wCount = fam.faces?.length || 1;
         drawerWeightsBadge.textContent = `${wCount} ${wCount === 1 ? "Style" : "Styles"}`;
 
@@ -1359,7 +1389,11 @@
         const primary = getPrimaryFace(fam);
         const primaryAlias = ensureFontFaceLoaded(primary, fam.family);
         drawerGlyphsEl.innerHTML = "";
-        const glyphs = [...(fam.glyphSample?.ar || []), ...(fam.glyphSample?.en || []).slice(0, 36)];
+        const glyphs = [
+            ...(fam.glyphSample?.sym || []),
+            ...(fam.glyphSample?.ar || []),
+            ...(fam.glyphSample?.en || []).slice(0, 36),
+        ];
         const fallbackGlyphs = glyphs.length > 0 ? glyphs : "أبتثجحخدذرزسشصضطظعغفقكلمنهوي٠١٢٣٤٥٦٧٨٩ABCabc123".split("");
 
         for (const ch of fallbackGlyphs) {
@@ -1613,7 +1647,7 @@
     function applyUpdateStatusUI(info) {
         if (!settingsUpdateStatus) return;
         if (!info) {
-            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v6.1.0).";
+            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v6.2.0).";
             if (btnInstallUpdate) btnInstallUpdate.classList.add("hidden");
             return;
         }
@@ -1945,7 +1979,7 @@
         if (res && !res.canceled && res.ok) {
             state.families = res.families || state.families;
             renderMainViewport();
-            showToast(`Matched ${res.matchedCount} posters · ${res.removedIconsCount || 0} icon packs removed ✓`, "success");
+            showToast(`Matched ${res.matchedCount} posters · ${res.categorizedIconsCount || 0} icon fonts categorized ✓`, "success");
         }
     }
     btnRescanPhotos.addEventListener("click", () => runRescanPhotos(false));
@@ -2040,9 +2074,13 @@
 
     document.querySelectorAll(".nav-filter").forEach((btn) => {
         btn.addEventListener("click", () => {
+            const nextScope = btn.dataset.scope;
+            if (nextScope === "icons") {
+                resetAttributeFilters();
+            }
             document.querySelectorAll(".nav-filter").forEach((b) => b.classList.remove("active"));
             btn.classList.add("active");
-            state.scope = btn.dataset.scope;
+            state.scope = nextScope;
             renderMainViewport();
         });
     });
@@ -2152,8 +2190,7 @@
     capBilingualEl.addEventListener("change", () => { state.capBilingual = capBilingualEl.checked; renderMainViewport(); });
     capActivatedEl.addEventListener("change", () => { state.capActivated = capActivatedEl.checked; renderMainViewport(); });
 
-    btnClearAllFilters.addEventListener("click", () => {
-        state.scope = "all";
+    function resetAttributeFilters() {
         state.scriptFilter = "ALL";
         state.weightMin = 100;
         state.weightMax = 900;
@@ -2170,14 +2207,19 @@
         state.capIndic = false;
         state.capBilingual = false;
         state.capActivated = false;
-        state.searchQuery = "";
-        globalSearchEl.value = "";
-        btnClearSearch.classList.add("hidden");
         [capItalicEl, capMonoEl, capCyrillicEl, capVariableEl, capTashkeelEl, capIndicEl, capBilingualEl, capActivatedEl].forEach((c) => { c.checked = false; });
-        document.querySelectorAll(".nav-filter").forEach((b) => b.classList.toggle("active", b.dataset.scope === "all"));
         document.querySelectorAll(".chip-filter").forEach((b) => b.classList.toggle("active", b.dataset.script === "ALL"));
         document.querySelectorAll(".style-chip").forEach((b) => b.classList.remove("active"));
         updateDualRangeUI();
+    }
+
+    btnClearAllFilters.addEventListener("click", () => {
+        state.scope = "all";
+        resetAttributeFilters();
+        state.searchQuery = "";
+        globalSearchEl.value = "";
+        btnClearSearch.classList.add("hidden");
+        document.querySelectorAll(".nav-filter").forEach((b) => b.classList.toggle("active", b.dataset.scope === "all"));
         renderMainViewport();
     });
 

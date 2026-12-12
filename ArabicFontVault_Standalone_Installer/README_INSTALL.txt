@@ -1,4 +1,4 @@
-ARABIC FONT VAULT v6.1 + ADOBE PLUGIN — STANDALONE INSTALLER BUNDLE
+ARABIC FONT VAULT v6.2 + ADOBE PLUGIN — STANDALONE INSTALLER BUNDLE
 =======================================================================
 
 Contents:
@@ -7,7 +7,7 @@ Contents:
    installs the Arabic Font Vault Windows Desktop application.
    (Optional silent mode: Install_All.bat --silent)
 
-2. Software_Installer\Arabic Font Vault Setup 6.1.0.exe
+2. Software_Installer\Arabic Font Vault Setup 6.2.0.exe
    Official Windows x64 Desktop Application installer.
    - Runs in background in the Windows System Tray when closed.
    - Auto-launches quietly in background whenever the Adobe plugin opens.

@@ -26,18 +26,13 @@ parentPort.on("message", (msg) => {
     for (const task of tasks) {
         try {
             const parsed = parseFontFile(task.srcPath);
-            if (
-                detectIconOrSymbolPack({
-                    familyName: parsed.family,
-                    caption: task.caption || "",
-                    script: parsed.script,
-                    puaCount: parsed.capabilities?.puaCount || 0,
-                    enLetterCount: parsed.capabilities?.enLetterCount || 0,
-                })
-            ) {
-                results.push({ ok: false, skippedIcon: true, taskIndex: task.taskIndex });
-                continue;
-            }
+            parsed.isIconFont = detectIconOrSymbolPack({
+                familyName: parsed.family,
+                caption: task.caption || "",
+                script: parsed.script,
+                puaCount: parsed.capabilities?.puaCount || 0,
+                enLetterCount: parsed.capabilities?.enLetterCount || 0,
+            });
 
             if (copyFiles && fontsDir) {
                 const famDir = path.join(fontsDir, slugify(parsed.family));

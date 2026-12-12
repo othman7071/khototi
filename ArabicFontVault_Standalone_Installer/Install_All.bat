@@ -6,7 +6,7 @@ set "ROOT=%~dp0"
 if "%ROOT:~-1%"=="\" set "ROOT=%ROOT:~0,-1%"
 
 echo ========================================================
-echo   Arabic Font Vault v6.1 + Favorite Fonts Sync Plugin
+echo   Arabic Font Vault v6.2 + Favorite Fonts Sync Plugin
 echo   Complete Standalone Windows Installer
 echo ========================================================
 echo.
@@ -15,8 +15,8 @@ echo [Step 1/2] Installing Adobe CEP Plugin (Photoshop / Illustrator / After Eff
 call "%ROOT%\Plugin_Installer\Install_Adobe_Plugin.bat" --no-pause
 echo.
 
-echo [Step 2/2] Running Arabic Font Vault v6.1 Setup...
-set "APP_EXE=%ROOT%\Software_Installer\Arabic Font Vault Setup 6.1.0.exe"
+echo [Step 2/2] Running Arabic Font Vault v6.2 Setup...
+set "APP_EXE=%ROOT%\Software_Installer\Arabic Font Vault Setup 6.2.0.exe"
 if not exist "%APP_EXE%" (
     echo ERROR: Missing "%APP_EXE%"
     pause

@@ -196,19 +196,24 @@ function detectScriptSupport(font) {
 
 function detectIconOrSymbolPack({ familyName = "", caption = "", script = "EN", puaCount = 0, enLetterCount = 0 }) {
     if (script === "SYM") return true;
-    if (script === "AR" || script === "AR/EN") return false;
-
-    // PUA-heavy icon fonts (FontAwesome, Material Icons, IcoMoon, RemixIcon, etc.)
-    if (puaCount >= 15 && enLetterCount < 20) return true;
 
     const fam = String(familyName || "");
     const cap = String(caption || "");
 
-    const iconNameRx = /\b(icons?|icon\s*pack|doodle|dingbat|symbols?|mdl2\s*assets|fluent\s*icons|emoji|wingdings|webdings|marlett|swashes?|ornaments?|extras|badges|hearts|leaves|wedding\s*ring|fontawesome|icomoon|material\s*icons|feather|bootstrap\s*icons|ionicons|boxicons|remixicon)\b/i;
-    if (iconNameRx.test(fam)) return true;
-
+    const strictIconNameRx = /\b(icons?|icon\s*pack|doodle|dingbats?|symbols?|mdl2\s*assets|fluent\s*icons|emoji|wingdings|webdings|marlett|ornaments?|fontawesome|icomoon|material\s*icons|feather|bootstrap\s*icons|ionicons|boxicons|remixicon|phosphor|lucide|heroicons|tabler|octicons|typicons|weather\s*icons)\b/i;
     const iconCaptionRx = /#رموز_اشكال|#خط_اشكال|الايقونات|أيقونات|ايقونات|الرموز تظهر بالاحرف|الاشكال تظهر بالاحرف|الأشكال تظهر بالاحرف|رموز تسطير|رموز أغصان|رموز لزخرفة|اشكال قلوب|اشكال خواتم|اشكال لمناسباتكم/i;
-    if (iconCaptionRx.test(cap)) return true;
+
+    // Preserve legitimate Arabic & bilingual calligraphy fonts that happen to include swash alternates
+    if (script === "AR" || script === "AR/EN") {
+        if (strictIconNameRx.test(fam) && puaCount >= 12) return true;
+        return false;
+    }
+
+    // PUA-heavy icon/symbol fonts (FontAwesome, Material Icons, IcoMoon, Segoe MDL2 Assets, etc.)
+    if (puaCount >= 12 && enLetterCount < 20) return true;
+
+    if (strictIconNameRx.test(fam)) return true;
+    if (iconCaptionRx.test(cap) && (enLetterCount < 20 || puaCount >= 8)) return true;
 
     return false;
 }
@@ -344,7 +349,25 @@ function extractSupportedGlyphSample(font) {
         } catch {}
     }
 
-    return { ar: supportedAr, en: supportedEn };
+    const supportedSym = [];
+    if (supportedAr.length < 10 && supportedEn.length < 20 && font.glyphs) {
+        for (let cp = 0xe000; cp <= 0xf8ff && supportedSym.length < 36; cp++) {
+            try {
+                const ch = String.fromCodePoint(cp);
+                if (font.charToGlyphIndex(ch) > 0) supportedSym.push(ch);
+            } catch {}
+        }
+        if (supportedSym.length < 12) {
+            for (let cp = 0xf020; cp <= 0xf0ff && supportedSym.length < 36; cp++) {
+                try {
+                    const ch = String.fromCodePoint(cp);
+                    if (font.charToGlyphIndex(ch) > 0 && !supportedSym.includes(ch)) supportedSym.push(ch);
+                } catch {}
+            }
+        }
+    }
+
+    return { ar: supportedAr, en: supportedEn, sym: supportedSym };
 }
 
 const ARABIC_ONLY_STYLE_IDS = new Set(["kufic", "naskh", "ruqaa", "diwani", "thuluth"]);
@@ -409,6 +432,13 @@ function parseFontFile(filePath) {
     const latinClasses = script === "EN" || script === "AR/EN"
         ? classifyLatinStyle(font, familyRaw, styleRaw, capabilities)
         : [];
+    const isIconFont = detectIconOrSymbolPack({
+        familyName: familyRaw,
+        caption: "",
+        script,
+        puaCount: capabilities.puaCount || 0,
+        enLetterCount: capabilities.enLetterCount || 0,
+    });
     const glyphSample = extractSupportedGlyphSample(font);
 
     return {
@@ -420,6 +450,7 @@ function parseFontFile(filePath) {
         contrast: panoseContrast || "medium",
         capabilities,
         latinClasses,
+        isIconFont,
         script,
         supports_arabic: script === "AR" || script === "AR/EN",
         supports_latin: script === "EN" || script === "AR/EN",
