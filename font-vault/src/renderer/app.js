@@ -1613,7 +1613,7 @@
     function applyUpdateStatusUI(info) {
         if (!settingsUpdateStatus) return;
         if (!info) {
-            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v6.0.0).";
+            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v6.1.0).";
             if (btnInstallUpdate) btnInstallUpdate.classList.add("hidden");
             return;
         }

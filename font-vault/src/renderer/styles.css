@@ -645,9 +645,13 @@ body.light-theme .mf-accordion {
 }
 .mf-acc-title {
     font-size: 13.5px;
-    font-weight: 700;
-    color: var(--text-main);
+    font-weight: 600;
+    color: #F3F4F6;
     letter-spacing: -0.1px;
+}
+:root[data-theme="light"] .mf-acc-title,
+body.light-theme .mf-acc-title {
+    color: #1F2328;
 }
 .mf-info-icon {
     width: 15px;
@@ -684,7 +688,7 @@ body.light-theme .mf-info-icon {
     padding-top: 12px;
 }
 
-/* 2-Column Visual Specimen Style Cards (60px tall, 20px crisp Arabic text, monochrome) */
+/* 2-Column Visual Specimen Style Cards (Borderless #F6F8FA pills, soft #59636E slate text) */
 .specimen-card-grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
@@ -698,9 +702,9 @@ body.light-theme .mf-info-icon {
     height: 60px;
     padding: 8px 10px;
     border-radius: 7px;
-    border: 1px solid #27272A;
-    background: #1F1F23;
-    color: #F4F5F7;
+    border: 1px solid transparent;
+    background: #1E1E22;
+    color: #9CA3AF;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -718,35 +722,37 @@ body.light-theme .mf-info-icon {
 :root[data-theme="light"] .specimen-style-card,
 body.light-theme .specimen-mini-card,
 body.light-theme .specimen-style-card {
-    background: #FFFFFF;
-    border: 1px solid #E5E7EB;
-    color: #111827;
+    background: #F6F8FA;
+    border: 1px solid transparent;
+    color: #59636E;
 }
 .specimen-mini-card:hover,
 .specimen-style-card:hover {
-    background: #27272A;
-    border-color: #52525B;
+    background: #25252B;
+    border-color: transparent;
+    color: #E5E7EB;
 }
 :root[data-theme="light"] .specimen-mini-card:hover,
 :root[data-theme="light"] .specimen-style-card:hover,
 body.light-theme .specimen-mini-card:hover,
 body.light-theme .specimen-style-card:hover {
-    background: #F8F9FA;
-    border-color: #D1D5DB;
+    background: #EEF1F4;
+    border-color: transparent;
+    color: #24292F;
 }
 .specimen-mini-card.active,
 .specimen-style-card.active {
-    border: 1.5px solid #F4F5F7;
-    background: #27272A;
-    color: #F4F5F7;
+    border: 1.5px solid #9CA3AF;
+    background: #27272C;
+    color: #F9FAFB;
 }
 :root[data-theme="light"] .specimen-mini-card.active,
 :root[data-theme="light"] .specimen-style-card.active,
 body.light-theme .specimen-mini-card.active,
 body.light-theme .specimen-style-card.active {
-    border: 1.5px solid #111827;
-    background: #F3F4F6;
-    color: #111827;
+    border: 1.5px solid #4B5563;
+    background: #F0F2F5;
+    color: #1F2328;
 }
 
 .specimen-mini-card .sc-label {
@@ -755,33 +761,39 @@ body.light-theme .specimen-style-card.active {
 }
 .specimen-mini-card .sc-sub {
     font-size: 10.5px;
-    color: var(--text-dim);
+    color: #6B7280;
+}
+:root[data-theme="light"] .specimen-mini-card .sc-sub,
+body.light-theme .specimen-mini-card .sc-sub {
+    color: #8C959F;
 }
 .specimen-mini-card.active .sc-sub {
-    color: var(--text-muted);
+    color: inherit;
+    opacity: 0.78;
 }
 
 .specimen-style-card .sc-ar {
     font-size: 20px;
     line-height: 1.3;
-    color: #F4F5F7;
+    color: inherit;
     display: block;
     font-style: normal;
-}
-:root[data-theme="light"] .specimen-style-card .sc-ar,
-body.light-theme .specimen-style-card .sc-ar {
-    color: #111827;
 }
 .specimen-style-card .sc-en {
     font-size: 11px;
     font-weight: 500;
-    color: #A1A1AA;
+    color: #6B7280;
     line-height: 1.15;
     font-family: "Segoe UI", sans-serif;
 }
 :root[data-theme="light"] .specimen-style-card .sc-en,
 body.light-theme .specimen-style-card .sc-en {
-    color: #6B7280;
+    color: #8C959F;
+}
+.specimen-style-card:hover .sc-en,
+.specimen-style-card.active .sc-en {
+    color: inherit;
+    opacity: 0.78;
 }
 
 /* Verified Monochrome Arabic Typeface Stacks (Connected Arabic GSUB only, uniform 20px crisp scale) */
@@ -896,13 +908,21 @@ body.light-theme .specimen-style-card .sc-en {
 .prop-label {
     font-size: 12.5px;
     font-weight: 600;
-    color: var(--text-main);
+    color: #9CA3AF;
+}
+:root[data-theme="light"] .prop-label,
+body.light-theme .prop-label {
+    color: #59636E;
 }
 .sidebar-range-val {
     font-size: 11px;
     font-weight: 600;
-    color: var(--text-dim);
+    color: #9CA3AF;
     font-variant-numeric: tabular-nums;
+}
+:root[data-theme="light"] .sidebar-range-val,
+body.light-theme .sidebar-range-val {
+    color: #59636E;
 }
 .glyph-scale-row {
     display: flex;
@@ -912,21 +932,36 @@ body.light-theme .specimen-style-card .sc-en {
 }
 .glyph-ind-btn {
     background: transparent;
-    color: var(--text-muted);
+    color: #9CA3AF;
     display: inline-flex;
     align-items: baseline;
     gap: 3px;
     padding: 2px 6px;
     border-radius: 5px;
 }
+:root[data-theme="light"] .glyph-ind-btn,
+body.light-theme .glyph-ind-btn {
+    color: #59636E;
+}
 .glyph-ind-btn:hover {
-    color: var(--text-main);
-    background: var(--neutral-active-bg);
+    color: #F9FAFB;
+    background: #25252B;
+}
+:root[data-theme="light"] .glyph-ind-btn:hover,
+body.light-theme .glyph-ind-btn:hover {
+    color: #24292F;
+    background: #EEF1F4;
 }
 .glyph-ind-btn.active {
-    color: var(--text-main);
-    background: var(--neutral-active-bg);
-    box-shadow: inset 0 0 0 1px var(--border-strong);
+    color: #F9FAFB;
+    background: #27272C;
+    box-shadow: inset 0 0 0 1px #9CA3AF;
+}
+:root[data-theme="light"] .glyph-ind-btn.active,
+body.light-theme .glyph-ind-btn.active {
+    color: #1F2328;
+    background: #F0F2F5;
+    box-shadow: inset 0 0 0 1px #4B5563;
 }
 .glyph-a {
     display: inline-block;
@@ -1010,9 +1045,20 @@ body.light-theme .specimen-style-card .sc-en {
     align-items: center;
     gap: 10px;
     font-size: 13px;
-    color: var(--text-main);
+    color: #9CA3AF;
     cursor: pointer;
     user-select: none;
+}
+:root[data-theme="light"] .cap-check.mf-check,
+body.light-theme .cap-check.mf-check {
+    color: #59636E;
+}
+.cap-check.mf-check:hover {
+    color: #E5E7EB;
+}
+:root[data-theme="light"] .cap-check.mf-check:hover,
+body.light-theme .cap-check.mf-check:hover {
+    color: #24292F;
 }
 .cap-check.mf-check input[type="checkbox"] {
     -webkit-appearance: none;

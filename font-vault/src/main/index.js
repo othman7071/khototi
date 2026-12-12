@@ -139,7 +139,7 @@ function createWindow(forceShow = null) {
         show: false,
         backgroundColor: cfg.lightTheme ? "#FFFFFF" : "#121214",
         icon: iconPath || undefined,
-        title: "Arabic Font Vault v6.0 — Adobe Fonts & MyFonts Specimen Browser",
+        title: "Arabic Font Vault v6.1 — Adobe Fonts & MyFonts Specimen Browser",
         autoHideMenuBar: true,
         webPreferences: {
             preload: path.join(__dirname, "preload.js"),
@@ -238,11 +238,18 @@ function createWindow(forceShow = null) {
 
                             // Test specimen card filter & Reset link + explicit Light & Dark sidebar surfaces
                             const kuficCard = document.querySelector('.specimen-style-card[data-style="kufic"]');
+                            const naskhCard = document.querySelector('.specimen-style-card[data-style="naskh"]');
+                            const unselectedCardBg = getComputedStyle(kuficCard).backgroundColor;
+                            const unselectedCardColor = getComputedStyle(kuficCard.querySelector(".sc-ar")).color;
+                            const unselectedSubColor = getComputedStyle(kuficCard.querySelector(".sc-en")).color;
+                            const accHeaderColor = getComputedStyle(document.querySelector(".mf-acc-title")).color;
                             kuficCard.click();
                             const specimenCardHeight = Math.round(kuficCard.getBoundingClientRect().height);
                             const arLabelFontSize = getComputedStyle(kuficCard.querySelector(".sc-ar")).fontSize;
                             const enLabelFontSize = getComputedStyle(kuficCard.querySelector(".sc-en")).fontSize;
                             const kuficActiveBorderColor = getComputedStyle(kuficCard).borderColor;
+                            const kuficActiveBg = getComputedStyle(kuficCard).backgroundColor;
+                            const kuficActiveColor = getComputedStyle(kuficCard).color;
                             const bootThemeAttr = document.documentElement.getAttribute("data-theme");
                             const resetVisible = !document.getElementById("btn-sidebar-reset").classList.contains("hidden");
 
@@ -349,6 +356,12 @@ function createWindow(forceShow = null) {
                                 arLabelFontSize,
                                 enLabelFontSize,
                                 kuficActiveBorderColor,
+                                kuficActiveBg,
+                                kuficActiveColor,
+                                unselectedCardBg,
+                                unselectedCardColor,
+                                unselectedSubColor,
+                                accHeaderColor,
                                 bootThemeAttr,
                                 resetVisible,
                                 arabicCardsCount: arabicCardsReport.length,
