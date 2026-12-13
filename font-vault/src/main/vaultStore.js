@@ -15,7 +15,8 @@ const {
     findSafeLocalPoster,
     copyPosterToVault,
 } = require("./telegramExportParser");
-const { findVerifiedWebThumbnails } = require("./webThumbnailService");
+const AdmZip = require("adm-zip");
+const { findVerifiedWebThumbnails, searchWebThumbnailCandidates, downloadAndCacheImage } = require("./webThumbnailService");
 const { deduplicateFamilyThumbnails, deduplicateDatabasePhotos } = require("./photoDeduplicator");
 
 function slugify(name) {
@@ -145,6 +146,17 @@ function loadConfig() {
                       lastStats: w.lastStats || null,
                   }))
             : [];
+    const normalizeCollections = (arr) =>
+        Array.isArray(arr)
+            ? arr
+                  .filter((c) => c && c.id && c.name)
+                  .map((c) => ({
+                      id: String(c.id),
+                      name: String(c.name).trim(),
+                      familyIds: Array.isArray(c.familyIds) ? Array.from(new Set(c.familyIds.map(String))) : [],
+                      createdAt: c.createdAt || new Date().toISOString(),
+                  }))
+            : [];
     if (!fs.existsSync(paths.VAULT_CONFIG_FILE)) {
         return {
             apiId: "",
@@ -158,6 +170,7 @@ function loadConfig() {
             lastImportRoots: [],
             watchedFolders: [],
             telegramChannels: [],
+            collections: [],
             appMode: "user",
             lightTheme: false,
             devThumbHeight: 190,
@@ -187,6 +200,7 @@ function loadConfig() {
                 raw.channelId,
                 raw.lastSyncedMsgId
             ),
+            collections: normalizeCollections(raw.collections),
             appMode: raw.appMode === "developer" ? "developer" : "user",
             lightTheme: Boolean(raw.lightTheme),
             devThumbHeight: Number(raw.devThumbHeight) || 190,
@@ -227,6 +241,7 @@ function loadConfig() {
             lastImportRoots: [],
             watchedFolders: [],
             telegramChannels: [],
+            collections: [],
             appMode: "user",
             lightTheme: false,
             devThumbHeight: 190,
@@ -259,6 +274,7 @@ function saveConfig(patch) {
         lastImportRoots: Array.isArray(merged.lastImportRoots) ? merged.lastImportRoots : [],
         watchedFolders: Array.isArray(merged.watchedFolders) ? merged.watchedFolders : [],
         telegramChannels: Array.isArray(merged.telegramChannels) ? merged.telegramChannels : [],
+        collections: Array.isArray(merged.collections) ? merged.collections : [],
         appMode: merged.appMode === "developer" ? "developer" : "user",
         lightTheme: Boolean(merged.lightTheme),
         devThumbHeight: Number(merged.devThumbHeight) || 190,
@@ -2044,7 +2060,12 @@ async function fetchWebThumbnailsForFamily(familyId, force = false, signal = nul
     };
 }
 
-async function batchFetchMissingWebThumbnails(onProgress = null) {
+async function batchFetchMissingWebThumbnails(optsOrCb = null) {
+    const opts = typeof optsOrCb === "function" ? { onProgress: optsOrCb } : (optsOrCb || {});
+    const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null;
+    const scopeIdSet = Array.isArray(opts.scopeIds) && opts.scopeIds.length > 0 ? new Set(opts.scopeIds.map(String)) : null;
+    const retryUnfound = Boolean(opts.retryUnfound);
+
     if (activeWebFetchController) {
         try { activeWebFetchController.abort(); } catch {}
     }
@@ -2064,6 +2085,7 @@ async function batchFetchMissingWebThumbnails(onProgress = null) {
     let recoveredLocalCount = 0;
     if (dirs.length > 0) {
         for (const fam of db.families) {
+            if (scopeIdSet && !scopeIdSet.has(fam.id)) continue;
             const hasLocalAlready = (fam.thumbnails || []).some(
                 (tp) => tp && !String(tp).includes("web_thumbnails") && !String(tp).toLowerCase().includes("generated_thumbnails") && fs.existsSync(tp)
             );
@@ -2080,9 +2102,10 @@ async function batchFetchMissingWebThumbnails(onProgress = null) {
 
     // Strict Local-First Rule: ONLY check non-icon, non-OS-default fonts with zero existing thumbnails
     const targets = db.families.filter((f) => {
+        if (scopeIdSet && !scopeIdSet.has(f.id)) return false;
         if (f.isIconFont) return false;
-        if (f.systemOrigin === "windows" && f.source === "system") return false;
-        if (f.webLookupStatus === "unverified_not_found" || f.webLookupCheckedAt) return false;
+        if (f.systemOrigin === "windows" && f.source === "system" && !scopeIdSet) return false;
+        if (!retryUnfound && (f.webLookupStatus === "unverified_not_found" || f.webLookupCheckedAt)) return false;
         const hasAnyValid =
             (Array.isArray(f.thumbnails) && f.thumbnails.some(isValidThumbPath)) ||
             isValidThumbPath(f.posterPath) ||
@@ -2092,13 +2115,22 @@ async function batchFetchMissingWebThumbnails(onProgress = null) {
 
     let checked = 0;
     let verifiedCount = 0;
+    const stillMissingIds = [];
     let cancelled = false;
 
     try {
-        for (const fam of targets) {
+        for (let idx = 0; idx < targets.length; idx++) {
+            const fam = targets[idx];
             if (ctrl.signal.aborted) {
                 cancelled = true;
                 break;
+            }
+            if (idx > 0) {
+                await new Promise((r) => setTimeout(r, 180));
+                if (ctrl.signal.aborted) {
+                    cancelled = true;
+                    break;
+                }
             }
             checked++;
             if (onProgress) {
@@ -2111,13 +2143,16 @@ async function batchFetchMissingWebThumbnails(onProgress = null) {
                 });
             }
             try {
-                const r = await fetchWebThumbnailsForFamily(fam.id, false, ctrl.signal, tgIndex, dirs);
+                const r = await fetchWebThumbnailsForFamily(fam.id, retryUnfound, ctrl.signal, tgIndex, dirs);
                 if (r.verified && r.addedCount > 0) verifiedCount++;
+                else if (!r.cancelled && !r.skippedLocal) stillMissingIds.push(fam.id);
                 if (r.cancelled || ctrl.signal.aborted) {
                     cancelled = true;
                     break;
                 }
-            } catch {}
+            } catch {
+                stillMissingIds.push(fam.id);
+            }
         }
     } finally {
         if (activeWebFetchController === ctrl) {
@@ -2133,6 +2168,8 @@ async function batchFetchMissingWebThumbnails(onProgress = null) {
             total: targets.length,
             verifiedCount,
             recoveredLocalCount,
+            notFoundCount: stillMissingIds.length,
+            stillMissingIds,
             current: cancelled ? "Stopped" : "Done",
         });
     }
@@ -2145,6 +2182,8 @@ async function batchFetchMissingWebThumbnails(onProgress = null) {
         total: targets.length,
         verifiedCount,
         recoveredLocalCount,
+        notFoundCount: stillMissingIds.length,
+        stillMissingIds,
         families: db.families,
     };
 }
@@ -2556,6 +2595,264 @@ function removeThumbnailFromFamily(familyId, thumbPath) {
     return { ok: true, family: fam, families: db.families };
 }
 
+function addCustomThumbnailToFamily(familyId, { filePath = "", imageDataUrl = "", setAsCover = true } = {}) {
+    const db = loadVaultDb();
+    const fam = db.families.find((f) => f.id === familyId);
+    if (!fam) return { ok: false, error: "Font family not found." };
+
+    paths.ensureVaultDirectories();
+    let destPath = "";
+    if (filePath && fs.existsSync(filePath)) {
+        const buf = fs.readFileSync(filePath);
+        if (!buf || buf.length < 128) return { ok: false, error: "Image file is empty or invalid." };
+        const h = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 12);
+        const ext = [".jpg", ".jpeg", ".png", ".webp"].includes(path.extname(filePath).toLowerCase())
+            ? path.extname(filePath).toLowerCase()
+            : ".png";
+        destPath = path.join(paths.VAULT_POSTERS_DIR, `custom_${familyId}_${h}${ext}`);
+        if (!fs.existsSync(destPath)) fs.writeFileSync(destPath, buf);
+    } else if (imageDataUrl && /^data:image\/(png|jpeg|jpg|webp);base64,/i.test(imageDataUrl)) {
+        const match = imageDataUrl.match(/^data:image\/([a-z]+);base64,(.+)$/i);
+        const ext = match[1].toLowerCase() === "jpeg" ? ".jpg" : `.${match[1].toLowerCase()}`;
+        const buf = Buffer.from(match[2], "base64");
+        if (!buf || buf.length < 128) return { ok: false, error: "Pasted image is empty." };
+        const h = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 12);
+        destPath = path.join(paths.VAULT_POSTERS_DIR, `custom_${familyId}_${h}${ext}`);
+        if (!fs.existsSync(destPath)) fs.writeFileSync(destPath, buf);
+    } else {
+        return { ok: false, error: "Provide a valid image file or clipboard image." };
+    }
+
+    if (Array.isArray(fam.removedThumbnails)) {
+        fam.removedThumbnails = fam.removedThumbnails.filter((x) => x !== destPath);
+    }
+    const existing = (fam.thumbnails || []).filter((tp) => tp && tp !== destPath && fs.existsSync(tp));
+    fam.thumbnails = setAsCover ? [destPath, ...existing] : [...existing, destPath];
+    fam.posterPath = fam.thumbnails[0] || "";
+    deduplicateFamilyThumbnails(fam);
+    if (setAsCover && fam.thumbnails.includes(destPath) && fam.thumbnails[0] !== destPath) {
+        fam.thumbnails = [destPath, ...fam.thumbnails.filter((t) => t !== destPath)];
+        fam.posterPath = destPath;
+    }
+    saveVaultDb(db);
+    return { ok: true, addedPath: destPath, family: fam, families: db.families };
+}
+
+function setPrimaryThumbnailForFamily(familyId, thumbPath) {
+    const db = loadVaultDb();
+    const fam = db.families.find((f) => f.id === familyId);
+    if (!fam) return { ok: false, error: "Font family not found." };
+    if (!thumbPath || !fs.existsSync(thumbPath)) return { ok: false, error: "Thumbnail file missing on disk." };
+    const normTarget = path.resolve(String(thumbPath)).toLowerCase();
+    const rest = (fam.thumbnails || []).filter((tp) => path.resolve(String(tp)).toLowerCase() !== normTarget && fs.existsSync(tp));
+    fam.thumbnails = [thumbPath, ...rest];
+    fam.posterPath = thumbPath;
+    saveVaultDb(db);
+    return { ok: true, family: fam, families: db.families };
+}
+
+async function searchWebCandidatesForFamily(familyId) {
+    const db = loadVaultDb();
+    const fam = db.families.find((f) => f.id === familyId);
+    if (!fam) return { ok: false, error: "Font family not found.", candidates: [] };
+    const res = await searchWebThumbnailCandidates(fam);
+    return { ok: true, familyId: fam.id, family: fam.family, candidates: res.candidates || [] };
+}
+
+async function saveSelectedWebThumbnailsForFamily(familyId, selectedItems = []) {
+    const db = loadVaultDb();
+    const fam = db.families.find((f) => f.id === familyId);
+    if (!fam) return { ok: false, error: "Font family not found." };
+    const items = Array.isArray(selectedItems) ? selectedItems : [];
+    const downloaded = [];
+    const sources = new Set(fam.webSource ? fam.webSource.split(" + ").filter(Boolean) : []);
+    for (const item of items.slice(0, 8)) {
+        const url = typeof item === "string" ? item : item?.url;
+        const src = typeof item === "object" && item?.source ? item.source : "";
+        if (!url) continue;
+        const cached = await downloadAndCacheImage(url, fam.id);
+        if (cached && !downloaded.includes(cached)) {
+            downloaded.push(cached);
+            if (src) sources.add(src);
+        }
+    }
+    if (downloaded.length === 0) {
+        return { ok: false, error: "No selected images could be downloaded." };
+    }
+    const existingLocal = (fam.thumbnails || []).filter(
+        (tp) => tp && !String(tp).includes("web_thumbnails") && !String(tp).toLowerCase().includes("generated_thumbnails") && fs.existsSync(tp)
+    );
+    const existingWeb = (fam.thumbnails || []).filter((tp) => tp && String(tp).includes("web_thumbnails") && fs.existsSync(tp));
+    fam.thumbnails = Array.from(new Set([...existingLocal, ...downloaded, ...existingWeb]));
+    fam.posterPath = existingLocal[0] || fam.thumbnails[0] || "";
+    fam.manualWebFetch = true;
+    fam.webLookupStatus = "verified";
+    fam.webLookupCheckedAt = new Date().toISOString();
+    fam.webSource = Array.from(sources).join(" + ") || fam.webSource || "Web";
+    deduplicateFamilyThumbnails(fam);
+    saveVaultDb(db);
+    return { ok: true, addedCount: downloaded.length, family: fam, families: db.families };
+}
+
+function createCollection(name) {
+    const clean = String(name || "").trim();
+    if (!clean) return { ok: false, error: "Collection name is required." };
+    const cfg = loadConfig();
+    const list = [...(cfg.collections || [])];
+    const id = `col_${crypto.createHash("md5").update(`${clean}|${Date.now()}`).digest("hex").slice(0, 8)}`;
+    list.push({ id, name: clean, familyIds: [], createdAt: new Date().toISOString() });
+    const saved = saveConfig({ collections: list });
+    return { ok: true, collections: saved.collections, collectionId: id };
+}
+
+function deleteCollection(collectionId) {
+    const cfg = loadConfig();
+    const filtered = (cfg.collections || []).filter((c) => c.id !== collectionId);
+    const saved = saveConfig({ collections: filtered });
+    return { ok: true, collections: saved.collections };
+}
+
+function updateCollectionMembership(collectionId, familyId, add = true) {
+    const cfg = loadConfig();
+    const list = (cfg.collections || []).map((c) => {
+        if (c.id !== collectionId) return c;
+        const set = new Set(c.familyIds || []);
+        if (add) set.add(String(familyId));
+        else set.delete(String(familyId));
+        return { ...c, familyIds: Array.from(set) };
+    });
+    const saved = saveConfig({ collections: list });
+    return { ok: true, collections: saved.collections };
+}
+
+function exportFontsToZip({ familyIds = [], outputPath = "" } = {}) {
+    if (!outputPath) return { ok: false, error: "No output archive path provided." };
+    const db = loadVaultDb();
+    const idSet = new Set((familyIds || []).map(String));
+    const selected = db.families.filter((f) => idSet.has(f.id));
+    if (selected.length === 0) return { ok: false, error: "No font families selected for packaging." };
+
+    const zip = new AdmZip();
+    const usedNames = new Set();
+    let fileCount = 0;
+
+    for (const fam of selected) {
+        const famSlug = slugify(fam.family);
+        for (const fc of fam.faces || []) {
+            if (!fc.file_path || !fs.existsSync(fc.file_path)) continue;
+            const rawExt = path.extname(fc.file_path);
+            const ext = rawExt && /\.(ttf|otf|woff2?)$/i.test(rawExt) ? rawExt : (fc.ext || ".ttf");
+            let baseName = path.basename(fc.file_path);
+            if (!rawExt) baseName = `${fc.ps || famSlug}${ext}`;
+            let entryName = `${famSlug}/${baseName}`;
+            let n = 2;
+            while (usedNames.has(entryName.toLowerCase())) {
+                const stem = path.basename(baseName, path.extname(baseName));
+                entryName = `${famSlug}/${stem}_${n}${ext}`;
+                n++;
+            }
+            usedNames.add(entryName.toLowerCase());
+            try {
+                zip.addLocalFile(fc.file_path, famSlug, path.basename(entryName));
+                fileCount++;
+            } catch {}
+        }
+    }
+
+    if (fileCount === 0) return { ok: false, error: "None of the selected font files exist on disk." };
+    zip.writeZip(outputPath);
+    return { ok: true, filePath: outputPath, fileCount, familyCount: selected.length };
+}
+
+function relocateWatchedFolderPath(oldPath, newPath) {
+    if (!oldPath || !newPath || !fs.existsSync(newPath)) {
+        return { ok: false, error: "Target folder does not exist on disk." };
+    }
+    const oldResolved = path.resolve(String(oldPath));
+    const newResolved = path.resolve(String(newPath));
+    const cfg = loadConfig();
+    const oldLow = oldResolved.toLowerCase();
+
+    const updatedWatched = (cfg.watchedFolders || []).map((w) =>
+        path.resolve(w.path).toLowerCase() === oldLow ? { ...w, path: newResolved } : w
+    );
+    saveConfig({ watchedFolders: updatedWatched });
+
+    const db = loadVaultDb();
+    let relocatedFaces = 0;
+    for (const fam of db.families || []) {
+        for (const fc of fam.faces || []) {
+            if (fc.watchedRoot && path.resolve(fc.watchedRoot).toLowerCase() === oldLow) {
+                fc.watchedRoot = newResolved;
+            }
+            if (fc.file_path) {
+                const nextP = rewritePathPrefix(fc.file_path, oldResolved, newResolved);
+                if (nextP !== fc.file_path && fs.existsSync(nextP)) {
+                    fc.file_path = nextP;
+                    relocatedFaces++;
+                }
+            }
+            if (fc.sourcePath) {
+                const nextS = rewritePathPrefix(fc.sourcePath, oldResolved, newResolved);
+                if (nextS !== fc.sourcePath && fs.existsSync(nextS)) {
+                    fc.sourcePath = nextS;
+                }
+            }
+        }
+    }
+    saveVaultDb(db);
+    return { ok: true, relocatedFaces, watchedFolders: updatedWatched, families: db.families };
+}
+
+function mergeFamiliesInVault(targetFamilyId, sourceFamilyIds = []) {
+    const db = loadVaultDb();
+    const target = db.families.find((f) => f.id === targetFamilyId);
+    if (!target) return { ok: false, error: "Target family not found." };
+    const srcSet = new Set((sourceFamilyIds || []).filter((id) => id && id !== targetFamilyId));
+    if (srcSet.size === 0) return { ok: false, error: "Select at least two different families to merge." };
+
+    const sources = db.families.filter((f) => srcSet.has(f.id));
+    if (sources.length === 0) return { ok: false, error: "No matching source families found." };
+
+    for (const src of sources) {
+        for (const fc of src.faces || []) {
+            const exists = (target.faces || []).some((t) => t.ps === fc.ps || (t.fileHash && t.fileHash === fc.fileHash));
+            if (!exists) target.faces.push(fc);
+        }
+        const existingLocal = (target.thumbnails || []).filter((t) => !String(t).includes("web_thumbnails") && fs.existsSync(t));
+        const srcLocal = (src.thumbnails || []).filter((t) => !String(t).includes("web_thumbnails") && fs.existsSync(t));
+        const existingWeb = (target.thumbnails || []).filter((t) => String(t).includes("web_thumbnails") && fs.existsSync(t));
+        const srcWeb = (src.thumbnails || []).filter((t) => String(t).includes("web_thumbnails") && fs.existsSync(t));
+        target.thumbnails = Array.from(new Set([...existingLocal, ...srcLocal, ...existingWeb, ...srcWeb]));
+        target.posterPath = target.thumbnails[0] || target.posterPath || "";
+        target.styles = Array.from(new Set([...(target.styles || []), ...(src.styles || [])]));
+        target.sourceFileNames = Array.from(new Set([...(target.sourceFileNames || []), ...(src.sourceFileNames || [])]));
+        if (src.caption && (!target.caption || src.caption.length > target.caption.length)) {
+            target.caption = src.caption;
+        }
+        if (src.supports_arabic) target.supports_arabic = true;
+        if (src.supports_latin) target.supports_latin = true;
+        if (src.isSystemInstalled) target.isSystemInstalled = true;
+        if (Array.isArray(src.variableAxes) && src.variableAxes.length > 0 && (!target.variableAxes || target.variableAxes.length === 0)) {
+            target.variableAxes = src.variableAxes;
+            target.variableInstances = src.variableInstances || [];
+        }
+    }
+
+    target.script = target.supports_arabic && target.supports_latin
+        ? "AR/EN"
+        : target.supports_arabic
+            ? "AR"
+            : target.script;
+    deduplicateFamilyThumbnails(target);
+    recomputeFamilySummaryMetrics(target);
+
+    db.families = db.families.filter((f) => !srcSet.has(f.id));
+    deduplicateVaultFonts(db);
+    saveVaultDb(db);
+    return { ok: true, mergedFamily: target, families: db.families };
+}
+
 function saveManualFamilyOverride(payload) {
     const {
         familyId,
@@ -2637,6 +2934,264 @@ function saveManualFamilyOverride(payload) {
 
     saveVaultDb(db);
     return { ok: true, family: fam, families: db.families };
+}
+
+function addCustomThumbnailToFamily(familyId, { filePath = "", imageDataUrl = "", setAsCover = true } = {}) {
+    const db = loadVaultDb();
+    const fam = db.families.find((f) => f.id === familyId);
+    if (!fam) return { ok: false, error: "Font family not found." };
+
+    paths.ensureVaultDirectories();
+    let destPath = "";
+    if (filePath && fs.existsSync(filePath)) {
+        const buf = fs.readFileSync(filePath);
+        if (!buf || buf.length < 128) return { ok: false, error: "Image file is empty or invalid." };
+        const h = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 12);
+        const ext = [".jpg", ".jpeg", ".png", ".webp"].includes(path.extname(filePath).toLowerCase())
+            ? path.extname(filePath).toLowerCase()
+            : ".png";
+        destPath = path.join(paths.VAULT_POSTERS_DIR, `custom_${familyId}_${h}${ext}`);
+        if (!fs.existsSync(destPath)) fs.writeFileSync(destPath, buf);
+    } else if (imageDataUrl && /^data:image\/(png|jpeg|jpg|webp);base64,/i.test(imageDataUrl)) {
+        const match = imageDataUrl.match(/^data:image\/([a-z]+);base64,(.+)$/i);
+        const ext = match[1].toLowerCase() === "jpeg" ? ".jpg" : `.${match[1].toLowerCase()}`;
+        const buf = Buffer.from(match[2], "base64");
+        if (!buf || buf.length < 128) return { ok: false, error: "Pasted image is empty." };
+        const h = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 12);
+        destPath = path.join(paths.VAULT_POSTERS_DIR, `custom_${familyId}_${h}${ext}`);
+        if (!fs.existsSync(destPath)) fs.writeFileSync(destPath, buf);
+    } else {
+        return { ok: false, error: "Provide a valid image file or clipboard image." };
+    }
+
+    if (Array.isArray(fam.removedThumbnails)) {
+        fam.removedThumbnails = fam.removedThumbnails.filter((x) => x !== destPath);
+    }
+    const existing = (fam.thumbnails || []).filter((tp) => tp && tp !== destPath && fs.existsSync(tp));
+    fam.thumbnails = setAsCover ? [destPath, ...existing] : [...existing, destPath];
+    fam.posterPath = fam.thumbnails[0] || "";
+    deduplicateFamilyThumbnails(fam);
+    if (setAsCover && fam.thumbnails.includes(destPath) && fam.thumbnails[0] !== destPath) {
+        fam.thumbnails = [destPath, ...fam.thumbnails.filter((t) => t !== destPath)];
+        fam.posterPath = destPath;
+    }
+    saveVaultDb(db);
+    return { ok: true, addedPath: destPath, family: fam, families: db.families };
+}
+
+function setPrimaryThumbnailForFamily(familyId, thumbPath) {
+    const db = loadVaultDb();
+    const fam = db.families.find((f) => f.id === familyId);
+    if (!fam) return { ok: false, error: "Font family not found." };
+    if (!thumbPath || !fs.existsSync(thumbPath)) return { ok: false, error: "Thumbnail file missing on disk." };
+    const normTarget = path.resolve(String(thumbPath)).toLowerCase();
+    const rest = (fam.thumbnails || []).filter((tp) => path.resolve(String(tp)).toLowerCase() !== normTarget && fs.existsSync(tp));
+    fam.thumbnails = [thumbPath, ...rest];
+    fam.posterPath = thumbPath;
+    saveVaultDb(db);
+    return { ok: true, family: fam, families: db.families };
+}
+
+async function searchWebCandidatesForFamily(familyId) {
+    const db = loadVaultDb();
+    const fam = db.families.find((f) => f.id === familyId);
+    if (!fam) return { ok: false, error: "Font family not found.", candidates: [] };
+    const res = await searchWebThumbnailCandidates(fam);
+    return { ok: true, familyId: fam.id, family: fam.family, candidates: res.candidates || [] };
+}
+
+async function saveSelectedWebThumbnailsForFamily(familyId, selectedItems = []) {
+    const db = loadVaultDb();
+    const fam = db.families.find((f) => f.id === familyId);
+    if (!fam) return { ok: false, error: "Font family not found." };
+    const items = Array.isArray(selectedItems) ? selectedItems : [];
+    const downloaded = [];
+    const sources = new Set(fam.webSource ? fam.webSource.split(" + ").filter(Boolean) : []);
+    for (const item of items.slice(0, 8)) {
+        const url = typeof item === "string" ? item : item?.url;
+        const src = typeof item === "object" && item?.source ? item.source : "";
+        if (!url) continue;
+        const cached = await downloadAndCacheImage(url, fam.id);
+        if (cached && !downloaded.includes(cached)) {
+            downloaded.push(cached);
+            if (src) sources.add(src);
+        }
+    }
+    if (downloaded.length === 0) {
+        return { ok: false, error: "No selected images could be downloaded." };
+    }
+    const existingLocal = (fam.thumbnails || []).filter(
+        (tp) => tp && !String(tp).includes("web_thumbnails") && !String(tp).toLowerCase().includes("generated_thumbnails") && fs.existsSync(tp)
+    );
+    const existingWeb = (fam.thumbnails || []).filter((tp) => tp && String(tp).includes("web_thumbnails") && fs.existsSync(tp));
+    fam.thumbnails = Array.from(new Set([...existingLocal, ...downloaded, ...existingWeb]));
+    fam.posterPath = existingLocal[0] || fam.thumbnails[0] || "";
+    fam.manualWebFetch = true;
+    fam.webLookupStatus = "verified";
+    fam.webLookupCheckedAt = new Date().toISOString();
+    fam.webSource = Array.from(sources).join(" + ") || fam.webSource || "Web";
+    deduplicateFamilyThumbnails(fam);
+    saveVaultDb(db);
+    return { ok: true, addedCount: downloaded.length, family: fam, families: db.families };
+}
+
+function createCollection(name) {
+    const clean = String(name || "").trim();
+    if (!clean) return { ok: false, error: "Collection name is required." };
+    const cfg = loadConfig();
+    const list = [...(cfg.collections || [])];
+    const id = `col_${crypto.createHash("md5").update(`${clean}|${Date.now()}`).digest("hex").slice(0, 8)}`;
+    list.push({ id, name: clean, familyIds: [], createdAt: new Date().toISOString() });
+    const saved = saveConfig({ collections: list });
+    return { ok: true, collections: saved.collections, collectionId: id };
+}
+
+function deleteCollection(collectionId) {
+    const cfg = loadConfig();
+    const filtered = (cfg.collections || []).filter((c) => c.id !== collectionId);
+    const saved = saveConfig({ collections: filtered });
+    return { ok: true, collections: saved.collections };
+}
+
+function updateCollectionMembership(collectionId, familyId, add = true) {
+    const cfg = loadConfig();
+    const list = (cfg.collections || []).map((c) => {
+        if (c.id !== collectionId) return c;
+        const set = new Set(c.familyIds || []);
+        if (add) set.add(String(familyId));
+        else set.delete(String(familyId));
+        return { ...c, familyIds: Array.from(set) };
+    });
+    const saved = saveConfig({ collections: list });
+    return { ok: true, collections: saved.collections };
+}
+
+function exportFontsToZip({ familyIds = [], outputPath = "" } = {}) {
+    if (!outputPath) return { ok: false, error: "No output archive path provided." };
+    const db = loadVaultDb();
+    const idSet = new Set((familyIds || []).map(String));
+    const selected = db.families.filter((f) => idSet.has(f.id));
+    if (selected.length === 0) return { ok: false, error: "No font families selected for packaging." };
+
+    const zip = new AdmZip();
+    const usedNames = new Set();
+    let fileCount = 0;
+
+    for (const fam of selected) {
+        const famSlug = slugify(fam.family);
+        for (const fc of fam.faces || []) {
+            if (!fc.file_path || !fs.existsSync(fc.file_path)) continue;
+            const rawExt = path.extname(fc.file_path);
+            const ext = rawExt && /\.(ttf|otf|woff2?)$/i.test(rawExt) ? rawExt : (fc.ext || ".ttf");
+            let baseName = path.basename(fc.file_path);
+            if (!rawExt) baseName = `${fc.ps || famSlug}${ext}`;
+            let entryName = `${famSlug}/${baseName}`;
+            let n = 2;
+            while (usedNames.has(entryName.toLowerCase())) {
+                const stem = path.basename(baseName, path.extname(baseName));
+                entryName = `${famSlug}/${stem}_${n}${ext}`;
+                n++;
+            }
+            usedNames.add(entryName.toLowerCase());
+            try {
+                zip.addLocalFile(fc.file_path, famSlug, path.basename(entryName));
+                fileCount++;
+            } catch {}
+        }
+    }
+
+    if (fileCount === 0) return { ok: false, error: "None of the selected font files exist on disk." };
+    zip.writeZip(outputPath);
+    return { ok: true, filePath: outputPath, fileCount, familyCount: selected.length };
+}
+
+function relocateWatchedFolderPath(oldPath, newPath) {
+    if (!oldPath || !newPath || !fs.existsSync(newPath)) {
+        return { ok: false, error: "Target folder does not exist on disk." };
+    }
+    const oldResolved = path.resolve(String(oldPath));
+    const newResolved = path.resolve(String(newPath));
+    const cfg = loadConfig();
+    const oldLow = oldResolved.toLowerCase();
+
+    const updatedWatched = (cfg.watchedFolders || []).map((w) =>
+        path.resolve(w.path).toLowerCase() === oldLow ? { ...w, path: newResolved } : w
+    );
+    saveConfig({ watchedFolders: updatedWatched });
+
+    const db = loadVaultDb();
+    let relocatedFaces = 0;
+    for (const fam of db.families || []) {
+        for (const fc of fam.faces || []) {
+            if (fc.watchedRoot && path.resolve(fc.watchedRoot).toLowerCase() === oldLow) {
+                fc.watchedRoot = newResolved;
+            }
+            if (fc.file_path) {
+                const nextP = rewritePathPrefix(fc.file_path, oldResolved, newResolved);
+                if (nextP !== fc.file_path && fs.existsSync(nextP)) {
+                    fc.file_path = nextP;
+                    relocatedFaces++;
+                }
+            }
+            if (fc.sourcePath) {
+                const nextS = rewritePathPrefix(fc.sourcePath, oldResolved, newResolved);
+                if (nextS !== fc.sourcePath && fs.existsSync(nextS)) {
+                    fc.sourcePath = nextS;
+                }
+            }
+        }
+    }
+    saveVaultDb(db);
+    return { ok: true, relocatedFaces, watchedFolders: updatedWatched, families: db.families };
+}
+
+function mergeFamiliesInVault(targetFamilyId, sourceFamilyIds = []) {
+    const db = loadVaultDb();
+    const target = db.families.find((f) => f.id === targetFamilyId);
+    if (!target) return { ok: false, error: "Target family not found." };
+    const srcSet = new Set((sourceFamilyIds || []).filter((id) => id && id !== targetFamilyId));
+    if (srcSet.size === 0) return { ok: false, error: "Select at least two different families to merge." };
+
+    const sources = db.families.filter((f) => srcSet.has(f.id));
+    if (sources.length === 0) return { ok: false, error: "No matching source families found." };
+
+    for (const src of sources) {
+        for (const fc of src.faces || []) {
+            const exists = (target.faces || []).some((t) => t.ps === fc.ps || (t.fileHash && t.fileHash === fc.fileHash));
+            if (!exists) target.faces.push(fc);
+        }
+        const existingLocal = (target.thumbnails || []).filter((t) => !String(t).includes("web_thumbnails") && fs.existsSync(t));
+        const srcLocal = (src.thumbnails || []).filter((t) => !String(t).includes("web_thumbnails") && fs.existsSync(t));
+        const existingWeb = (target.thumbnails || []).filter((t) => String(t).includes("web_thumbnails") && fs.existsSync(t));
+        const srcWeb = (src.thumbnails || []).filter((t) => String(t).includes("web_thumbnails") && fs.existsSync(t));
+        target.thumbnails = Array.from(new Set([...existingLocal, ...srcLocal, ...existingWeb, ...srcWeb]));
+        target.posterPath = target.thumbnails[0] || target.posterPath || "";
+        target.styles = Array.from(new Set([...(target.styles || []), ...(src.styles || [])]));
+        target.sourceFileNames = Array.from(new Set([...(target.sourceFileNames || []), ...(src.sourceFileNames || [])]));
+        if (src.caption && (!target.caption || src.caption.length > target.caption.length)) {
+            target.caption = src.caption;
+        }
+        if (src.supports_arabic) target.supports_arabic = true;
+        if (src.supports_latin) target.supports_latin = true;
+        if (src.isSystemInstalled) target.isSystemInstalled = true;
+        if (Array.isArray(src.variableAxes) && src.variableAxes.length > 0 && (!target.variableAxes || target.variableAxes.length === 0)) {
+            target.variableAxes = src.variableAxes;
+            target.variableInstances = src.variableInstances || [];
+        }
+    }
+
+    target.script = target.supports_arabic && target.supports_latin
+        ? "AR/EN"
+        : target.supports_arabic
+            ? "AR"
+            : target.script;
+    deduplicateFamilyThumbnails(target);
+    recomputeFamilySummaryMetrics(target);
+
+    db.families = db.families.filter((f) => !srcSet.has(f.id));
+    deduplicateVaultFonts(db);
+    saveVaultDb(db);
+    return { ok: true, mergedFamily: target, families: db.families };
 }
 
 function isPathInsideVaultData(targetPath) {
@@ -2886,6 +3441,16 @@ module.exports = {
     isSystemOrInstalledFontPath,
     changeRootDirectory,
     removeThumbnailFromFamily,
+    addCustomThumbnailToFamily,
+    setPrimaryThumbnailForFamily,
+    searchWebCandidatesForFamily,
+    saveSelectedWebThumbnailsForFamily,
+    createCollection,
+    deleteCollection,
+    updateCollectionMembership,
+    exportFontsToZip,
+    relocateWatchedFolderPath,
+    mergeFamiliesInVault,
     saveManualFamilyOverride,
     deleteFamilyFromVault,
     previewSingleFontFile,

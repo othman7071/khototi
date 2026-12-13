@@ -81,6 +81,10 @@
         pinnedIds: new Set(),
         focusedFamilyId: null,
         uiLang: "en",
+        collections: [],
+        activeCollectionId: null,
+        onlyMissingThumbIds: null,
+        drawerOtFeatures: new Set(),
     };
     const PAGE_SIZE = 48;
 
@@ -138,6 +142,7 @@
     const compareCountLabel = $("compare-count-label");
     const compareNamesPreview = $("compare-names-preview");
     const btnOpenCompare = $("btn-open-compare");
+    const btnMergePinned = $("btn-merge-pinned");
     const btnClearCompare = $("btn-clear-compare");
     const compareModal = $("compare-modal-backdrop");
     const btnCloseCompare = $("btn-close-compare");
@@ -150,10 +155,50 @@
     const cardContextMenu = $("card-context-menu");
     const ctxActivate = $("ctx-activate");
     const ctxOpenDrawer = $("ctx-open-drawer");
+    const ctxAddThumb = $("ctx-add-thumb");
+    const ctxWebPicker = $("ctx-web-picker");
+    const ctxCollection = $("ctx-collection");
     const ctxPinCompare = $("ctx-pin-compare");
     const ctxCopyName = $("ctx-copy-name");
     const ctxReveal = $("ctx-reveal");
     const ctxRemove = $("ctx-remove");
+
+    // Collections Sidebar & V6.6 Modals
+    const accCollections = $("acc-collections");
+    const collectionsCountBadge = $("collections-count-badge");
+    const inputNewCollection = $("input-new-collection");
+    const btnCreateCollection = $("btn-create-collection");
+    const sidebarCollectionsList = $("sidebar-collections-list");
+    const collectionActiveBar = $("collection-active-bar");
+    const btnColActivateAll = $("btn-col-activate-all");
+    const btnColExportZip = $("btn-col-export-zip");
+    const btnColDelete = $("btn-col-delete");
+
+    const webPickerModal = $("web-picker-modal-backdrop");
+    const btnCloseWebPicker = $("btn-close-web-picker");
+    const wpTitle = $("wp-title");
+    const wpSub = $("wp-sub");
+    const wpStatus = $("wp-status");
+    const wpGrid = $("wp-grid");
+    const btnWpGoogle = $("btn-wp-google");
+    const btnWpBehance = $("btn-wp-behance");
+    const btnWpCancel = $("btn-wp-cancel");
+    const btnWpSave = $("btn-wp-save");
+
+    const batchWebModal = $("batch-web-modal-backdrop");
+    const btnCloseBatchWeb = $("btn-close-batch-web");
+    const bwScopeCurrent = $("bw-scope-current");
+    const bwScopeLabel = $("bw-scope-label");
+    const bwRetryUnfound = $("bw-retry-unfound");
+    const btnBwCancel = $("btn-bw-cancel");
+    const btnBwStart = $("btn-bw-start");
+
+    const collectionModal = $("collection-modal-backdrop");
+    const btnCloseColModal = $("btn-close-col-modal");
+    const colModalTitle = $("col-modal-title");
+    const colModalNewName = $("col-modal-new-name");
+    const btnColModalCreate = $("btn-col-modal-create");
+    const colModalList = $("col-modal-list");
 
     const dropOverlay = $("drop-overlay");
     const singleFontModal = $("single-font-modal-backdrop");
@@ -222,6 +267,7 @@
     const btnDevOnlySystem = $("btn-dev-only-system");
     const btnRescanPhotos = $("btn-rescan-photos");
     const btnBatchWebThumbs = $("btn-batch-web-thumbs");
+    const btnBatchWebOptions = $("btn-batch-web-options");
     const btnReanalyzeLib = $("btn-reanalyze-lib");
     const btnDedupFonts = $("btn-dedup-fonts");
     const btnDedupPhotos = $("btn-dedup-photos");
@@ -308,6 +354,10 @@
     const btnDrawerPin = $("btn-drawer-pin");
     const btnDrawerMore = $("btn-drawer-more");
     const drawerMoreMenu = $("drawer-more-menu");
+    const btnDmAddThumb = $("btn-dm-add-thumb");
+    const btnDmWebPicker = $("btn-dm-web-picker");
+    const btnDmCollection = $("btn-dm-collection");
+    const btnDmExportZip = $("btn-dm-export-zip");
     const btnDmCopyFamily = $("btn-dm-copy-family");
     const btnDmCopyPs = $("btn-dm-copy-ps");
     const btnDmReveal = $("btn-dm-reveal");
@@ -319,7 +369,10 @@
     const btnDrawerConfirmDelete = $("btn-drawer-confirm-delete");
     const btnDrawerCancelDelete = $("btn-drawer-cancel-delete");
     const drawerThumbsWrap = $("drawer-thumbs-wrap");
+    const btnDrawerAddThumb = $("btn-drawer-add-thumb");
+    const btnDrawerPickWeb = $("btn-drawer-pick-web");
     const drawerThumbsStrip = $("drawer-thumbs-strip");
+    const drawerThumbsHint = $("drawer-thumbs-hint");
     const drawerTagsEl = $("drawer-tags");
     const drawerCaptionBox = $("drawer-caption-box");
     const drawerCaptionText = $("drawer-caption-text");
@@ -336,6 +389,9 @@
     const drawerDevJson = $("drawer-dev-json");
     const drawerPresetSelect = $("drawer-preset-select");
     const btnDrawerSavePhrase = $("btn-drawer-save-phrase");
+    const btnDrawerCopyPng = $("btn-drawer-copy-png");
+    const btnDrawerCopySvg = $("btn-drawer-copy-svg");
+    const drawerOtFeaturesEl = $("drawer-ot-features");
     const drawerTesterText = $("drawer-tester-text");
     const drawerSizeSlider = $("drawer-size-slider");
     const drawerSizeVal = $("drawer-size-val");
@@ -618,11 +674,34 @@
         const pinnedFams = state.families.filter((f) => state.pinnedIds.has(f.id));
         if (pinnedFams.length === 0) {
             compareBar.classList.add("hidden");
+            if (btnMergePinned) btnMergePinned.classList.add("hidden");
             return;
         }
         compareBar.classList.remove("hidden");
         compareCountLabel.textContent = `${pinnedFams.length} ${pinnedFams.length === 1 ? "font pinned" : "fonts pinned"}`;
         compareNamesPreview.textContent = pinnedFams.map((f) => f.family).slice(0, 5).join(" · ");
+        if (btnMergePinned) {
+            btnMergePinned.classList.toggle("hidden", pinnedFams.length < 2);
+        }
+    }
+
+    if (btnMergePinned) {
+        btnMergePinned.addEventListener("click", async () => {
+            const pinnedIds = Array.from(state.pinnedIds);
+            if (pinnedIds.length < 2 || !window.fontVault.mergeFamilies) return;
+            const [targetId, ...sourceIds] = pinnedIds;
+            const res = await window.fontVault.mergeFamilies(targetId, sourceIds);
+            if (res && res.ok) {
+                state.families = res.families || state.families;
+                state.pinnedIds = new Set([targetId]);
+                updateCompareBar();
+                renderMainViewport();
+                showToast(`Merged ${pinnedIds.length} styles into "${res.mergedFamily?.family || "family"}" ✓`, "success");
+                openDetailDrawer(targetId);
+            } else {
+                showToast(res?.error || "Could not merge selected fonts", "error");
+            }
+        });
     }
 
     function togglePinFamily(familyId) {
@@ -758,6 +837,13 @@
                 if (state.scope === "activated" && !isFamilyActivated(fam)) return false;
                 if (state.scope === "system" && !fam.isSystemInstalled) return false;
                 if (state.scope === "recent" && fam.source === "local" && !fam.messageId) return false;
+            }
+            if (state.activeCollectionId) {
+                const col = (state.collections || []).find((c) => c.id === state.activeCollectionId);
+                if (col && (!Array.isArray(col.familyIds) || !col.familyIds.includes(fam.id))) return false;
+            }
+            if (state.onlyMissingThumbIds && state.onlyMissingThumbIds.size > 0 && !state.onlyMissingThumbIds.has(fam.id)) {
+                return false;
             }
 
             if (state.scriptFilter !== "ALL" && fam.script !== state.scriptFilter) return false;
@@ -1021,6 +1107,21 @@
             chips.push({
                 label: "Hiding System Defaults",
                 clear: () => applyHideSystemDefaultFonts(false, true),
+            });
+        }
+        if (state.activeCollectionId) {
+            const col = (state.collections || []).find((c) => c.id === state.activeCollectionId);
+            if (col) {
+                chips.push({
+                    label: `Collection: ${col.name}`,
+                    clear: () => { state.activeCollectionId = null; renderCollectionsSidebar(); },
+                });
+            }
+        }
+        if (state.onlyMissingThumbIds && state.onlyMissingThumbIds.size > 0) {
+            chips.push({
+                label: `Unmatched Thumbnails (${state.onlyMissingThumbIds.size})`,
+                clear: () => { state.onlyMissingThumbIds = null; },
             });
         }
         if (state.scope !== "all") {
@@ -1833,6 +1934,46 @@
         applyDrawerVariationSettings();
     }
 
+    function applyDrawerOtFeatures() {
+        const activeTags = Array.from(state.drawerOtFeatures || []);
+        const cssVal = activeTags.length > 0 ? activeTags.map((t) => `"${t}" 1`).join(", ") : "normal";
+        drawerWeightsList?.querySelectorAll(".weight-specimen").forEach((spec) => {
+            spec.style.fontFeatureSettings = cssVal;
+        });
+    }
+
+    function renderDrawerOtFeaturePills(availableFeatures = []) {
+        if (!drawerOtFeaturesEl) return;
+        drawerOtFeaturesEl.innerHTML = "";
+        const skipBasic = new Set(["kern", "mark", "mkmk", "ccmp", "locl", "isol", "init", "medi", "fina", "rlig"]);
+        const interesting = (Array.isArray(availableFeatures) ? availableFeatures : []).filter(
+            (t) => t && !skipBasic.has(t)
+        );
+        if (interesting.length === 0) {
+            drawerOtFeaturesEl.classList.add("hidden");
+            return;
+        }
+        drawerOtFeaturesEl.classList.remove("hidden");
+        const lbl = document.createElement("span");
+        lbl.className = "ot-feature-label";
+        lbl.textContent = "OpenType:";
+        drawerOtFeaturesEl.appendChild(lbl);
+        for (const tag of interesting.slice(0, 14)) {
+            const pill = document.createElement("button");
+            pill.type = "button";
+            pill.className = "ot-feature-pill" + (state.drawerOtFeatures.has(tag) ? " active" : "");
+            pill.textContent = tag;
+            pill.title = `Toggle OpenType "${tag}"`;
+            pill.addEventListener("click", () => {
+                if (state.drawerOtFeatures.has(tag)) state.drawerOtFeatures.delete(tag);
+                else state.drawerOtFeatures.add(tag);
+                pill.classList.toggle("active", state.drawerOtFeatures.has(tag));
+                applyDrawerOtFeatures();
+            });
+            drawerOtFeaturesEl.appendChild(pill);
+        }
+    }
+
     async function loadDrawerGlyphsForFace(face, fam) {
         const reqId = ++drawerGlyphRequestId;
         const primaryAlias = ensureFontFaceLoaded(face, fam.family, {
@@ -1842,6 +1983,7 @@
         drawerGlyphsUnicode.innerHTML = "";
         drawerGlyphsFeatures.innerHTML = "";
         glyphInspectorCard.classList.add("hidden");
+        renderDrawerOtFeaturePills([]);
 
         if (face?.file_path && window.fontVault.inspectGlyphs) {
             let res = GLYPH_INSPECT_CACHE.get(face.file_path);
@@ -1887,6 +2029,8 @@
                 }
                 const uList = res.unicodeGlyphs || [];
                 const fList = res.featureGlyphs || [];
+                renderDrawerOtFeaturePills(res.availableFeatures || []);
+                applyDrawerOtFeatures();
                 glyphUnicodeCount.textContent = res.unicodeTotal > uList.length
                     ? `${uList.length} of ${res.unicodeTotal}`
                     : `${uList.length}`;
@@ -2020,6 +2164,7 @@
         const fam = state.families.find((f) => f.id === familyId);
         if (!fam) return;
         state.selectedFamilyId = familyId;
+        state.drawerOtFeatures.clear();
         detailDrawer.classList.remove("hidden");
         drawerDeleteConfirm.classList.add("hidden");
 
@@ -2054,6 +2199,36 @@
                 drawerMoreMenu.classList.add("hidden");
                 await navigator.clipboard.writeText(fam.family || "");
                 showToast(`Copied "${fam.family}" ✓`, "success");
+            };
+        }
+        if (btnDmAddThumb) {
+            btnDmAddThumb.onclick = async () => {
+                drawerMoreMenu.classList.add("hidden");
+                await pickCustomThumbForFamily(fam.id);
+            };
+        }
+        if (btnDmWebPicker) {
+            btnDmWebPicker.onclick = () => {
+                drawerMoreMenu.classList.add("hidden");
+                openWebPickerModal(fam);
+            };
+        }
+        if (btnDmCollection) {
+            btnDmCollection.onclick = () => {
+                drawerMoreMenu.classList.add("hidden");
+                openCollectionModalForFamily(fam);
+            };
+        }
+        if (btnDmExportZip) {
+            btnDmExportZip.onclick = async () => {
+                drawerMoreMenu.classList.add("hidden");
+                if (!window.fontVault.exportFontsZip) return;
+                const res = await window.fontVault.exportFontsZip([fam.id], fam.family);
+                if (res && !res.canceled && res.ok) {
+                    showToast(`Packaged ${res.fileCount} font file(s) to ${res.filePath} ✓`, "success");
+                } else if (res && !res.canceled && !res.ok) {
+                    showToast(res.error || "Export failed", "error");
+                }
             };
         }
         if (btnDmCopyPs) {
@@ -2105,10 +2280,11 @@
 
         const thumbs = getFamilyThumbnails(fam);
         const allDrawerImgs = thumbs.length > 0 ? thumbs : (fam.packPosterPath ? [fam.packPosterPath] : []);
+        drawerThumbsWrap.classList.remove("hidden");
         drawerThumbsStrip.innerHTML = "";
+        if (drawerThumbsHint) drawerThumbsHint.classList.toggle("hidden", allDrawerImgs.length > 0);
         if (allDrawerImgs.length > 0) {
-            drawerThumbsWrap.classList.remove("hidden");
-            for (const tp of allDrawerImgs) {
+            allDrawerImgs.forEach((tp, idx) => {
                 const wrapThumb = document.createElement("div");
                 wrapThumb.className = "thumb-item-wrap";
 
@@ -2117,8 +2293,26 @@
                 img.src = toFileUrl(tp);
                 img.addEventListener("click", () => openLightbox(toFileUrl(tp)));
 
+                if (idx === 0 && thumbs.length > 0) {
+                    const covBadge = document.createElement("span");
+                    covBadge.className = "thumb-cover-badge";
+                    covBadge.textContent = "Cover";
+                    wrapThumb.appendChild(covBadge);
+                } else if (thumbs.includes(tp)) {
+                    const covBtn = document.createElement("button");
+                    covBtn.type = "button";
+                    covBtn.className = "thumb-cover-btn";
+                    covBtn.textContent = "Set Cover";
+                    covBtn.title = "Use this image as the font card cover";
+                    covBtn.addEventListener("click", async (ev) => {
+                        ev.stopPropagation();
+                        await setPrimaryThumbnailForFamily(fam.id, tp);
+                    });
+                    wrapThumb.appendChild(covBtn);
+                }
+
                 const rmBtn = document.createElement("button");
-                rmBtn.className = "thumb-remove-btn dev-only";
+                rmBtn.className = "thumb-remove-btn";
                 rmBtn.textContent = "×";
                 rmBtn.title = "Remove this thumbnail";
                 rmBtn.addEventListener("click", (ev) => {
@@ -2129,10 +2323,12 @@
                 wrapThumb.appendChild(img);
                 wrapThumb.appendChild(rmBtn);
                 drawerThumbsStrip.appendChild(wrapThumb);
-            }
-        } else {
-            drawerThumbsWrap.classList.add("hidden");
+            });
         }
+        if (btnDrawerAddThumb) btnDrawerAddThumb.onclick = () => pickCustomThumbForFamily(fam.id);
+        if (btnDrawerPickWeb) btnDrawerPickWeb.onclick = () => openWebPickerModal(fam);
+        if (btnDrawerCopyPng) btnDrawerCopyPng.onclick = () => copyDrawerSpecimenPng(fam);
+        if (btnDrawerCopySvg) btnDrawerCopySvg.onclick = () => copyDrawerSpecimenSvg(fam);
 
         drawerTagsEl.innerHTML = "";
         for (const st of fam.styles || []) {
@@ -2319,29 +2515,69 @@
         }
     }
 
-    btnBatchWebThumbs.addEventListener("click", async () => {
+    async function runBatchWebFetch(opts = {}) {
         btnBatchWebThumbs.disabled = true;
+        if (btnBatchWebOptions) btnBatchWebOptions.disabled = true;
         syncBanner.classList.remove("hidden");
         syncBannerText.textContent = "Checking verified web sources for fonts lacking local thumbnails…";
         try {
-            const res = await window.fontVault.batchFetchWebThumbnails();
+            const res = await window.fontVault.batchFetchWebThumbnails(opts);
             syncBanner.classList.add("hidden");
             if (res && res.ok) {
                 state.families = res.families || state.families;
                 renderMainViewport();
+                const stillIds = Array.isArray(res.stillMissingIds) ? res.stillMissingIds : [];
+                const toastOpts = stillIds.length > 0
+                    ? {
+                        actionLabel: `Show Unmatched (${stillIds.length})`,
+                        onAction: () => {
+                            state.onlyMissingThumbIds = new Set(stillIds);
+                            renderMainViewport();
+                        },
+                    }
+                    : null;
                 if (res.cancelled) {
-                    showToast(`Web lookup stopped (${res.verifiedCount} verified out of ${res.checked} checked)`, "info");
+                    showToast(`Web lookup stopped (${res.verifiedCount} verified out of ${res.checked} checked)`, "info", toastOpts);
                 } else if (res.total === 0) {
-                    showToast("All fonts already have thumbnails or were previously checked ✓", "info");
+                    showToast("All fonts in scope already have thumbnails or were previously checked ✓", "info");
                 } else {
-                    showToast(`Web lookup complete: ${res.verifiedCount} verified out of ${res.checked} missing thumbnails ✓`, "success");
+                    showToast(`Web lookup complete: ${res.verifiedCount} verified out of ${res.checked} checked ✓`, "success", toastOpts);
                 }
             }
         } finally {
             syncBanner.classList.add("hidden");
             btnBatchWebThumbs.disabled = false;
+            if (btnBatchWebOptions) btnBatchWebOptions.disabled = false;
         }
-    });
+    }
+
+    btnBatchWebThumbs.addEventListener("click", () => runBatchWebFetch({}));
+    if (btnBatchWebOptions && batchWebModal) {
+        btnBatchWebOptions.addEventListener("click", () => {
+            if (bwScopeLabel) {
+                const count = (state.currentFilteredList || []).filter((f) => !(f.thumbnails && f.thumbnails.length > 0)).length;
+                bwScopeLabel.textContent = `Only fonts in current filtered view (${count} without thumbnails)`;
+            }
+            batchWebModal.classList.remove("hidden");
+        });
+    }
+    const closeBatchWebModal = () => batchWebModal && batchWebModal.classList.add("hidden");
+    if (btnCloseBatchWeb) btnCloseBatchWeb.addEventListener("click", closeBatchWebModal);
+    if (btnBwCancel) btnBwCancel.addEventListener("click", closeBatchWebModal);
+    if (batchWebModal) {
+        batchWebModal.addEventListener("click", (ev) => {
+            if (ev.target === batchWebModal) closeBatchWebModal();
+        });
+    }
+    if (btnBwStart) {
+        btnBwStart.addEventListener("click", async () => {
+            const useScope = Boolean(bwScopeCurrent && bwScopeCurrent.checked);
+            const retryUnfound = Boolean(bwRetryUnfound && bwRetryUnfound.checked);
+            const scopeIds = useScope ? (state.currentFilteredList || []).map((f) => f.id) : null;
+            closeBatchWebModal();
+            await runBatchWebFetch({ scopeIds, retryUnfound });
+        });
+    }
 
     btnOpenCache.addEventListener("click", () => window.fontVault.openVaultDataFolder());
     btnGrantCommon.addEventListener("click", async () => {
@@ -2470,6 +2706,50 @@
     devThumbSizeSlider.addEventListener("input", () => applyDevThumbHeight(devThumbSizeSlider.value, false));
     devThumbSizeSlider.addEventListener("change", () => applyDevThumbHeight(devThumbSizeSlider.value, true));
 
+    // Clipboard Ctrl+V image paste + Drawer thumbnail dropzone
+    if (drawerThumbsWrap) {
+        drawerThumbsWrap.addEventListener("dragover", (ev) => {
+            if (!state.selectedFamilyId) return;
+            ev.preventDefault();
+            drawerThumbsWrap.classList.add("drag-over");
+        });
+        drawerThumbsWrap.addEventListener("dragleave", () => {
+            drawerThumbsWrap.classList.remove("drag-over");
+        });
+        drawerThumbsWrap.addEventListener("drop", async (ev) => {
+            drawerThumbsWrap.classList.remove("drag-over");
+            if (!state.selectedFamilyId || !ev.dataTransfer?.files?.length) return;
+            const imgFiles = Array.from(ev.dataTransfer.files)
+                .map((f) => window.fontVault.getPathForFile(f))
+                .filter((p) => p && /\.(jpg|jpeg|png|webp)$/i.test(p));
+            if (imgFiles.length > 0) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                for (const p of imgFiles) {
+                    await attachCustomThumbToFamily(state.selectedFamilyId, { filePath: p, setAsCover: false });
+                }
+            }
+        });
+    }
+
+    document.addEventListener("paste", async (ev) => {
+        if (detailDrawer.classList.contains("hidden") || !state.selectedFamilyId) return;
+        const items = Array.from(ev.clipboardData?.items || []);
+        const imgItem = items.find((it) => it.type && it.type.startsWith("image/"));
+        if (!imgItem) return;
+        const file = imgItem.getAsFile();
+        if (!file) return;
+        ev.preventDefault();
+        const reader = new FileReader();
+        reader.onload = async () => {
+            const dataUrl = String(reader.result || "");
+            if (dataUrl.startsWith("data:image/")) {
+                await attachCustomThumbToFamily(state.selectedFamilyId, { imageDataUrl: dataUrl, setAsCover: false });
+            }
+        };
+        reader.readAsDataURL(file);
+    });
+
     async function removeSpecificThumbnail(familyId, thumbPath) {
         try {
             const res = await window.fontVault.removeThumbnail(familyId, thumbPath);
@@ -2482,6 +2762,363 @@
         } catch (err) {
             showToast(`Could not remove thumbnail: ${err.message}`, "error");
         }
+    }
+
+    async function pickCustomThumbForFamily(familyId) {
+        if (!window.fontVault.pickAndAddCustomThumbnail) return;
+        const res = await window.fontVault.pickAndAddCustomThumbnail(familyId, false);
+        if (res && !res.canceled && res.ok) {
+            state.families = res.families || state.families;
+            renderMainViewport();
+            if (state.selectedFamilyId === familyId) openDetailDrawer(familyId);
+            showToast("Custom thumbnail attached ✓", "success");
+        } else if (res && res.error) {
+            showToast(res.error, "error");
+        }
+    }
+
+    async function attachCustomThumbToFamily(familyId, payload) {
+        if (!window.fontVault.addCustomThumbnail) return false;
+        const res = await window.fontVault.addCustomThumbnail({ familyId, ...payload });
+        if (res && res.ok) {
+            state.families = res.families || state.families;
+            renderMainViewport();
+            if (state.selectedFamilyId === familyId) openDetailDrawer(familyId);
+            showToast("Custom thumbnail attached ✓", "success");
+            return true;
+        }
+        if (res && res.error) showToast(res.error, "error");
+        return false;
+    }
+
+    async function setPrimaryThumbnailForFamily(familyId, thumbPath) {
+        if (!window.fontVault.setPrimaryThumbnail) return;
+        const res = await window.fontVault.setPrimaryThumbnail(familyId, thumbPath);
+        if (res && res.ok) {
+            state.families = res.families || state.families;
+            renderMainViewport();
+            if (state.selectedFamilyId === familyId) openDetailDrawer(familyId);
+            showToast("Cover thumbnail updated ✓", "success");
+        }
+    }
+
+    async function copyDrawerSpecimenPng(fam) {
+        const primary = getPrimaryFace(fam);
+        if (!primary) return;
+        const alias = ensureFontFaceLoaded(primary, fam.family, {
+            isVariable: Boolean(fam.capabilities?.isVariable || fam.variableAxes?.length),
+        });
+        const txt = (drawerTesterText?.value || state.testerText || "").trim() || getSampleForFont(fam, state.testerText);
+        const fontPx = Math.max(48, Math.min(144, (Number(drawerSizeSlider?.value) || 36) * 2));
+        const canvas = document.createElement("canvas");
+        const ctx = canvas.getContext("2d");
+        const fontStr = `${fontPx}px "${alias}", sans-serif`;
+        try { await document.fonts.load(fontStr, txt); } catch {}
+        ctx.font = fontStr;
+        const measured = ctx.measureText(txt);
+        const padX = 48;
+        const padY = 40;
+        canvas.width = Math.min(3200, Math.max(240, Math.ceil(measured.width) + padX * 2));
+        canvas.height = Math.min(1200, Math.max(140, Math.ceil(fontPx * 1.9) + padY * 2));
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.font = fontStr;
+        ctx.fillStyle = state.lightTheme ? "#111827" : "#F4F4F5";
+        ctx.textBaseline = "middle";
+        const isRtl = hasArabicChars(txt);
+        ctx.direction = isRtl ? "rtl" : "ltr";
+        ctx.textAlign = "center";
+        ctx.fillText(txt, canvas.width / 2, canvas.height / 2);
+        canvas.toBlob(async (blob) => {
+            if (!blob) return;
+            try {
+                await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+                showToast("Copied specimen PNG to clipboard ✓", "success");
+            } catch (err) {
+                showToast(`Could not copy PNG: ${err.message}`, "error");
+            }
+        }, "image/png");
+    }
+
+    async function copyDrawerSpecimenSvg(fam) {
+        const primary = getPrimaryFace(fam);
+        if (!primary?.file_path || !window.fontVault.renderSpecimenSvg) return;
+        const txt = (drawerTesterText?.value || state.testerText || "").trim() || getSampleForFont(fam, state.testerText);
+        const res = await window.fontVault.renderSpecimenSvg(primary.file_path, txt, 96);
+        if (res && res.ok && res.svg) {
+            try {
+                await navigator.clipboard.writeText(res.svg);
+                showToast("Copied editable vector SVG ✓", "success");
+            } catch (err) {
+                showToast(`Clipboard error: ${err.message}`, "error");
+            }
+        } else {
+            showToast(res?.error || "Could not render SVG for this font", "error");
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // INTERACTIVE WEB IMAGE PICKER MODAL
+    // -----------------------------------------------------------------
+    let wpCurrentFamily = null;
+    let wpSelected = new Map();
+
+    const closeWebPickerModal = () => {
+        if (webPickerModal) webPickerModal.classList.add("hidden");
+    };
+    if (btnCloseWebPicker) btnCloseWebPicker.addEventListener("click", closeWebPickerModal);
+    if (btnWpCancel) btnWpCancel.addEventListener("click", closeWebPickerModal);
+    if (webPickerModal) {
+        webPickerModal.addEventListener("click", (ev) => {
+            if (ev.target === webPickerModal) closeWebPickerModal();
+        });
+    }
+    if (btnWpGoogle) {
+        btnWpGoogle.addEventListener("click", () => {
+            const q = encodeURIComponent(`${wpCurrentFamily?.family || ""} font specimen`);
+            window.fontVault.openExternalUrl(`https://www.google.com/search?tbm=isch&q=${q}`);
+        });
+    }
+    if (btnWpBehance) {
+        btnWpBehance.addEventListener("click", () => {
+            const q = encodeURIComponent(`${wpCurrentFamily?.family || ""} typeface`);
+            window.fontVault.openExternalUrl(`https://www.behance.net/search/projects?search=${q}`);
+        });
+    }
+    if (btnWpSave) {
+        btnWpSave.addEventListener("click", async () => {
+            if (!wpCurrentFamily || wpSelected.size === 0 || !window.fontVault.saveSelectedWebThumbnails) return;
+            btnWpSave.disabled = true;
+            btnWpSave.textContent = "Saving…";
+            try {
+                const res = await window.fontVault.saveSelectedWebThumbnails(
+                    wpCurrentFamily.id,
+                    Array.from(wpSelected.values())
+                );
+                if (res && res.ok) {
+                    state.families = res.families || state.families;
+                    closeWebPickerModal();
+                    renderMainViewport();
+                    if (state.selectedFamilyId === wpCurrentFamily.id) openDetailDrawer(wpCurrentFamily.id);
+                    showToast(`Saved ${res.savedCount || 0} showcase image(s) ✓`, "success");
+                } else {
+                    showToast(res?.error || "Failed to save web images", "error");
+                }
+            } finally {
+                btnWpSave.textContent = "Save Selected Images";
+                btnWpSave.disabled = wpSelected.size === 0;
+            }
+        });
+    }
+
+    async function openWebPickerModal(fam) {
+        if (!webPickerModal || !fam) return;
+        wpCurrentFamily = fam;
+        wpSelected = new Map();
+        if (wpTitle) wpTitle.textContent = `Web Showcase Images — ${fam.family}`;
+        if (wpSub) wpSub.textContent = `Script: ${fam.script || "AR"} · Select posters to save locally`;
+        if (wpStatus) wpStatus.textContent = "Searching Wikipedia, Alfont, FontsInUse, Google Fonts, MyFonts, HarfLibrary & ArFonts…";
+        if (wpGrid) wpGrid.innerHTML = "";
+        if (btnWpSave) {
+            btnWpSave.disabled = true;
+            btnWpSave.textContent = "Save Selected Images";
+        }
+        webPickerModal.classList.remove("hidden");
+        const res = await window.fontVault.searchWebCandidates(fam.id);
+        if (!wpCurrentFamily || wpCurrentFamily.id !== fam.id) return;
+        const candidates = (res && res.ok && Array.isArray(res.candidates)) ? res.candidates : [];
+        if (candidates.length === 0) {
+            if (wpStatus) wpStatus.textContent = "No verified automatic web posters matched. Use Google Images / Behance below & paste with Ctrl+V in the font panel.";
+            return;
+        }
+        if (wpStatus) wpStatus.textContent = `Found ${candidates.length} verified specimen candidate(s). Click to select:`;
+        for (const cand of candidates) {
+            const card = document.createElement("button");
+            card.type = "button";
+            card.className = "wp-card";
+            const img = document.createElement("img");
+            img.src = cand.url;
+            img.loading = "lazy";
+            img.alt = cand.title || fam.family;
+            img.onerror = () => { card.style.display = "none"; };
+            const meta = document.createElement("div");
+            meta.className = "wp-card-meta";
+            meta.textContent = cand.source || "Web";
+            const chk = document.createElement("span");
+            chk.className = "wp-check-badge";
+            chk.textContent = "✓";
+            card.appendChild(img);
+            card.appendChild(meta);
+            card.appendChild(chk);
+            card.addEventListener("click", () => {
+                if (wpSelected.has(cand.url)) {
+                    wpSelected.delete(cand.url);
+                    card.classList.remove("selected");
+                } else {
+                    wpSelected.set(cand.url, cand);
+                    card.classList.add("selected");
+                }
+                if (btnWpSave) {
+                    btnWpSave.disabled = wpSelected.size === 0;
+                    btnWpSave.textContent = wpSelected.size > 0
+                        ? `Save Selected (${wpSelected.size})`
+                        : "Save Selected Images";
+                }
+            });
+            wpGrid.appendChild(card);
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // PROJECT COLLECTIONS & PACKAGING (.ZIP)
+    // -----------------------------------------------------------------
+    function renderCollectionsSidebar() {
+        const cols = Array.isArray(state.collections) ? state.collections : [];
+        if (collectionsCountBadge) collectionsCountBadge.textContent = String(cols.length);
+        if (!sidebarCollectionsList) return;
+        sidebarCollectionsList.innerHTML = "";
+        for (const col of cols) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            const isAct = state.activeCollectionId === col.id;
+            btn.className = "collection-nav-item" + (isAct ? " active" : "");
+            const nameSpan = document.createElement("span");
+            nameSpan.textContent = col.name;
+            const cntSpan = document.createElement("span");
+            cntSpan.className = "nav-count";
+            cntSpan.textContent = String((col.familyIds || []).length);
+            btn.appendChild(nameSpan);
+            btn.appendChild(cntSpan);
+            btn.addEventListener("click", () => {
+                state.activeCollectionId = isAct ? null : col.id;
+                renderCollectionsSidebar();
+                renderMainViewport();
+            });
+            sidebarCollectionsList.appendChild(btn);
+        }
+        if (collectionActiveBar) {
+            const activeCol = cols.find((c) => c.id === state.activeCollectionId);
+            collectionActiveBar.classList.toggle("hidden", !activeCol);
+        }
+    }
+
+    async function handleCreateCollection(nameInput) {
+        const clean = String(nameInput || "").trim();
+        if (!clean || !window.fontVault.createCollection) return null;
+        const res = await window.fontVault.createCollection(clean);
+        if (res && res.ok) {
+            state.collections = res.collections || [];
+            renderCollectionsSidebar();
+            if (accCollections) accCollections.open = true;
+            showToast(`Created collection "${clean}" ✓`, "success");
+            return res.collectionId;
+        }
+        return null;
+    }
+
+    if (btnCreateCollection) {
+        btnCreateCollection.addEventListener("click", async () => {
+            await handleCreateCollection(inputNewCollection?.value);
+            if (inputNewCollection) inputNewCollection.value = "";
+        });
+    }
+    if (btnColActivateAll) {
+        btnColActivateAll.addEventListener("click", async () => {
+            const col = (state.collections || []).find((c) => c.id === state.activeCollectionId);
+            if (!col || !col.familyIds?.length || !window.fontVault.activateCollectionBatch) return;
+            const res = await window.fontVault.activateCollectionBatch(col.familyIds, false);
+            if (res && res.ok) {
+                state.activationMap = res.activationMap || state.activationMap;
+                renderMainViewport();
+                showToast(`Activated ${res.activatedCount} font family(s) from "${col.name}" in Adobe ✓`, "success");
+            }
+        });
+    }
+    if (btnColExportZip) {
+        btnColExportZip.addEventListener("click", async () => {
+            const col = (state.collections || []).find((c) => c.id === state.activeCollectionId);
+            if (!col || !col.familyIds?.length || !window.fontVault.exportFontsZip) return;
+            const res = await window.fontVault.exportFontsZip(col.familyIds, col.name);
+            if (res && !res.canceled && res.ok) {
+                showToast(`Exported ${res.fileCount} font file(s) from "${col.name}" ✓`, "success");
+            } else if (res && !res.canceled && !res.ok) {
+                showToast(res.error || "Zip export failed", "error");
+            }
+        });
+    }
+    if (btnColDelete) {
+        btnColDelete.addEventListener("click", async () => {
+            if (!state.activeCollectionId || !window.fontVault.deleteCollection) return;
+            const res = await window.fontVault.deleteCollection(state.activeCollectionId);
+            if (res && res.ok) {
+                state.collections = res.collections || [];
+                state.activeCollectionId = null;
+                renderCollectionsSidebar();
+                renderMainViewport();
+                showToast("Collection deleted", "info");
+            }
+        });
+    }
+
+    let colModalTargetFam = null;
+    const closeColModal = () => collectionModal && collectionModal.classList.add("hidden");
+    if (btnCloseColModal) btnCloseColModal.addEventListener("click", closeColModal);
+    if (collectionModal) {
+        collectionModal.addEventListener("click", (ev) => {
+            if (ev.target === collectionModal) closeColModal();
+        });
+    }
+    if (btnColModalCreate) {
+        btnColModalCreate.addEventListener("click", async () => {
+            const newId = await handleCreateCollection(colModalNewName?.value);
+            if (colModalNewName) colModalNewName.value = "";
+            if (newId && colModalTargetFam && window.fontVault.updateCollectionMembership) {
+                const res = await window.fontVault.updateCollectionMembership(newId, colModalTargetFam.id, true);
+                if (res && res.ok) state.collections = res.collections || [];
+                renderCollectionsSidebar();
+            }
+            if (colModalTargetFam) renderColModalList(colModalTargetFam);
+        });
+    }
+
+    function renderColModalList(fam) {
+        if (!colModalList) return;
+        colModalList.innerHTML = "";
+        const cols = Array.isArray(state.collections) ? state.collections : [];
+        if (cols.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "setting-desc";
+            empty.textContent = "No collections yet. Enter a name above to create your first project set.";
+            colModalList.appendChild(empty);
+            return;
+        }
+        for (const col of cols) {
+            const row = document.createElement("label");
+            row.className = "col-modal-row";
+            const chk = document.createElement("input");
+            chk.type = "checkbox";
+            chk.checked = Array.isArray(col.familyIds) && col.familyIds.includes(fam.id);
+            chk.addEventListener("change", async () => {
+                const res = await window.fontVault.updateCollectionMembership(col.id, fam.id, chk.checked);
+                if (res && res.ok) {
+                    state.collections = res.collections || [];
+                    renderCollectionsSidebar();
+                    if (state.activeCollectionId === col.id) renderMainViewport();
+                }
+            });
+            const nameSpan = document.createElement("span");
+            nameSpan.textContent = `${col.name} (${(col.familyIds || []).length})`;
+            row.appendChild(chk);
+            row.appendChild(nameSpan);
+            colModalList.appendChild(row);
+        }
+    }
+
+    function openCollectionModalForFamily(fam) {
+        if (!collectionModal || !fam) return;
+        colModalTargetFam = fam;
+        if (colModalTitle) colModalTitle.textContent = `Add "${fam.family}" to Collection`;
+        renderColModalList(fam);
+        collectionModal.classList.remove("hidden");
     }
 
     // -----------------------------------------------------------------
@@ -2574,6 +3211,25 @@
                 inPlaceLbl.appendChild(inPlaceChk);
                 inPlaceLbl.appendChild(document.createTextNode("In-Place"));
 
+                const relocBtn = document.createElement("button");
+                relocBtn.type = "button";
+                relocBtn.className = "btn-outline btn-xs";
+                relocBtn.textContent = "Relocate…";
+                relocBtn.title = "Reconnect this watch folder if its drive or folder path moved";
+                relocBtn.addEventListener("click", async () => {
+                    if (!window.fontVault.relocateWatchedFolder) return;
+                    const res = await window.fontVault.relocateWatchedFolder(wf.path);
+                    if (res && !res.canceled && res.ok) {
+                        state.families = res.families || state.families;
+                        state.savedConfigHint.watchedFolders = res.watchedFolders || [];
+                        renderWatchedFoldersList();
+                        renderMainViewport();
+                        showToast(`Relocated ${res.relocatedFaces || 0} font path(s) ✓`, "success");
+                    } else if (res && res.error) {
+                        showToast(res.error, "error");
+                    }
+                });
+
                 const rmBtn = document.createElement("button");
                 rmBtn.type = "button";
                 rmBtn.className = "btn-outline btn-xs";
@@ -2590,6 +3246,7 @@
                 });
 
                 actions.appendChild(inPlaceLbl);
+                actions.appendChild(relocBtn);
                 actions.appendChild(rmBtn);
                 row.appendChild(info);
                 row.appendChild(actions);
@@ -2642,7 +3299,7 @@
     function applyUpdateStatusUI(info) {
         if (!settingsUpdateStatus) return;
         if (!info) {
-            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v6.5).";
+            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v6.6).";
             if (btnInstallUpdate) btnInstallUpdate.classList.add("hidden");
             return;
         }
@@ -3181,6 +3838,14 @@
         const imageFiles = paths.filter((p) => /\.(jpg|jpeg|png|webp)$/i.test(p));
         const otherPaths = paths.filter((p) => !/\.(ttf|otf|jpg|jpeg|png|webp)$/i.test(p));
 
+        // If Detail Drawer is open and user dropped showcase image(s), attach them to the active font!
+        if (!detailDrawer.classList.contains("hidden") && state.selectedFamilyId && imageFiles.length > 0 && fontFiles.length === 0 && otherPaths.length === 0) {
+            for (const imgPath of imageFiles) {
+                await attachCustomThumbToFamily(state.selectedFamilyId, { filePath: imgPath, setAsCover: false });
+            }
+            return;
+        }
+
         // If user dropped 1 single font (+ optional showcase image), open Single Font Tagging Modal
         if (fontFiles.length === 1 && otherPaths.length === 0) {
             openSingleFontModal(fontFiles[0], imageFiles[0] || "");
@@ -3384,6 +4049,7 @@
     document.querySelectorAll(".nav-filter").forEach((btn) => {
         btn.addEventListener("click", () => {
             const nextScope = btn.dataset.scope;
+            state.onlyMissingThumbIds = null;
             if (nextScope === "icons") {
                 resetAttributeFilters();
             }
@@ -3524,11 +4190,14 @@
 
     btnClearAllFilters.addEventListener("click", () => {
         state.scope = "all";
+        state.activeCollectionId = null;
+        state.onlyMissingThumbIds = null;
         resetAttributeFilters();
         state.searchQuery = "";
         globalSearchEl.value = "";
         btnClearSearch.classList.add("hidden");
         document.querySelectorAll(".nav-filter").forEach((b) => b.classList.toggle("active", b.dataset.scope === "all"));
+        renderCollectionsSidebar();
         renderMainViewport();
     });
 
@@ -3665,8 +4334,10 @@
             applyHideSystemDefaultFonts(Boolean(res.savedConfigHint?.settings?.hideSystemDefaultFonts), false);
             applyAppMode(res.savedConfigHint?.appMode || "user");
             applyUiLanguage(res.savedConfigHint?.settings?.uiLang || "en", false);
+            state.collections = res.collections || [];
             updateTelegramHeaderPill(res.telegramStatus || {});
             refreshSourcesSummaryBadges();
+            renderCollectionsSidebar();
             updateCompareBar();
             populatePresetSelects(state.testerText);
             updateDualRangeUI();
@@ -3933,6 +4604,24 @@
             if (ctxTargetFamily) openDetailDrawer(ctxTargetFamily.id);
         });
     }
+    if (ctxAddThumb) {
+        ctxAddThumb.addEventListener("click", () => {
+            hideCardContextMenu();
+            if (ctxTargetFamily) pickCustomThumbForFamily(ctxTargetFamily.id);
+        });
+    }
+    if (ctxWebPicker) {
+        ctxWebPicker.addEventListener("click", () => {
+            hideCardContextMenu();
+            if (ctxTargetFamily) openWebPickerModal(ctxTargetFamily);
+        });
+    }
+    if (ctxCollection) {
+        ctxCollection.addEventListener("click", () => {
+            hideCardContextMenu();
+            if (ctxTargetFamily) openCollectionModalForFamily(ctxTargetFamily);
+        });
+    }
     if (ctxPinCompare) {
         ctxPinCompare.addEventListener("click", () => {
             hideCardContextMenu();
@@ -3986,6 +4675,9 @@
         if (ev.key === "Escape") {
             hideCardContextMenu();
             if (adobeGuidePopover && !adobeGuidePopover.classList.contains("hidden")) { adobeGuidePopover.classList.add("hidden"); return; }
+            if (webPickerModal && !webPickerModal.classList.contains("hidden")) { closeWebPickerModal(); return; }
+            if (batchWebModal && !batchWebModal.classList.contains("hidden")) { closeBatchWebModal(); return; }
+            if (collectionModal && !collectionModal.classList.contains("hidden")) { closeColModal(); return; }
             if (compareModal && !compareModal.classList.contains("hidden")) { compareModal.classList.add("hidden"); return; }
             if (sourcesModal && !sourcesModal.classList.contains("hidden")) { sourcesModal.classList.add("hidden"); return; }
             if (singleFontModal && !singleFontModal.classList.contains("hidden")) { singleFontModal.classList.add("hidden"); return; }

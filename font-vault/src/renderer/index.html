@@ -16,9 +16,9 @@
         })();
     </script>
     <meta charset="UTF-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; font-src 'self' file: data:; script-src 'self' 'unsafe-inline';" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data: https:; font-src 'self' file: data:; script-src 'self' 'unsafe-inline';" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Arabic Font Vault v6.5 — Adobe Fonts &amp; MyFonts Specimen Browser</title>
+    <title>Arabic Font Vault v6.6 — Adobe Fonts &amp; MyFonts Specimen Browser</title>
     <style id="vault-font-faces"></style>
     <link rel="stylesheet" href="./styles.css" />
 </head>
@@ -31,7 +31,7 @@
                 <div class="brand-text">
                     <div class="brand-title-row">
                         <span class="brand-title">Arabic Font Vault</span>
-                        <span class="version-badge">v6.5</span>
+                        <span class="version-badge">v6.6</span>
                     </div>
                     <span class="brand-sub">Arabic Typography &amp; Adobe Creative Cloud</span>
                 </div>
@@ -131,6 +131,7 @@
             <button id="btn-dev-only-system" class="dev-btn" title="Show only fonts installed on Windows / Adobe CoreSync">Only Installed Fonts</button>
             <button id="btn-rescan-photos" class="dev-btn">Re-Scan Local Photos</button>
             <button id="btn-batch-web-thumbs" class="dev-btn">Fetch Missing Web Thumbnails</button>
+            <button id="btn-batch-web-options" class="dev-btn" title="Choose scope (Current View / Retry Unfound)">Web Lookup Options…</button>
             <button id="btn-reanalyze-lib" class="dev-btn">Re-Calibrate &amp; Re-Analyze Library</button>
             <button id="btn-dedup-fonts" class="dev-btn" title="Remove duplicate font faces &amp; cross-format (.ttf/.otf) duplicates">Remove Duplicate Fonts</button>
             <button id="btn-dedup-photos" class="dev-btn" title="Detect &amp; remove exact &amp; visually identical duplicate photos (even with different filenames/sizes)">Deduplicate Photos</button>
@@ -201,6 +202,29 @@
                         <span id="count-icons" class="nav-count">0</span>
                     </button>
                 </div>
+
+                <!-- Project Collections (Collapsed until created or opened) -->
+                <details id="acc-collections" class="mf-accordion">
+                    <summary class="mf-acc-header">
+                        <span class="mf-acc-title-wrap">
+                            <span class="mf-acc-title">Collections</span>
+                            <span id="collections-count-badge" class="nav-count">0</span>
+                        </span>
+                        <span class="mf-chevron" aria-hidden="true">⌄</span>
+                    </summary>
+                    <div class="mf-acc-body">
+                        <div class="collections-create-row">
+                            <input id="input-new-collection" type="text" placeholder="New project kit name…" />
+                            <button id="btn-create-collection" class="btn-outline btn-xs" type="button">+ New</button>
+                        </div>
+                        <div id="sidebar-collections-list" class="collections-list"></div>
+                        <div id="collection-active-bar" class="collection-active-bar hidden">
+                            <button id="btn-col-activate-all" class="btn-outline btn-xs" type="button" title="Activate all fonts in this collection inside Adobe">Activate Set</button>
+                            <button id="btn-col-export-zip" class="btn-outline btn-xs" type="button" title="Export this collection's fonts as a .zip pack">Export .zip</button>
+                            <button id="btn-col-delete" class="btn-outline btn-xs danger-text" type="button" title="Delete collection">Delete</button>
+                        </div>
+                    </div>
+                </details>
 
                 <!-- 1. Writing System & Language (Expanded by default) -->
                 <details class="mf-accordion" open>
@@ -550,6 +574,11 @@
                     <div class="dropdown-wrap">
                         <button id="btn-drawer-more" class="btn-outline" title="More actions">⋯</button>
                         <div id="drawer-more-menu" class="dropdown-menu hidden">
+                            <button id="btn-dm-add-thumb">Add Custom Thumbnail…</button>
+                            <button id="btn-dm-web-picker">Find Web Images…</button>
+                            <button id="btn-dm-collection">Add to Collection…</button>
+                            <button id="btn-dm-export-zip">Package Font (.zip)…</button>
+                            <hr class="ctx-sep" />
                             <button id="btn-dm-copy-family">Copy Family Name</button>
                             <button id="btn-dm-copy-ps">Copy PostScript Name</button>
                             <button id="btn-dm-reveal">Show File in Explorer</button>
@@ -571,9 +600,16 @@
                 </div>
 
                 <div class="drawer-scroll">
-                    <div id="drawer-thumbs-wrap" class="drawer-thumbs-wrap hidden">
-                        <div class="section-label">Showcase Posters</div>
+                    <div id="drawer-thumbs-wrap" class="drawer-thumbs-wrap">
+                        <div class="section-header-row" style="margin-bottom:6px;">
+                            <span class="section-label">Showcase Posters</span>
+                            <div style="display:flex;gap:5px;align-items:center;">
+                                <button id="btn-drawer-add-thumb" class="btn-outline btn-xs" type="button" title="Add image file or paste with Ctrl+V">+ Image</button>
+                                <button id="btn-drawer-pick-web" class="btn-outline btn-xs" type="button" title="Search & pick verified web images">Web Search</button>
+                            </div>
+                        </div>
                         <div id="drawer-thumbs-strip" class="drawer-thumbs-strip"></div>
+                        <div id="drawer-thumbs-hint" class="drawer-thumbs-hint">Drop an image or press Ctrl+V anywhere in this panel to attach a custom poster</div>
                     </div>
 
                     <div id="drawer-tags" class="drawer-tags"></div>
@@ -675,7 +711,10 @@
                             <span class="inline-label">Preview Size</span>
                             <input id="drawer-size-slider" type="range" min="18" max="72" value="28" />
                             <span id="drawer-size-val" class="slider-val">28px</span>
+                            <button id="btn-drawer-copy-png" class="btn-outline btn-xs" type="button" title="Copy preview text as transparent high-res PNG">Copy PNG</button>
+                            <button id="btn-drawer-copy-svg" class="btn-outline btn-xs" type="button" title="Copy preview text as editable vector SVG">Copy SVG</button>
                         </div>
+                        <div id="drawer-ot-features" class="drawer-ot-features hidden"></div>
                     </div>
 
                     <!-- Variable Font Axes Sliders (shown when font has OpenType fvar axes) -->
@@ -979,7 +1018,7 @@
                 <div class="setting-row">
                     <div>
                         <div class="setting-title">Software Updates</div>
-                        <div id="settings-update-status" class="setting-desc">Current version: v6.5</div>
+                        <div id="settings-update-status" class="setting-desc">Current version: v6.6</div>
                     </div>
                     <div style="display:flex;gap:8px;align-items:center;">
                         <button id="btn-check-updates" class="btn-outline">Check Now</button>
@@ -1130,6 +1169,7 @@
         </div>
         <div class="compare-bar-actions">
             <button id="btn-open-compare" class="btn-primary btn-xs" type="button">Compare Side-by-Side</button>
+            <button id="btn-merge-pinned" class="btn-outline btn-xs hidden" type="button" title="Merge pinned split families into the first font">Merge Into One</button>
             <button id="btn-clear-compare" class="btn-outline btn-xs" type="button">Clear</button>
         </div>
     </div>
@@ -1217,10 +1257,86 @@
         </div>
     </div>
 
+    <!-- Web Image Candidate Picker Modal -->
+    <div id="web-picker-modal-backdrop" class="modal-backdrop hidden">
+        <div class="modal-card web-picker-modal-card">
+            <div class="modal-header">
+                <div>
+                    <h3 id="wp-title">Find Web Showcase Images</h3>
+                    <p id="wp-sub" class="modal-sub">Select verified specimen images to save onto this font</p>
+                </div>
+                <button id="btn-close-web-picker" class="icon-btn" type="button">×</button>
+            </div>
+            <div class="modal-body">
+                <div id="wp-status" class="setting-desc" style="margin-bottom:10px;">Searching typography catalogs…</div>
+                <div id="wp-grid" class="wp-grid"></div>
+                <div id="wp-fallback-links" class="wp-fallback-links">
+                    <span class="setting-desc">Didn't see the right poster? Search manually &amp; paste with Ctrl+V:</span>
+                    <button id="btn-wp-google" class="btn-outline btn-xs" type="button">Google Images ↗</button>
+                    <button id="btn-wp-behance" class="btn-outline btn-xs" type="button">Behance ↗</button>
+                </div>
+                <div class="modal-actions" style="margin-top:14px;">
+                    <button id="btn-wp-cancel" class="btn-outline" type="button">Cancel</button>
+                    <button id="btn-wp-save" class="btn-primary" type="button" disabled>Save Selected Images</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Batch Web Lookup Options Modal -->
+    <div id="batch-web-modal-backdrop" class="modal-backdrop hidden">
+        <div class="modal-card" style="max-width:440px;">
+            <div class="modal-header">
+                <div>
+                    <h3>Fetch Missing Thumbnails</h3>
+                    <p class="modal-sub">Target the whole vault or only fonts in your current filter/search</p>
+                </div>
+                <button id="btn-close-batch-web" class="icon-btn" type="button">×</button>
+            </div>
+            <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;">
+                <label class="wf-check-label">
+                    <input id="bw-scope-current" type="checkbox" checked />
+                    <span id="bw-scope-label">Only fonts in current filtered view</span>
+                </label>
+                <label class="wf-check-label">
+                    <input id="bw-retry-unfound" type="checkbox" />
+                    <span>Retry fonts previously marked not found</span>
+                </label>
+                <div class="modal-actions">
+                    <button id="btn-bw-cancel" class="btn-outline" type="button">Cancel</button>
+                    <button id="btn-bw-start" class="btn-primary" type="button">Start Web Lookup</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Add to Collection Modal -->
+    <div id="collection-modal-backdrop" class="modal-backdrop hidden">
+        <div class="modal-card" style="max-width:400px;">
+            <div class="modal-header">
+                <div>
+                    <h3 id="col-modal-title">Add to Collection</h3>
+                    <p class="modal-sub">Organize fonts into reusable project sets</p>
+                </div>
+                <button id="btn-close-col-modal" class="icon-btn" type="button">×</button>
+            </div>
+            <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
+                <div class="collections-create-row">
+                    <input id="col-modal-new-name" type="text" placeholder="Create new collection…" />
+                    <button id="btn-col-modal-create" class="btn-outline btn-xs" type="button">+ Create</button>
+                </div>
+                <div id="col-modal-list" class="collections-modal-list"></div>
+            </div>
+        </div>
+    </div>
+
     <!-- Right-Click Card Context Menu -->
     <div id="card-context-menu" class="card-context-menu hidden" role="menu">
         <button id="ctx-activate" type="button">Activate in Adobe</button>
         <button id="ctx-open-drawer" type="button">Open Specimen &amp; Glyphs</button>
+        <button id="ctx-add-thumb" type="button">Add Custom Thumbnail…</button>
+        <button id="ctx-web-picker" type="button">Find Web Images…</button>
+        <button id="ctx-collection" type="button">Add to Collection…</button>
         <button id="ctx-pin-compare" type="button">☆ Pin to Compare</button>
         <button id="ctx-copy-name" type="button">Copy Family Name</button>
         <button id="ctx-reveal" type="button">Show File in Explorer</button>

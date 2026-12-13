@@ -8,7 +8,9 @@ Connect directly to Telegram via **MTProto (GramJS)** or import local font folde
 
 ## Features
 
-- **MyFonts & Adobe Fonts Inspired UI (`v6.5`):**
+- **MyFonts & Adobe Fonts Inspired UI (`v6.6`):**
+  - **Custom Thumbnails & Interactive Web Picker:** Attach showcase images directly from User Mode via `+ Image`, drag-and-drop, or `Ctrl+V` clipboard paste; promote any poster with `Set Cover`; or browse verified web candidates across Wikipedia Specimen, Alfont, FontsInUse, Google Fonts, MyFonts, HarfLibrary, and ArFonts with scoped batch lookup (`Current Filtered View` / `Retry Unfound`).
+  - **Project Collections, Specimen Copy (PNG/SVG) & Live OpenType Features:** Organize fonts into reusable project kits (`Activate Set`, `Export .zip`), package families as `.zip`, copy transparent `2x` specimen PNGs or editable vector SVGs, toggle live `GSUB` OpenType features (`salt`, `liga`, `swsh`, `ss01`–`ss20`), relocate moved watch folders, and merge split families.
   - **Interactive Variable Font Axes (`fvar`):** Automatically extracts OpenType `fvar` axes (`wght`, `wdth`, `slnt`, `opsz`, etc.) and named instances, rendering live interactive axis sliders inside the Family Detail Drawer that update `font-variation-settings` in real time.
   - **Strict Missing-Only & Language-Verified Multi-Thumbnail Web Lookup:** Searches only non-default, non-icon fonts missing thumbnails; validates Arabic vs. Latin script compatibility before downloading posters; downloads multiple verified showcase posters across catalogs with perceptual deduplication; and supports instant cancellation via the **Stop** button.
   - **Clean System/Installed Font Referencing:** Never duplicates Windows/User/CoreSync installed fonts into Vault `fonts/`, automatically relocates existing system font copies back to their OS paths, and fixes Light/Dark checkbox visibility.

@@ -732,6 +732,26 @@ function inspectFontGlyphs(filePath, opts = {}) {
     };
 }
 
+function renderSpecimenSvg(filePath, text, fontSize = 72) {
+    if (!filePath || !fs.existsSync(filePath)) return { ok: false, error: "Font file not found." };
+    const cleanText = String(text || "").trim();
+    if (!cleanText) return { ok: false, error: "Preview text is empty." };
+    const buf = fs.readFileSync(filePath);
+    const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+    const font = opentype.parse(ab);
+    const size = Math.max(24, Math.min(240, Number(fontSize) || 72));
+    const pathObj = font.getPath(cleanText, 0, size, size, { kerning: true });
+    const bb = pathObj.getBoundingBox();
+    const w = Math.max(10, bb.x2 - bb.x1);
+    const h = Math.max(10, bb.y2 - bb.y1);
+    const pad = Math.round(size * 0.18);
+    const viewBox = `${(bb.x1 - pad).toFixed(1)} ${(bb.y1 - pad).toFixed(1)} ${(w + pad * 2).toFixed(1)} ${(h + pad * 2).toFixed(1)}`;
+    const pathData = pathObj.toPathData(2);
+    if (!pathData) return { ok: false, error: "Could not vectorize specimen text." };
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${viewBox}" width="${Math.round(w + pad * 2)}" height="${Math.round(h + pad * 2)}"><path d="${pathData}" fill="currentColor"/></svg>`;
+    return { ok: true, svg };
+}
+
 module.exports = {
     STYLE_RULES,
     parseFontFile,
@@ -741,4 +761,5 @@ module.exports = {
     inspectFontGlyphs,
     extractVariableAxes,
     extractVariableInstances,
+    renderSpecimenSvg,
 };

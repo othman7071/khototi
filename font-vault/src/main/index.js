@@ -20,6 +20,16 @@ const {
     matchMissingLocalPhotosInDb,
     changeRootDirectory,
     removeThumbnailFromFamily,
+    addCustomThumbnailToFamily,
+    setPrimaryThumbnailForFamily,
+    searchWebCandidatesForFamily,
+    saveSelectedWebThumbnailsForFamily,
+    createCollection,
+    deleteCollection,
+    updateCollectionMembership,
+    exportFontsToZip,
+    relocateWatchedFolderPath,
+    mergeFamiliesInVault,
     saveManualFamilyOverride,
     deleteFamilyFromVault,
     previewSingleFontFile,
@@ -27,7 +37,7 @@ const {
     deduplicateLibrary,
     deduplicateLibraryPhotos,
 } = require("./vaultStore");
-const { inspectFontGlyphs } = require("./fontParser");
+const { inspectFontGlyphs, renderSpecimenSvg } = require("./fontParser");
 const {
     getActivationStatusMap,
     activateFontFaces,
@@ -166,7 +176,7 @@ function createWindow(forceShow = null) {
         show: false,
         backgroundColor: cfg.lightTheme ? "#FFFFFF" : "#121214",
         icon: iconPath || undefined,
-        title: "Arabic Font Vault v6.5 — Adobe Fonts & MyFonts Specimen Browser",
+        title: "Arabic Font Vault v6.6 — Adobe Fonts & MyFonts Specimen Browser",
         autoHideMenuBar: true,
         webPreferences: {
             preload: path.join(__dirname, "preload.js"),
@@ -385,6 +395,13 @@ function createWindow(forceShow = null) {
                             const dedupPhotosBtnExists = Boolean(document.getElementById("btn-dedup-photos"));
                             const hasDedupPhotosBridge = typeof window.fontVault.deduplicatePhotos === "function";
                             const hasCancelWebFetch = typeof window.fontVault.cancelWebFetch === "function";
+                            const hasCustomThumbBridge = typeof window.fontVault.addCustomThumbnail === "function" && typeof window.fontVault.setPrimaryThumbnail === "function";
+                            const hasCollectionsBridge = typeof window.fontVault.createCollection === "function" && typeof window.fontVault.exportFontsZip === "function";
+                            const hasRenderSvgBridge = typeof window.fontVault.renderSpecimenSvg === "function";
+                            const drawerAddThumbBtnExists = Boolean(document.getElementById("btn-drawer-add-thumb"));
+                            const otFeaturesElExists = Boolean(document.getElementById("drawer-ot-features"));
+                            const collectionsAccExists = Boolean(document.getElementById("acc-collections"));
+                            const webPickerModalExists = Boolean(document.getElementById("web-picker-modal-backdrop"));
 
                             const startedLight = document.body.classList.contains("light-theme");
                             if (!startedLight) document.getElementById("btn-surface-toggle").click();
@@ -507,6 +524,13 @@ function createWindow(forceShow = null) {
                                 dedupPhotosBtnExists,
                                 hasDedupPhotosBridge,
                                 hasCancelWebFetch,
+                                hasCustomThumbBridge,
+                                hasCollectionsBridge,
+                                hasRenderSvgBridge,
+                                drawerAddThumbBtnExists,
+                                otFeaturesElExists,
+                                collectionsAccExists,
+                                webPickerModalExists,
                                 uncheckedCbBg,
                                 checkedCbBg,
                                 varAxesVisible,
@@ -663,6 +687,7 @@ ipcMain.handle("vault:get-state", async () => {
             devThumbHeight: Number(cfg.devThumbHeight) || 190,
             settings: cfg.settings || {},
             watchedFolders: cfg.watchedFolders || [],
+            collections: cfg.collections || [],
             proxy: cfg.proxy || {},
         },
     };
@@ -900,9 +925,12 @@ ipcMain.handle("vault:fetch-web-family", async (_ev, { familyId, force }) => {
     return await fetchWebThumbnailsForFamily(familyId, Boolean(force));
 });
 
-ipcMain.handle("vault:batch-fetch-web", async () => {
-    return await batchFetchMissingWebThumbnails((prog) => {
-        emitToRenderer("web-fetch-progress", prog);
+ipcMain.handle("vault:batch-fetch-web", async (_ev, opts = {}) => {
+    return await batchFetchMissingWebThumbnails({
+        ...(opts || {}),
+        onProgress: (prog) => {
+            emitToRenderer("web-fetch-progress", prog);
+        },
     });
 });
 
@@ -912,6 +940,86 @@ ipcMain.handle("vault:cancel-web-fetch", async () => {
 
 ipcMain.handle("vault:relocate-system-copies", async () => {
     return relocateSystemFontCopiesFromVault();
+});
+
+ipcMain.handle("vault:add-custom-thumbnail", async (_ev, payload) => {
+    return addCustomThumbnailToFamily(payload?.familyId, payload);
+});
+
+ipcMain.handle("vault:pick-custom-thumbnail", async (_ev, { familyId, setAsCover = true }) => {
+    const pick = await dialog.showOpenDialog(mainWindow, {
+        title: "Choose Custom Poster / Thumbnail Image",
+        properties: ["openFile"],
+        filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "webp"] }],
+    });
+    if (pick.canceled || !pick.filePaths?.length) {
+        return { ok: true, canceled: true };
+    }
+    return addCustomThumbnailToFamily(familyId, { filePath: pick.filePaths[0], setAsCover });
+});
+
+ipcMain.handle("vault:set-primary-thumbnail", async (_ev, { familyId, thumbPath }) => {
+    return setPrimaryThumbnailForFamily(familyId, thumbPath);
+});
+
+ipcMain.handle("vault:search-web-candidates", async (_ev, familyId) => {
+    return await searchWebCandidatesForFamily(familyId);
+});
+
+ipcMain.handle("vault:save-selected-web-thumbs", async (_ev, { familyId, items }) => {
+    return await saveSelectedWebThumbnailsForFamily(familyId, items);
+});
+
+ipcMain.handle("vault:create-collection", async (_ev, name) => {
+    return createCollection(name);
+});
+
+ipcMain.handle("vault:delete-collection", async (_ev, collectionId) => {
+    return deleteCollection(collectionId);
+});
+
+ipcMain.handle("vault:update-collection-member", async (_ev, { collectionId, familyId, add }) => {
+    return updateCollectionMembership(collectionId, familyId, add !== false);
+});
+
+ipcMain.handle("vault:export-fonts-zip", async (_ev, { familyIds = [], defaultName = "FontPack" }) => {
+    const safeName = String(defaultName || "FontPack").replace(/[<>:"/\\|?*]+/g, "_");
+    const save = await dialog.showSaveDialog(mainWindow, {
+        title: "Package Fonts as ZIP Archive",
+        defaultPath: `${safeName}.zip`,
+        filters: [{ name: "ZIP Archive", extensions: ["zip"] }],
+    });
+    if (save.canceled || !save.filePath) {
+        return { ok: true, canceled: true };
+    }
+    return exportFontsToZip({ familyIds, outputPath: save.filePath });
+});
+
+ipcMain.handle("vault:relocate-watched-folder", async (_ev, oldPath) => {
+    const pick = await dialog.showOpenDialog(mainWindow, {
+        title: `Locate Moved Folder (${path.basename(String(oldPath || ""))})`,
+        properties: ["openDirectory"],
+    });
+    if (pick.canceled || !pick.filePaths?.length) {
+        return { ok: true, canceled: true };
+    }
+    const res = relocateWatchedFolderPath(oldPath, pick.filePaths[0]);
+    if (res && res.ok) {
+        restartFolderWatchers();
+    }
+    return res;
+});
+
+ipcMain.handle("vault:merge-families", async (_ev, { targetFamilyId, sourceFamilyIds }) => {
+    return mergeFamiliesInVault(targetFamilyId, sourceFamilyIds);
+});
+
+ipcMain.handle("vault:render-specimen-svg", async (_ev, { filePath, text, fontSize }) => {
+    try {
+        return renderSpecimenSvg(filePath, text, fontSize);
+    } catch (err) {
+        return { ok: false, error: err?.message || "SVG export failed" };
+    }
 });
 
 ipcMain.handle("vault:set-app-mode", async (_ev, mode) => {
@@ -1004,6 +1112,39 @@ ipcMain.handle("adobe:deactivate", async (_ev, { familyId, facePostscripts, remo
     const activation = getActivationStatusMap();
     return {
         ...res,
+        activationMap: activation.map,
+        adobeCommonWritable: activation.adobeCommonWritable,
+        masterFavoritesCount: activation.master.count,
+    };
+});
+
+ipcMain.handle("adobe:activate-batch", async (_ev, { familyIds = [], deactivateOthers = false }) => {
+    const db = loadVaultDb();
+    const targetSet = new Set((familyIds || []).map(String));
+    const activationBefore = getActivationStatusMap();
+    if (deactivateOthers) {
+        for (const fam of db.families) {
+            if (targetSet.has(fam.id)) continue;
+            const anyActive = (fam.faces || []).some((fc) => activationBefore.map[fc.ps]);
+            if (anyActive) {
+                try {
+                    await deactivateFontFaces(fam, null, true);
+                } catch {}
+            }
+        }
+    }
+    let activatedCount = 0;
+    for (const fam of db.families) {
+        if (!targetSet.has(fam.id)) continue;
+        try {
+            await activateFontFaces(fam, null);
+            activatedCount++;
+        } catch {}
+    }
+    const activation = getActivationStatusMap();
+    return {
+        ok: true,
+        activatedCount,
         activationMap: activation.map,
         adobeCommonWritable: activation.adobeCommonWritable,
         masterFavoritesCount: activation.master.count,
