@@ -80,6 +80,11 @@ contextBridge.exposeInMainWorld("fontVault", {
     tgFetchSoliSpirit: () => ipcRenderer.invoke("tg:fetch-solispirit"),
     tgOpenApiPortal: (proxyCfg) => ipcRenderer.invoke("tg:open-api-portal", proxyCfg),
 
+    // Foundry Profiles & Editorial Bios
+    getFoundryProfile: (foundryName) => ipcRenderer.invoke("vault:get-foundry-profile", foundryName),
+    getFontBio: (familyId) => ipcRenderer.invoke("vault:get-font-bio", familyId),
+    backfillFoundries: () => ipcRenderer.invoke("vault:backfill-foundries"),
+
     // Experimental Multi-Source R&D (v7.0-exp)
     expSyncFondFontFull: () => ipcRenderer.invoke("exp:sync-fondfont-full"),
     expSyncFontsHubFull: () => ipcRenderer.invoke("exp:sync-fontshub-full"),
@@ -113,6 +118,7 @@ contextBridge.exposeInMainWorld("fontVault", {
             "update-status",
             "update-download-progress",
             "exp-sync-progress",
+            "exp-families-chunk",
         ]);
         if (!valid.has(channel)) return () => {};
         const wrapped = (_event, data) => handler(data);

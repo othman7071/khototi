@@ -17,6 +17,7 @@ const {
     scanSystemArabicFonts,
     relocateSystemFontCopiesFromVault,
     extractMissingVariableAxesInDb,
+    backfillFoundryMetadataInDb,
     matchMissingLocalPhotosInDb,
     changeRootDirectory,
     removeThumbnailFromFamily,
@@ -38,6 +39,7 @@ const {
     deduplicateLibraryPhotos,
 } = require("./vaultStore");
 const { inspectFontGlyphs, renderSpecimenSvg } = require("./fontParser");
+const { getFoundryProfile, getFontEditorialBio } = require("./foundryService");
 const {
     loadExpDb,
     findExpFamilyById,
@@ -413,6 +415,14 @@ function createWindow(forceShow = null) {
                             const otFeaturesElExists = Boolean(document.getElementById("drawer-ot-features"));
                             const collectionsAccExists = Boolean(document.getElementById("acc-collections"));
                             const webPickerModalExists = Boolean(document.getElementById("web-picker-modal-backdrop"));
+                            const foundriesAccExists = Boolean(document.getElementById("acc-foundries"));
+                            const foundryBannerExists = Boolean(document.getElementById("foundry-page-banner"));
+                            const drawerFoundryBtnExists = Boolean(document.getElementById("drawer-foundry-btn"));
+                            const removePhraseBtnExists = Boolean(document.getElementById("btn-remove-phrase"));
+                            const drawerRemovePhraseBtnExists = Boolean(document.getElementById("btn-drawer-remove-phrase"));
+                            const removeBtnHiddenOnDefault = document.getElementById("btn-remove-phrase")?.classList.contains("hidden");
+                            const expDlFondFontExists = Boolean(document.getElementById("btn-exp-dl-fondfont"));
+                            const expDlFontsHubExists = Boolean(document.getElementById("btn-exp-dl-fontshub"));
 
                             const startedLight = document.body.classList.contains("light-theme");
                             if (!startedLight) document.getElementById("btn-surface-toggle").click();
@@ -542,6 +552,14 @@ function createWindow(forceShow = null) {
                                 otFeaturesElExists,
                                 collectionsAccExists,
                                 webPickerModalExists,
+                                foundriesAccExists,
+                                foundryBannerExists,
+                                drawerFoundryBtnExists,
+                                removePhraseBtnExists,
+                                drawerRemovePhraseBtnExists,
+                                removeBtnHiddenOnDefault,
+                                expDlFondFontExists,
+                                expDlFontsHubExists,
                                 uncheckedCbBg,
                                 checkedCbBg,
                                 varAxesVisible,
@@ -635,6 +653,19 @@ app.whenReady().then(async () => {
                 .catch(() => {});
         }
     }, 1000);
+
+    // Quietly backfill normalized foundry/designer headers for older DB entries in small chunks
+    setTimeout(() => {
+        if (isSmokeTest) return;
+        const stepFoundries = () => {
+            try {
+                const r = backfillFoundryMetadataInDb(350);
+                if (r.updated > 0) emitToRenderer("vault-updated-batch", { foundriesBackfilled: r.updated });
+                if (r.remaining > 0) setTimeout(stepFoundries, 150);
+            } catch {}
+        };
+        stepFoundries();
+    }, 2200);
 
     // Quietly check GitHub Releases for app updates on startup if enabled
     setTimeout(async () => {
@@ -1151,16 +1182,35 @@ ipcMain.handle("adobe:deactivate", async (_ev, { familyId, facePostscripts, remo
     };
 });
 
+// Foundry Profiles & Font Editorial Descriptions (Lazy + Cached)
+ipcMain.handle("vault:get-foundry-profile", async (_ev, foundryName) => {
+    return await getFoundryProfile(foundryName);
+});
+
+ipcMain.handle("vault:get-font-bio", async (_ev, familyId) => {
+    const fam = String(familyId || "").startsWith("exp_")
+        ? findExpFamilyById(familyId)
+        : loadVaultDb().families.find((f) => f.id === familyId);
+    if (!fam) return { ok: false };
+    return await getFontEditorialBio(fam);
+});
+
+ipcMain.handle("vault:backfill-foundries", async () => {
+    return backfillFoundryMetadataInDb(2000);
+});
+
 // Experimental Multi-Source R&D (v7.0-exp) — Isolated in vault_sources_exp/
 ipcMain.handle("exp:sync-fondfont-full", async () => {
     return await syncFondFontFullCatalog({
         onProgress: (prog) => emitToRenderer("exp-sync-progress", prog),
+        onChunk: (chunk) => emitToRenderer("exp-families-chunk", chunk),
     });
 });
 
 ipcMain.handle("exp:sync-fontshub-full", async () => {
     return await syncFontsHubFullCatalog({
         onProgress: (prog) => emitToRenderer("exp-sync-progress", prog),
+        onChunk: (chunk) => emitToRenderer("exp-families-chunk", chunk),
     });
 });
 

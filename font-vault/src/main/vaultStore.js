@@ -5,7 +5,7 @@ const crypto = require("crypto");
 const { Worker } = require("worker_threads");
 const { safeStorage } = require("electron");
 const paths = require("./paths");
-const { parseFontFile, autoTagFontStyles, detectIconOrSymbolPack } = require("./fontParser");
+const { parseFontFile, autoTagFontStyles, detectIconOrSymbolPack, extractFoundryMetadataFromFile } = require("./fontParser");
 const { extractFontArchive, extractFontArchiveWithMedia } = require("./archiveExtractor");
 const {
     loadTelegramExportFromDir,
@@ -942,6 +942,9 @@ function applyParsedFontToDb(db, item, meta = {}, ctx = null, nowIso = new Date(
             id: crypto.createHash("md5").update(famKey).digest("hex").slice(0, 12),
             family: item.family,
             postscript: item.postscript,
+            foundry: item.foundry || "",
+            designer: item.designer || "",
+            fontDescription: item.fontDescription || "",
             script: item.script,
             isIconFont,
             supports_arabic: item.supports_arabic,
@@ -1055,6 +1058,9 @@ function applyParsedFontToDb(db, item, meta = {}, ctx = null, nowIso = new Date(
         if (item.glyphSample && (!famDoc.glyphSample || (item.glyphSample.ar?.length || 0) > (famDoc.glyphSample.ar?.length || 0))) {
             famDoc.glyphSample = item.glyphSample;
         }
+        if (item.foundry && !famDoc.foundry) famDoc.foundry = item.foundry;
+        if (item.designer && !famDoc.designer) famDoc.designer = item.designer;
+        if (item.fontDescription && !famDoc.fontDescription) famDoc.fontDescription = item.fontDescription;
         if (Array.isArray(item.variableAxes) && item.variableAxes.length > 0 && (!Array.isArray(famDoc.variableAxes) || famDoc.variableAxes.length === 0)) {
             famDoc.variableAxes = item.variableAxes;
         }
@@ -1855,6 +1861,9 @@ function reanalyzeLibraryOpenType() {
                     puaCount: parsed.capabilities.puaCount || 0,
                     enLetterCount: parsed.capabilities.enLetterCount || 0,
                 };
+                if (parsed.foundry && !fam.foundry) fam.foundry = parsed.foundry;
+                if (parsed.designer && !fam.designer) fam.designer = parsed.designer;
+                if (parsed.fontDescription && !fam.fontDescription) fam.fontDescription = parsed.fontDescription;
                 if (parsed.glyphSample) fam.glyphSample = parsed.glyphSample;
                 if (Array.isArray(parsed.variableAxes) && parsed.variableAxes.length > 0) {
                     fam.variableAxes = parsed.variableAxes;
@@ -1956,6 +1965,37 @@ function extractMissingVariableAxesInDb(existingDb = null) {
     db.variableAxesExtractedAt = new Date().toISOString();
     if (!existingDb) saveVaultDb(db);
     return { ok: true, updatedCount };
+}
+
+/**
+ * Lightweight startup header-only backfill for existing fonts missing normalized foundry/designer metadata.
+ */
+function backfillFoundryMetadataInDb(limit = 250) {
+    const db = loadVaultDb();
+    let updated = 0;
+    let remaining = 0;
+    for (const fam of db.families || []) {
+        if (fam.foundryChecked) continue;
+        if (updated >= limit) {
+            remaining++;
+            continue;
+        }
+        const primary = (fam.faces || []).find((fc) => fc.file_path && fs.existsSync(fc.file_path));
+        fam.foundryChecked = true;
+        if (primary) {
+            const meta = extractFoundryMetadataFromFile(primary.file_path, fam.family);
+            if (meta) {
+                if (meta.foundry && !fam.foundry) fam.foundry = meta.foundry;
+                if (meta.designer && !fam.designer) fam.designer = meta.designer;
+                if (meta.fontDescription && !fam.fontDescription) fam.fontDescription = meta.fontDescription;
+                updated++;
+            }
+        }
+    }
+    if (updated > 0 || remaining === 0) {
+        saveVaultDb(db);
+    }
+    return { ok: true, updated, remaining, families: db.families };
 }
 
 /**
@@ -3438,6 +3478,7 @@ module.exports = {
     scanSystemArabicFonts,
     relocateSystemFontCopiesFromVault,
     extractMissingVariableAxesInDb,
+    backfillFoundryMetadataInDb,
     isSystemOrInstalledFontPath,
     changeRootDirectory,
     removeThumbnailFromFamily,

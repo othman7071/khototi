@@ -90,6 +90,9 @@
         expCatFilter: "ALL",
         expHydrationAttempted: new Set(),
         expSecurityCooldownUntil: 0,
+        selectedFoundries: new Set(),
+        activeFoundryPage: null,
+        foundrySearchQuery: "",
     };
 
     function findKnownFamily(familyId) {
@@ -356,6 +359,7 @@
     const samplePresetSelect = $("sample-preset-select");
     const testerTextEl = $("tester-text");
     const btnSavePhrase = $("btn-save-phrase");
+    const btnRemovePhrase = $("btn-remove-phrase");
     const sliderSize = $("slider-size");
     const valSize = $("val-size");
     const visibleCountLabel = $("visible-count-label");
@@ -366,6 +370,19 @@
 
     const emptyStateEl = $("empty-state");
     const vaultViewport = $("vault-viewport");
+    const foundryPageBanner = $("foundry-page-banner");
+    const foundryPageAvatar = $("foundry-page-avatar");
+    const foundryPageTitle = $("foundry-page-title");
+    const foundryPageCount = $("foundry-page-count");
+    const foundryPageSource = $("foundry-page-source");
+    const btnFoundryExt = $("btn-foundry-ext");
+    const btnCloseFoundryPage = $("btn-close-foundry-page");
+    const foundryPageBio = $("foundry-page-bio");
+    const foundryPageRelated = $("foundry-page-related");
+    const accFoundries = $("acc-foundries");
+    const foundriesCountBadge = $("foundries-count-badge");
+    const foundrySearchInput = $("foundry-search-input");
+    const sidebarFoundriesList = $("sidebar-foundries-list");
     const specimenGridEl = $("specimen-grid");
     const typeTesterListEl = $("type-tester-list");
     const posterGalleryEl = $("poster-gallery");
@@ -377,6 +394,8 @@
     const drawerScriptBadge = $("drawer-script-badge");
     const drawerWeightsBadge = $("drawer-weights-badge");
     const drawerFamilyName = $("drawer-family-name");
+    const drawerFoundryBtn = $("drawer-foundry-btn");
+    const drawerFontDesc = $("drawer-font-desc");
     const btnDrawerActivateAll = $("btn-drawer-activate-all");
     const btnDrawerPin = $("btn-drawer-pin");
     const btnDrawerMore = $("btn-drawer-more");
@@ -416,6 +435,7 @@
     const drawerDevJson = $("drawer-dev-json");
     const drawerPresetSelect = $("drawer-preset-select");
     const btnDrawerSavePhrase = $("btn-drawer-save-phrase");
+    const btnDrawerRemovePhrase = $("btn-drawer-remove-phrase");
     const btnDrawerCopyPng = $("btn-drawer-copy-png");
     const btnDrawerCopySvg = $("btn-drawer-copy-svg");
     const drawerOtFeaturesEl = $("drawer-ot-features");
@@ -554,9 +574,11 @@
         if (ev.target === lightboxBackdrop) lightboxBackdrop.classList.add("hidden");
     });
 
+    const FONT_STYLE_NODE_MAP = new Map();
+
     function ensureFontFaceLoaded(face, familyName, opts = {}) {
         const psKey = (face?.ps || familyName || "font").replace(/[^a-zA-Z0-9_-]/g, "_");
-        const isVar = Boolean(opts?.isVariable || face?.variableAxes?.length > 0);
+        const isVar = Boolean(opts?.isVariable || face?.isVariable || face?.variableAxes?.length > 0);
         const alias = `VaultFace_${psKey}`;
         if (!state.registeredVariableFonts) state.registeredVariableFonts = new Set();
         const needsVarUpgrade = isVar && !state.registeredVariableFonts.has(alias);
@@ -564,15 +586,25 @@
         state.registeredFonts.add(alias);
         if (isVar) state.registeredVariableFonts.add(alias);
 
+        let rule = "";
         if (face?.file_path) {
             const url = toFileUrl(face.file_path);
             const extraVar = isVar ? " font-weight: 100 900; font-stretch: 50% 200%;" : "";
-            const rule = `@font-face { font-family: "${alias}"; src: url("${url}");${extraVar} font-display: swap; }\n`;
-            fontFacesEl.appendChild(document.createTextNode(rule));
+            rule = `@font-face { font-family: "${alias}"; src: url("${url}");${extraVar} font-display: swap; }\n`;
         } else if (face?.previewUrl) {
             const fmt = face.previewFormat ? ` format("${face.previewFormat}")` : "";
-            const rule = `@font-face { font-family: "${alias}"; src: url("${face.previewUrl}")${fmt}; font-display: swap; }\n`;
-            fontFacesEl.appendChild(document.createTextNode(rule));
+            rule = `@font-face { font-family: "${alias}"; src: url("${face.previewUrl}")${fmt}; font-display: swap; }\n`;
+        }
+        if (rule) {
+            let styleNode = FONT_STYLE_NODE_MAP.get(alias);
+            if (!styleNode) {
+                styleNode = document.createElement("style");
+                styleNode.dataset.alias = alias;
+                fontFacesEl.appendChild(styleNode);
+                FONT_STYLE_NODE_MAP.set(alias, styleNode);
+            }
+            // Replace rule in-place so upgrading a face to Variable takes effect immediately in Chromium
+            styleNode.textContent = rule;
         }
         return alias;
     }
@@ -889,6 +921,11 @@
             if (state.onlyMissingThumbIds && state.onlyMissingThumbIds.size > 0 && !state.onlyMissingThumbIds.has(fam.id)) {
                 return false;
             }
+            if (state.activeFoundryPage) {
+                if ((fam.foundry || "").toLowerCase() !== state.activeFoundryPage.toLowerCase()) return false;
+            } else if (state.selectedFoundries && state.selectedFoundries.size > 0) {
+                if (!fam.foundry || !state.selectedFoundries.has(fam.foundry)) return false;
+            }
 
             if (state.scriptFilter !== "ALL" && fam.script !== state.scriptFilter) return false;
 
@@ -933,6 +970,8 @@
                 const hay = [
                     fam.family,
                     fam.postscript,
+                    fam.foundry,
+                    fam.designer,
                     fam.caption,
                     ...(fam.styles || []).map((s) => STYLE_LABELS[s] || s),
                     ...(fam.faces || []).map((f) => `${f.ps} ${f.style}`),
@@ -1166,6 +1205,18 @@
             chips.push({
                 label: `Unmatched Thumbnails (${state.onlyMissingThumbIds.size})`,
                 clear: () => { state.onlyMissingThumbIds = null; },
+            });
+        }
+        if (state.activeFoundryPage) {
+            chips.push({
+                label: `Foundry: ${state.activeFoundryPage}`,
+                clear: () => closeFoundryPage(false),
+            });
+        }
+        for (const fn of state.selectedFoundries || []) {
+            chips.push({
+                label: `Foundry: ${fn}`,
+                clear: () => { state.selectedFoundries.delete(fn); renderFoundriesSidebar(); },
             });
         }
         if (state.scope !== "all") {
@@ -1731,9 +1782,36 @@
         return true;
     }
 
+    function removeCustomPhraseFromStorage(phrase) {
+        const clean = String(phrase || "").trim();
+        if (!clean) return false;
+        if (BUILT_IN_PRESETS.some((p) => p.text === clean)) {
+            showToast("Standard default phrases cannot be deleted", "info");
+            return false;
+        }
+        const existing = loadCustomPhrases();
+        if (!existing.includes(clean)) {
+            showToast("Select a saved custom phrase to delete", "info");
+            return false;
+        }
+        const updated = existing.filter((p) => p !== clean);
+        try {
+            window.localStorage.setItem(CUSTOM_PHRASES_KEY, JSON.stringify(updated));
+        } catch {}
+        const fallbackText = BUILT_IN_PRESETS[0].text;
+        applyTesterTextUpdate(fallbackText, "preset");
+        renderMainViewport();
+        showToast("Removed saved custom phrase ✓", "info");
+        return true;
+    }
+
     function populatePresetSelects(activeText) {
         const customList = loadCustomPhrases();
         const selects = [samplePresetSelect, drawerPresetSelect].filter(Boolean);
+        const targetVal = activeText !== undefined ? activeText : state.testerText;
+        const isSavedCustom = customList.includes(targetVal) && !BUILT_IN_PRESETS.some((p) => p.text === targetVal);
+        if (btnRemovePhrase) btnRemovePhrase.classList.toggle("hidden", !isSavedCustom);
+        if (btnDrawerRemovePhrase) btnDrawerRemovePhrase.classList.toggle("hidden", !isSavedCustom);
         for (const sel of selects) {
             sel.innerHTML = "";
             const stdGroup = document.createElement("optgroup");
@@ -2059,6 +2137,7 @@
                 if (Array.isArray(res.variableAxes) && res.variableAxes.length > 0) {
                     face.isVariable = true;
                     face.variableAxes = res.variableAxes;
+                    ensureFontFaceLoaded(face, fam.family, { isVariable: true });
                     if (!fam.variableAxes || fam.variableAxes.length === 0) {
                         fam.variableAxes = res.variableAxes;
                         fam.variableInstances = res.variableInstances || [];
@@ -2153,6 +2232,8 @@
             spec.style.textAlign = isRtl ? "right" : "left";
             spec.textContent = sample;
         });
+        applyDrawerVariationSettings();
+        applyDrawerOtFeatures();
     }
 
     function populateDevOverrideForm(fam) {
@@ -2234,6 +2315,43 @@
         drawerDeleteConfirm.classList.add("hidden");
 
         drawerFamilyName.textContent = fam.family;
+        if (drawerFoundryBtn) {
+            if (fam.foundry) {
+                drawerFoundryBtn.textContent = `By ${fam.foundry}`;
+                drawerFoundryBtn.classList.remove("hidden");
+                drawerFoundryBtn.onclick = () => openFoundryPage(fam.foundry);
+            } else {
+                drawerFoundryBtn.classList.add("hidden");
+                drawerFoundryBtn.onclick = null;
+            }
+        }
+        if (drawerFontDesc) {
+            const localBio = fam.fontDescription || (fam.source === "fondfont" && fam.caption ? String(fam.caption).split("\nDownload target:")[0] : "");
+            if (localBio && localBio.length >= 18) {
+                drawerFontDesc.textContent = localBio;
+                drawerFontDesc.classList.remove("hidden");
+            } else {
+                drawerFontDesc.classList.add("hidden");
+                drawerFontDesc.textContent = "";
+                if (window.fontVault.getFontBio) {
+                    const targetId = fam.id;
+                    window.fontVault.getFontBio(targetId).then((bioRes) => {
+                        if (state.selectedFamilyId !== targetId || !bioRes?.ok || !bioRes.description) return;
+                        fam.fontDescription = bioRes.description;
+                        drawerFontDesc.textContent = bioRes.description;
+                        drawerFontDesc.classList.remove("hidden");
+                        if (bioRes.foundry && !fam.foundry) {
+                            fam.foundry = bioRes.foundry;
+                            if (drawerFoundryBtn) {
+                                drawerFoundryBtn.textContent = `By ${fam.foundry}`;
+                                drawerFoundryBtn.classList.remove("hidden");
+                                drawerFoundryBtn.onclick = () => openFoundryPage(fam.foundry);
+                            }
+                        }
+                    }).catch(() => {});
+                }
+            }
+        }
         drawerScriptBadge.textContent = isIconOrSymbolFont(fam) ? "ICON" : (fam.script || "AR");
         const wCount = fam.faces?.length || 1;
         drawerWeightsBadge.textContent = `${wCount} ${wCount === 1 ? "Style" : "Styles"}`;
@@ -4218,8 +4336,14 @@
     if (btnSavePhrase) {
         btnSavePhrase.addEventListener("click", () => saveCustomPhraseToStorage(testerTextEl.value));
     }
+    if (btnRemovePhrase) {
+        btnRemovePhrase.addEventListener("click", () => removeCustomPhraseFromStorage(samplePresetSelect?.value || testerTextEl.value));
+    }
     if (btnDrawerSavePhrase) {
         btnDrawerSavePhrase.addEventListener("click", () => saveCustomPhraseToStorage(drawerTesterText.value));
+    }
+    if (btnDrawerRemovePhrase) {
+        btnDrawerRemovePhrase.addEventListener("click", () => removeCustomPhraseFromStorage(drawerPresetSelect?.value || drawerTesterText?.value));
     }
 
     const debouncedTesterRender = debounce(() => {
@@ -4417,14 +4541,192 @@
         state.scope = "all";
         state.activeCollectionId = null;
         state.onlyMissingThumbIds = null;
+        state.activeFoundryPage = null;
+        state.selectedFoundries.clear();
+        if (foundryPageBanner) foundryPageBanner.classList.add("hidden");
         resetAttributeFilters();
         state.searchQuery = "";
         globalSearchEl.value = "";
         btnClearSearch.classList.add("hidden");
         document.querySelectorAll(".nav-filter").forEach((b) => b.classList.toggle("active", b.dataset.scope === "all"));
         renderCollectionsSidebar();
+        renderFoundriesSidebar();
         renderMainViewport();
     });
+
+    // -----------------------------------------------------------------
+    // FOUNDRIES SIDEBAR FILTER & IN-APP FOUNDRY SHOWCASE PAGE
+    // -----------------------------------------------------------------
+    function getFoundryCountsMap() {
+        const map = new Map();
+        const pool = [...(state.families || []), ...(state.expFamilies || [])];
+        for (const fam of pool) {
+            if (!fam.foundry || isIconOrSymbolFont(fam)) continue;
+            if (state.hideSystemDefaultFonts && isSystemDefaultFont(fam)) continue;
+            map.set(fam.foundry, (map.get(fam.foundry) || 0) + 1);
+        }
+        return Array.from(map.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    }
+
+    function renderFoundriesSidebar() {
+        const entries = getFoundryCountsMap();
+        if (foundriesCountBadge) foundriesCountBadge.textContent = String(entries.length);
+        if (!sidebarFoundriesList) return;
+        const fq = (state.foundrySearchQuery || "").trim().toLowerCase();
+        const filtered = fq ? entries.filter(([name]) => name.toLowerCase().includes(fq)) : entries;
+        sidebarFoundriesList.innerHTML = "";
+        if (filtered.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "setting-desc";
+            empty.textContent = entries.length === 0 ? "Scanning font foundry headers…" : "No matching foundries.";
+            sidebarFoundriesList.appendChild(empty);
+            return;
+        }
+        for (const [name, cnt] of filtered.slice(0, 120)) {
+            const row = document.createElement("div");
+            row.className = "foundry-check-row";
+
+            const lbl = document.createElement("label");
+            lbl.className = "foundry-check-left";
+            const chk = document.createElement("input");
+            chk.type = "checkbox";
+            chk.checked = state.selectedFoundries.has(name);
+            chk.addEventListener("change", () => {
+                state.activeFoundryPage = null;
+                if (foundryPageBanner) foundryPageBanner.classList.add("hidden");
+                if (chk.checked) state.selectedFoundries.add(name);
+                else state.selectedFoundries.delete(name);
+                renderMainViewport();
+            });
+            const nameSpan = document.createElement("span");
+            nameSpan.className = "foundry-check-name";
+            nameSpan.textContent = name;
+            lbl.appendChild(chk);
+            lbl.appendChild(nameSpan);
+
+            const rightWrap = document.createElement("div");
+            rightWrap.style.cssText = "display:flex;align-items:center;gap:4px;flex-shrink:0;";
+            const pageBtn = document.createElement("button");
+            pageBtn.type = "button";
+            pageBtn.className = "foundry-open-mini";
+            pageBtn.textContent = "Page →";
+            pageBtn.title = `Open ${name} Foundry Page`;
+            pageBtn.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                openFoundryPage(name);
+            });
+            const cntSpan = document.createElement("span");
+            cntSpan.className = "nav-count";
+            cntSpan.textContent = String(cnt);
+            rightWrap.appendChild(pageBtn);
+            rightWrap.appendChild(cntSpan);
+
+            row.appendChild(lbl);
+            row.appendChild(rightWrap);
+            sidebarFoundriesList.appendChild(row);
+        }
+    }
+
+    if (foundrySearchInput) {
+        foundrySearchInput.addEventListener("input", () => {
+            state.foundrySearchQuery = foundrySearchInput.value || "";
+            renderFoundriesSidebar();
+        });
+    }
+
+    function closeFoundryPage(doRender = true) {
+        state.activeFoundryPage = null;
+        if (foundryPageBanner) foundryPageBanner.classList.add("hidden");
+        if (doRender) renderMainViewport();
+    }
+
+    if (btnCloseFoundryPage) {
+        btnCloseFoundryPage.addEventListener("click", () => closeFoundryPage(true));
+    }
+
+    async function openFoundryPage(foundryName) {
+        if (!foundryName || !foundryPageBanner) return;
+        state.activeFoundryPage = foundryName;
+        state.selectedFoundries.clear();
+        if (state.scope !== "all" && state.scope !== "exp_fondfont" && state.scope !== "exp_fontshub") {
+            state.scope = "all";
+            document.querySelectorAll(".nav-filter").forEach((b) => b.classList.toggle("active", b.dataset.scope === "all"));
+        }
+
+        const initials = foundryName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "F";
+        if (foundryPageAvatar) foundryPageAvatar.textContent = initials;
+        if (foundryPageTitle) foundryPageTitle.textContent = foundryName;
+        if (foundryPageBio) foundryPageBio.textContent = `Loading official ${foundryName} foundry profile…`;
+        if (foundryPageSource) foundryPageSource.classList.add("hidden");
+        if (btnFoundryExt) btnFoundryExt.classList.add("hidden");
+
+        // Build Related style chips from this foundry's fonts
+        const matchingFams = [...(state.families || []), ...(state.expFamilies || [])].filter(
+            (f) => (f.foundry || "").toLowerCase() === foundryName.toLowerCase()
+        );
+        if (foundryPageCount) foundryPageCount.textContent = `${matchingFams.length} ${matchingFams.length === 1 ? "family" : "families"}`;
+        if (foundryPageRelated) {
+            const styleCounts = new Map();
+            for (const f of matchingFams) {
+                for (const st of f.styles || []) styleCounts.set(st, (styleCounts.get(st) || 0) + 1);
+            }
+            const topStyles = Array.from(styleCounts.entries()).sort((a, b) => b[1] - a[1]).slice(0, 10);
+            foundryPageRelated.innerHTML = "";
+            if (topStyles.length > 0) {
+                foundryPageRelated.classList.remove("hidden");
+                for (const [st] of topStyles) {
+                    const chip = document.createElement("button");
+                    chip.type = "button";
+                    chip.className = "fp-related-chip" + (state.styleFilters.has(st) ? " active" : "");
+                    chip.textContent = STYLE_LABELS[st] || st;
+                    chip.addEventListener("click", () => {
+                        if (state.styleFilters.has(st)) state.styleFilters.delete(st);
+                        else state.styleFilters.add(st);
+                        document.querySelectorAll(`.style-chip[data-style="${st}"]`).forEach((b) => b.classList.toggle("active", state.styleFilters.has(st)));
+                        chip.classList.toggle("active", state.styleFilters.has(st));
+                        renderMainViewport();
+                    });
+                    foundryPageRelated.appendChild(chip);
+                }
+            } else {
+                foundryPageRelated.classList.add("hidden");
+            }
+        }
+
+        foundryPageBanner.classList.remove("hidden");
+        renderFoundriesSidebar();
+        renderMainViewport();
+        if (vaultViewport) vaultViewport.scrollTop = 0;
+
+        if (window.fontVault.getFoundryProfile) {
+            try {
+                const res = await window.fontVault.getFoundryProfile(foundryName);
+                if (state.activeFoundryPage !== foundryName || !res?.ok || !res.profile) return;
+                const prof = res.profile;
+                if (foundryPageBio) foundryPageBio.textContent = prof.description || "";
+                if (foundryPageSource && prof.source) {
+                    foundryPageSource.textContent = prof.source;
+                    foundryPageSource.classList.remove("hidden");
+                }
+                if (foundryPageAvatar && prof.logoUrl) {
+                    const img = document.createElement("img");
+                    img.src = prof.logoUrl;
+                    img.alt = foundryName;
+                    img.onerror = () => { foundryPageAvatar.textContent = initials; };
+                    foundryPageAvatar.innerHTML = "";
+                    foundryPageAvatar.appendChild(img);
+                }
+                if (btnFoundryExt) {
+                    if (prof.url) {
+                        btnFoundryExt.classList.remove("hidden");
+                        btnFoundryExt.onclick = () => window.fontVault.openExternal(prof.url);
+                    } else {
+                        btnFoundryExt.classList.add("hidden");
+                    }
+                }
+            } catch {}
+        }
+    }
 
     // -----------------------------------------------------------------
     // IPC EVENTS
@@ -4458,6 +4760,36 @@
         syncBannerText.textContent = `Web Lookup ${prog.checked}/${prog.total}: ${prog.current} (${prog.verifiedCount} verified)…`;
         if (prog.total > 0) syncProgressFill.style.width = `${Math.round((prog.checked / prog.total) * 100)}%`;
     });
+    let expChunkRenderTimer = null;
+    window.fontVault.on("exp-families-chunk", (chunk) => {
+        if (!chunk || !Array.isArray(chunk.families) || chunk.families.length === 0) return;
+        const mapById = new Map((state.expFamilies || []).map((f, idx) => [f.id, idx]));
+        for (const item of chunk.families) {
+            const idx = mapById.get(item.id);
+            if (idx !== undefined) {
+                state.expFamilies[idx] = item;
+            } else {
+                mapById.set(item.id, state.expFamilies.length);
+                state.expFamilies.push(item);
+            }
+        }
+        if (chunk.stats) state.expStats = chunk.stats;
+        updateCounters();
+
+        const targetScope = chunk.source === "fondfont" ? "exp_fondfont" : "exp_fontshub";
+        if (state.scope !== targetScope) {
+            state.scope = targetScope;
+            document.querySelectorAll(".nav-filter").forEach((b) => b.classList.toggle("active", b.dataset.scope === targetScope));
+        }
+
+        clearTimeout(expChunkRenderTimer);
+        expChunkRenderTimer = setTimeout(() => {
+            const prevScroll = vaultViewport ? vaultViewport.scrollTop : 0;
+            renderMainViewport();
+            if (vaultViewport && prevScroll > 0) vaultViewport.scrollTop = prevScroll;
+        }, 350);
+    });
+
     window.fontVault.on("vault-updated-batch", () => refreshVaultState());
     window.fontVault.on("watched-folders-synced", (sum) => {
         if (sum && sum.changed) {
@@ -4565,6 +4897,7 @@
             updateTelegramHeaderPill(res.telegramStatus || {});
             refreshSourcesSummaryBadges();
             renderCollectionsSidebar();
+            renderFoundriesSidebar();
             updateCompareBar();
             populatePresetSelects(state.testerText);
             updateDualRangeUI();

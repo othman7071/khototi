@@ -471,6 +471,137 @@ function extractVariableInstances(font) {
     return out;
 }
 
+function cleanNameTableStr(nameObj) {
+    if (!nameObj) return "";
+    return String(nameObj.en || Object.values(nameObj)[0] || "").replace(/\s+/g, " ").trim();
+}
+
+const FOUNDRY_PREFIX_RULES = [
+    [/^(?:the\s+)?monotype\b|agfa monotype/i, "Monotype"],
+    [/^(?:the\s+)?itc\b|international typeface/i, "ITC"],
+    [/^(urw|urw\+\+|urw type foundry|urw studio)/i, "URW Type Foundry"],
+    [/^(adobe|adobe systems|adobe originals)/i, "Adobe"],
+    [/^(linotype|linotype library|linotype gmbh)/i, "Linotype"],
+    [/^(microsoft|microsoft corporation)/i, "Microsoft"],
+    [/^(google|google inc|google llc)/i, "Google Fonts"],
+    [/^(the font bureau|font bureau)/i, "Font Bureau"],
+    [/^(fontfont|ff )/i, "FontFont"],
+    [/^(29lt|29letters)/i, "29LT"],
+    [/^(zetafonts)/i, "Zetafonts"],
+    [/^(grilli type|\bgt )/i, "Grilli Type"],
+    [/^(dinamo|abcdinamo)/i, "Dinamo"],
+    [/^(pangram pangram|\bpp )/i, "Pangram Pangram"],
+    [/^(commercial type)/i, "Commercial Type"],
+    [/^(dalton maag)/i, "Dalton Maag"],
+    [/^(tptq arabic|typotheque)/i, "Typotheque"],
+    [/^(sakkal design|mamoun sakkal)/i, "Sakkal Design"],
+    [/^(arabictype|arabic type|boutros)/i, "Boutros"],
+    [/^(diwan|diwan software)/i, "Diwan"],
+    [/^(alfont|khaled hosny)/i, "Khaled Hosny"],
+    [/^(paratype)/i, "ParaType"],
+    [/^(bitstream)/i, "Bitstream"],
+    [/^(emigre)/i, "Emigre"],
+    [/^(berthold)/i, "Berthold"],
+    [/^(house industries)/i, "House Industries"],
+    [/^(klim type foundry|\bklim )/i, "Klim Type Foundry"],
+    [/^(hoefler & co|hoefler|h&fj)/i, "Hoefler & Co."],
+    [/^(sudtipos)/i, "Sudtipos"],
+    [/^(exljbris|jos buivenga)/i, "exljbris"],
+    [/^(atipo)/i, "Atipo Foundry"],
+    [/^(indian type foundry|\bitf )/i, "Indian Type Foundry"],
+    [/^(typesupply|type supply)/i, "Type Supply"],
+    [/^(fathom|type-ø-tones)/i, "Type-Ø-Tones"],
+    [/^(fontsmith)/i, "Fontsmith"],
+    [/^(mark simonson)/i, "Mark Simonson"],
+    [/^(latinotype)/i, "Latinotype"],
+    [/^(dejavu)/i, "DejaVu"],
+];
+
+const VEND_ID_MAP = {
+    MTI: "Monotype",
+    TMC: "Monotype",
+    ADBE: "Adobe",
+    LINO: "Linotype",
+    MSFT: "Microsoft",
+    GOOG: "Google Fonts",
+    ITC: "ITC",
+    URW: "URW Type Foundry",
+    "URW+": "URW Type Foundry",
+    FB: "Font Bureau",
+    "29LT": "29LT",
+    ZETA: "Zetafonts",
+    GT: "Grilli Type",
+    DNMO: "Dinamo",
+    PPF: "Pangram Pangram",
+    CLMT: "Commercial Type",
+    DLTM: "Dalton Maag",
+    PARA: "ParaType",
+    BSTR: "Bitstream",
+    HTF: "Hoefler & Co.",
+    KTF: "Klim Type Foundry",
+    SIL: "SIL International",
+};
+
+function normalizeFoundryName(rawMfg = "", rawDesigner = "", achVendID = "", familyName = "") {
+    const cleanMfg = String(rawMfg || "")
+        .replace(/\(c\)|©|®|™/gi, "")
+        .replace(/^(copyright\s+\d{4}(?:-\d{4})?\s+by\s+)/i, "")
+        .replace(/,?\s+(inc\.?|llc\.?|ltd\.?|corp\.?|corporation|gmbh|co\.?|srl|sas|limited)\b\.?/gi, "")
+        .replace(/\s+/g, " ")
+        .trim();
+    const cleanDes = String(rawDesigner || "").replace(/\s+/g, " ").trim();
+    const vend = String(achVendID || "").trim().toUpperCase();
+
+    for (const [rx, label] of FOUNDRY_PREFIX_RULES) {
+        if (cleanMfg && rx.test(cleanMfg)) return label;
+    }
+    if (cleanMfg && !/^(unknown|none|default|font|author|user|me|trial|demo)$/i.test(cleanMfg) && cleanMfg.length >= 2 && cleanMfg.length <= 48) {
+        return cleanMfg;
+    }
+    if (vend && VEND_ID_MAP[vend]) return VEND_ID_MAP[vend];
+    for (const [rx, label] of FOUNDRY_PREFIX_RULES) {
+        if (cleanDes && rx.test(cleanDes)) return label;
+    }
+    if (/^29lt\b/i.test(familyName)) return "29LT";
+    if (/^itc\b/i.test(familyName)) return "ITC";
+    if (/^ff\s+[a-z]/i.test(familyName)) return "FontFont";
+    if (/^urw\b/i.test(familyName)) return "URW Type Foundry";
+    if (/^gt\s+[a-z]/i.test(familyName)) return "Grilli Type";
+    if (/^pp\s+[a-z]/i.test(familyName)) return "Pangram Pangram";
+    if (cleanDes && cleanDes.length >= 2 && cleanDes.length <= 44 && !/^(unknown|none|various)$/i.test(cleanDes)) {
+        return cleanDes;
+    }
+    return "";
+}
+
+function extractFoundryMetadata(font, familyName = "") {
+    const names = font?.names || {};
+    const rawMfg = cleanNameTableStr(names.manufacturer);
+    const rawDesigner = cleanNameTableStr(names.designer);
+    const rawDesc = cleanNameTableStr(names.description);
+    const achVendID = String(font?.tables?.os2?.achVendID || "").trim();
+    const foundry = normalizeFoundryName(rawMfg, rawDesigner, achVendID, familyName);
+    const fontDescription = rawDesc && rawDesc.length >= 12 ? rawDesc.slice(0, 600) : "";
+    return {
+        foundry,
+        designer: rawDesigner,
+        achVendID,
+        fontDescription,
+    };
+}
+
+function extractFoundryMetadataFromFile(filePath, familyName = "") {
+    if (!filePath || !fs.existsSync(filePath)) return null;
+    try {
+        const buf = fs.readFileSync(filePath);
+        const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+        const font = opentype.parse(ab);
+        return extractFoundryMetadata(font, familyName || cleanNameTableStr(font?.names?.fontFamily));
+    } catch {
+        return null;
+    }
+}
+
 function parseFontFile(filePath) {
     const buf = fs.readFileSync(filePath);
     const hash = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16);
@@ -514,11 +645,16 @@ function parseFontFile(filePath) {
     if (variableAxes.length > 0) {
         capabilities.isVariable = true;
     }
+    const foundryMeta = extractFoundryMetadata(font, familyRaw);
 
     return {
         family: familyRaw,
         style: styleRaw,
         postscript: psRaw,
+        foundry: foundryMeta.foundry,
+        designer: foundryMeta.designer,
+        achVendID: foundryMeta.achVendID,
+        fontDescription: foundryMeta.fontDescription,
         weightClass,
         widthProportion,
         contrast: panoseContrast || "medium",
@@ -762,4 +898,6 @@ module.exports = {
     extractVariableAxes,
     extractVariableInstances,
     renderSpecimenSvg,
+    normalizeFoundryName,
+    extractFoundryMetadataFromFile,
 };

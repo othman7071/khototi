@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 const crypto = require("crypto");
 const paths = require("./paths");
+const { isBlockedPromoUrl, isBlockedPromoBuffer } = require("./promoBlocklist");
 const { deduplicateFamilyThumbnails } = require("./photoDeduplicator");
 
 let allArabicFontsCatalogCache = null;
@@ -197,6 +198,7 @@ async function downloadAndCacheImage(imageUrl, familyId, signal = null) {
         if (signal?.aborted) return "";
         if (!imageUrl || !/^https?:\/\//i.test(imageUrl)) return "";
         if (/logo|avatar|favicon|icon|banner-ad|gravatar|placeholder|top_hat|duck|spinner|sprite/i.test(imageUrl)) return "";
+        if (isBlockedPromoUrl(imageUrl)) return "";
 
         const normalizedUrl = imageUrl.replace(/format=auto/gi, "format=png");
         const resp = await fetch(normalizedUrl, {
@@ -211,6 +213,7 @@ async function downloadAndCacheImage(imageUrl, familyId, signal = null) {
         const arrBuf = await resp.arrayBuffer();
         const buf = Buffer.from(arrBuf);
         if (!isValidImageBuffer(buf)) return "";
+        if (isBlockedPromoBuffer(buf)) return "";
 
         const webDir = paths.VAULT_WEB_THUMBS_DIR;
         paths.ensureDir(webDir);

@@ -523,6 +523,21 @@
                         </div>
                     </div>
                 </details>
+
+                <!-- 6. Foundries Filter (MyFonts Style, Collapsed by default) -->
+                <details id="acc-foundries" class="mf-accordion">
+                    <summary class="mf-acc-header">
+                        <span class="mf-acc-title-wrap">
+                            <span class="mf-acc-title">Foundries</span>
+                            <span id="foundries-count-badge" class="nav-count">0</span>
+                        </span>
+                        <span class="mf-chevron" aria-hidden="true">⌄</span>
+                    </summary>
+                    <div class="mf-acc-body">
+                        <input id="foundry-search-input" class="foundry-search-input" type="text" placeholder="Search in foundries…" spellcheck="false" />
+                        <div id="sidebar-foundries-list" class="foundries-list"></div>
+                    </div>
+                </details>
             </aside>
 
             <!-- Content Area -->
@@ -536,6 +551,7 @@
                             </select>
                             <input id="tester-text" type="text" value="ولما كان تناسي حقوق الإنسان وازدراؤها قد أفضيا إلى أعمال همجية" placeholder="Type custom sample text…" spellcheck="false" />
                             <button id="btn-save-phrase" class="btn-save-phrase" type="button" title="Save custom phrase to presets">+ Save Phrase</button>
+                            <button id="btn-remove-phrase" class="btn-save-phrase btn-remove-phrase hidden" type="button" title="Delete selected saved custom phrase">× Delete</button>
                         </div>
 
                         <div class="inline-slider-group">
@@ -597,6 +613,28 @@
                         </div>
                     </div>
 
+                    <!-- MyFonts-Style In-App Foundry Showcase Banner -->
+                    <section id="foundry-page-banner" class="foundry-page-banner hidden">
+                        <div class="fp-header-row">
+                            <div class="fp-identity">
+                                <div id="foundry-page-avatar" class="fp-avatar">F</div>
+                                <div class="fp-title-wrap">
+                                    <div class="fp-title-top">
+                                        <h2 id="foundry-page-title">Foundry Name</h2>
+                                        <span id="foundry-page-count" class="subtle-tag">0 families</span>
+                                        <span id="foundry-page-source" class="subtle-tag hidden">MyFonts</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="fp-actions">
+                                <button id="btn-foundry-ext" class="btn-outline btn-xs hidden" type="button">Source ↗</button>
+                                <button id="btn-close-foundry-page" class="btn-outline btn-xs" type="button">← All Fonts</button>
+                            </div>
+                        </div>
+                        <p id="foundry-page-bio" class="fp-bio"></p>
+                        <div id="foundry-page-related" class="fp-related-row hidden"></div>
+                    </section>
+
                     <div id="specimen-grid" class="specimen-grid"></div>
                     <div id="type-tester-list" class="type-tester-list hidden"></div>
                     <div id="poster-gallery" class="poster-gallery hidden"></div>
@@ -615,6 +653,7 @@
                             <span id="drawer-weights-badge" class="subtle-tag">1 Style</span>
                         </div>
                         <h2 id="drawer-family-name">Font Family</h2>
+                        <button id="drawer-foundry-btn" class="drawer-foundry-link hidden" type="button" title="View all fonts from this foundry"></button>
                     </div>
                     <button id="btn-close-drawer" class="icon-btn" title="Close">×</button>
                 </div>
@@ -664,6 +703,7 @@
                     </div>
 
                     <div id="drawer-tags" class="drawer-tags"></div>
+                    <p id="drawer-font-desc" class="drawer-font-desc hidden"></p>
 
                     <div id="drawer-caption-box" class="drawer-caption hidden">
                         <div class="section-label">Notes</div>
@@ -756,6 +796,7 @@
                         <div class="drawer-preset-row">
                             <select id="drawer-preset-select" title="Specimen phrase presets"></select>
                             <button id="btn-drawer-save-phrase" class="btn-outline btn-xs" type="button" title="Save custom phrase to presets">+ Save Phrase</button>
+                            <button id="btn-drawer-remove-phrase" class="btn-outline btn-xs danger-text hidden" type="button" title="Delete selected saved custom phrase">× Delete</button>
                         </div>
                         <input id="drawer-tester-text" type="text" placeholder="Type custom specimen text to test all weights…" spellcheck="false" />
                         <div class="drawer-size-row">
