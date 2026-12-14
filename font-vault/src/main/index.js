@@ -39,6 +39,15 @@ const {
 } = require("./vaultStore");
 const { inspectFontGlyphs, renderSpecimenSvg } = require("./fontParser");
 const {
+    loadExpDb,
+    findExpFamilyById,
+    clearExpSandbox,
+    getExpStats,
+    syncFondFontSample,
+    syncFontsHubSample,
+    downloadAndExtractExpFamily,
+} = require("./expExternalSources");
+const {
     getActivationStatusMap,
     activateFontFaces,
     deactivateFontFaces,
@@ -176,7 +185,7 @@ function createWindow(forceShow = null) {
         show: false,
         backgroundColor: cfg.lightTheme ? "#FFFFFF" : "#121214",
         icon: iconPath || undefined,
-        title: "Arabic Font Vault v6.6 — Adobe Fonts & MyFonts Specimen Browser",
+        title: "Arabic Font Vault v7.0-exp — Multi-Source R&D Sandbox",
         autoHideMenuBar: true,
         webPreferences: {
             preload: path.join(__dirname, "preload.js"),
@@ -666,11 +675,14 @@ app.on("window-all-closed", () => {
 // -----------------------------------------------------------------
 ipcMain.handle("vault:get-state", async () => {
     const db = loadVaultDb();
+    const expDb = loadExpDb();
     const activation = getActivationStatusMap();
     const cfg = loadConfig();
     return {
         ok: true,
         families: db.families,
+        expFamilies: expDb.families,
+        expStats: getExpStats(expDb),
         activationMap: activation.map,
         adobeCommonWritable: activation.adobeCommonWritable,
         masterFavoritesCount: activation.master.count,
@@ -1091,13 +1103,31 @@ ipcMain.handle("vault:change-root-folder", async (_ev, opts) => {
 });
 
 ipcMain.handle("adobe:activate", async (_ev, { familyId, facePostscripts }) => {
-    const db = loadVaultDb();
-    const fam = db.families.find((f) => f.id === familyId);
+    let fam = null;
+    let expDownloadedPayload = null;
+    if (String(familyId || "").startsWith("exp_")) {
+        fam = findExpFamilyById(familyId);
+        if (!fam) throw new Error("Experimental font not found in R&D sandbox.");
+        if (fam.expStatus === "catalog_only") {
+            const dlRes = await downloadAndExtractExpFamily(familyId);
+            if (!dlRes || !dlRes.ok) {
+                throw new Error(dlRes?.error || "Could not download experimental font archive.");
+            }
+            fam = dlRes.family;
+            expDownloadedPayload = { expFamilies: dlRes.expFamilies, expStats: dlRes.expStats };
+        } else if (fam.expStatus === "external_only") {
+            throw new Error("This external showcase font links to a third-party site (click Get on Source).");
+        }
+    } else {
+        const db = loadVaultDb();
+        fam = db.families.find((f) => f.id === familyId);
+    }
     if (!fam) throw new Error("Font family not found in Vault.");
     const res = await activateFontFaces(fam, facePostscripts);
     const activation = getActivationStatusMap();
     return {
         ...res,
+        ...(expDownloadedPayload || {}),
         activationMap: activation.map,
         adobeCommonWritable: activation.adobeCommonWritable,
         masterFavoritesCount: activation.master.count,
@@ -1105,8 +1135,9 @@ ipcMain.handle("adobe:activate", async (_ev, { familyId, facePostscripts }) => {
 });
 
 ipcMain.handle("adobe:deactivate", async (_ev, { familyId, facePostscripts, removeFiles }) => {
-    const db = loadVaultDb();
-    const fam = db.families.find((f) => f.id === familyId);
+    const fam = String(familyId || "").startsWith("exp_")
+        ? findExpFamilyById(familyId)
+        : loadVaultDb().families.find((f) => f.id === familyId);
     if (!fam) throw new Error("Font family not found in Vault.");
     const res = await deactivateFontFaces(fam, facePostscripts, removeFiles !== false);
     const activation = getActivationStatusMap();
@@ -1116,6 +1147,32 @@ ipcMain.handle("adobe:deactivate", async (_ev, { familyId, facePostscripts, remo
         adobeCommonWritable: activation.adobeCommonWritable,
         masterFavoritesCount: activation.master.count,
     };
+});
+
+// Experimental Multi-Source R&D (v7.0-exp) — Isolated in vault_sources_exp/
+ipcMain.handle("exp:sync-fondfont", async (_ev, opts = {}) => {
+    return await syncFondFontSample({
+        limit: opts.limit || 8,
+        page: opts.page || 1,
+        onProgress: (prog) => emitToRenderer("exp-sync-progress", prog),
+    });
+});
+
+ipcMain.handle("exp:sync-fontshub", async (_ev, opts = {}) => {
+    return await syncFontsHubSample({
+        category: opts.category || "arabic",
+        pages: opts.pages || 1,
+        limit: opts.limit || 15,
+        onProgress: (prog) => emitToRenderer("exp-sync-progress", prog),
+    });
+});
+
+ipcMain.handle("exp:download-family", async (_ev, familyId) => {
+    return await downloadAndExtractExpFamily(familyId);
+});
+
+ipcMain.handle("exp:clear-sandbox", async () => {
+    return clearExpSandbox();
 });
 
 ipcMain.handle("adobe:activate-batch", async (_ev, { familyIds = [], deactivateOthers = false }) => {

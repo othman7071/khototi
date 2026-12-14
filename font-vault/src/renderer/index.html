@@ -16,7 +16,7 @@
         })();
     </script>
     <meta charset="UTF-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data: https:; font-src 'self' file: data:; script-src 'self' 'unsafe-inline';" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data: https:; font-src 'self' file: data: https:; script-src 'self' 'unsafe-inline';" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Arabic Font Vault v6.6 — Adobe Fonts &amp; MyFonts Specimen Browser</title>
     <style id="vault-font-faces"></style>
@@ -31,7 +31,7 @@
                 <div class="brand-text">
                     <div class="brand-title-row">
                         <span class="brand-title">Arabic Font Vault</span>
-                        <span class="version-badge">v6.6</span>
+                        <span class="version-badge">v7.0-exp</span>
                     </div>
                     <span class="brand-sub">Arabic Typography &amp; Adobe Creative Cloud</span>
                 </div>
@@ -136,6 +136,9 @@
             <button id="btn-dedup-fonts" class="dev-btn" title="Remove duplicate font faces &amp; cross-format (.ttf/.otf) duplicates">Remove Duplicate Fonts</button>
             <button id="btn-dedup-photos" class="dev-btn" title="Detect &amp; remove exact &amp; visually identical duplicate photos (even with different filenames/sizes)">Deduplicate Photos</button>
             <button id="btn-open-cache" class="dev-btn">Open Cache Folder</button>
+            <button id="btn-exp-fondfont" class="dev-btn" title="R&D Test: Sync 6 fonts from FondFont.com into isolated sandbox">Test FondFont (6)</button>
+            <button id="btn-exp-fontshub" class="dev-btn" title="R&D Test: Sync 1 page from FontsHub.pro into isolated sandbox">Test FontsHub (15)</button>
+            <button id="btn-exp-clear" class="dev-btn" title="Clear experimental vault_sources_exp sandbox">Clear Exp Sandbox</button>
             <button id="btn-grant-common" class="dev-btn hidden">Unlock Common Files\Adobe\Fonts</button>
             <span id="dev-stats-readout" class="dev-stats"></span>
         </div>
@@ -202,6 +205,41 @@
                         <span id="count-icons" class="nav-count">0</span>
                     </button>
                 </div>
+
+                <!-- Isolated Experimental Multi-Source Sandbox (v7.0-exp) -->
+                <details id="acc-exp-sources" class="mf-accordion" open>
+                    <summary class="mf-acc-header">
+                        <span class="mf-acc-title-wrap">
+                            <span class="mf-acc-title">Sources R&amp;D (v7.0-exp)</span>
+                            <span id="exp-total-badge" class="nav-count">0</span>
+                        </span>
+                        <span class="mf-chevron" aria-hidden="true">⌄</span>
+                    </summary>
+                    <div class="mf-acc-body exp-acc-body">
+                        <button class="nav-filter exp-scope-btn" data-scope="exp_fondfont" type="button">
+                            <span>FondFont.com</span>
+                            <span id="count-exp-fondfont" class="nav-count">0</span>
+                        </button>
+                        <button class="nav-filter exp-scope-btn" data-scope="exp_fontshub" type="button">
+                            <span>FontsHub.pro</span>
+                            <span id="count-exp-fontshub" class="nav-count">0</span>
+                        </button>
+                        <div class="exp-sync-controls dev-only">
+                            <select id="exp-fh-cat-select" title="FontsHub Category">
+                                <option value="arabic">FontsHub: Arabic (80)</option>
+                                <option value="sans-serif-grotesque">FontsHub: Sans / Grotesque</option>
+                                <option value="with-serif">FontsHub: Serif</option>
+                                <option value="handwritten-script-calligraphic">FontsHub: Script / Calligraphy</option>
+                                <option value="posters-promotion">FontsHub: Display / Posters</option>
+                                <option value="monospaced-fonts">FontsHub: Monospace</option>
+                            </select>
+                            <div class="exp-sync-btn-row">
+                                <button id="btn-exp-side-fondfont" class="btn-outline btn-xs" type="button">+ FondFont</button>
+                                <button id="btn-exp-side-fontshub" class="btn-outline btn-xs" type="button">+ FontsHub</button>
+                            </div>
+                        </div>
+                    </div>
+                </details>
 
                 <!-- Project Collections (Collapsed until created or opened) -->
                 <details id="acc-collections" class="mf-accordion">

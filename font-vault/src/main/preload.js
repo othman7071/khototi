@@ -80,8 +80,15 @@ contextBridge.exposeInMainWorld("fontVault", {
     tgFetchSoliSpirit: () => ipcRenderer.invoke("tg:fetch-solispirit"),
     tgOpenApiPortal: (proxyCfg) => ipcRenderer.invoke("tg:open-api-portal", proxyCfg),
 
+    // Experimental Multi-Source R&D (v7.0-exp)
+    expSyncFondFont: (opts) => ipcRenderer.invoke("exp:sync-fondfont", opts),
+    expSyncFontsHub: (opts) => ipcRenderer.invoke("exp:sync-fontshub", opts),
+    expDownloadFamily: (familyId) => ipcRenderer.invoke("exp:download-family", familyId),
+    expClearSandbox: () => ipcRenderer.invoke("exp:clear-sandbox"),
+
     // OS Helpers & App Updates
     openExternal: (url) => ipcRenderer.invoke("app:open-external", url),
+    openExternalUrl: (url) => ipcRenderer.invoke("app:open-external", url),
     revealPath: (filePath) => ipcRenderer.invoke("app:reveal-path", filePath),
     signalFirstPaintReady: () => ipcRenderer.send("app:first-paint-ready"),
     checkForUpdates: () => ipcRenderer.invoke("app:check-updates"),
@@ -103,6 +110,7 @@ contextBridge.exposeInMainWorld("fontVault", {
             "api-keys-captured",
             "update-status",
             "update-download-progress",
+            "exp-sync-progress",
         ]);
         if (!valid.has(channel)) return () => {};
         const wrapped = (_event, data) => handler(data);

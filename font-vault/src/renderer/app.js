@@ -85,7 +85,23 @@
         activeCollectionId: null,
         onlyMissingThumbIds: null,
         drawerOtFeatures: new Set(),
+        expFamilies: [],
+        expStats: {},
     };
+
+    function findKnownFamily(familyId) {
+        if (!familyId) return null;
+        return state.families.find((f) => f.id === familyId) || (state.expFamilies || []).find((f) => f.id === familyId) || null;
+    }
+
+    function getActivationButtonText(fam, activated, isDrawer = false) {
+        if (activated) return isDrawer ? "✓ Active in Adobe (Deactivate)" : "✓ Active in Adobe";
+        if (fam?.isExperimentalSource) {
+            if (fam.expStatus === "external_only") return "Get on Source ↗";
+            if (fam.expStatus === "catalog_only") return "Download & Activate";
+        }
+        return isDrawer ? "Activate Family" : "Activate";
+    }
     const PAGE_SIZE = 48;
 
     function debounce(fn, waitMs) {
@@ -269,6 +285,15 @@
     const btnBatchWebThumbs = $("btn-batch-web-thumbs");
     const btnBatchWebOptions = $("btn-batch-web-options");
     const btnReanalyzeLib = $("btn-reanalyze-lib");
+    const expTotalBadge = $("exp-total-badge");
+    const countExpFondFont = $("count-exp-fondfont");
+    const countExpFontsHub = $("count-exp-fontshub");
+    const expFhCatSelect = $("exp-fh-cat-select");
+    const btnExpFondFont = $("btn-exp-fondfont");
+    const btnExpFontsHub = $("btn-exp-fontshub");
+    const btnExpClear = $("btn-exp-clear");
+    const btnExpSideFondFont = $("btn-exp-side-fondfont");
+    const btnExpSideFontsHub = $("btn-exp-side-fontshub");
     const btnDedupFonts = $("btn-dedup-fonts");
     const btnDedupPhotos = $("btn-dedup-photos");
     const btnOpenCache = $("btn-open-cache");
@@ -539,6 +564,10 @@
             const url = toFileUrl(face.file_path);
             const extraVar = isVar ? " font-weight: 100 900; font-stretch: 50% 200%;" : "";
             const rule = `@font-face { font-family: "${alias}"; src: url("${url}");${extraVar} font-display: swap; }\n`;
+            fontFacesEl.appendChild(document.createTextNode(rule));
+        } else if (face?.previewUrl) {
+            const fmt = face.previewFormat ? ` format("${face.previewFormat}")` : "";
+            const rule = `@font-face { font-family: "${alias}"; src: url("${face.previewUrl}")${fmt}; font-display: swap; }\n`;
             fontFacesEl.appendChild(document.createTextNode(rule));
         }
         return alias;
@@ -825,10 +854,19 @@
 
     function getFilteredFamilies() {
         const q = state.searchQuery.trim().toLowerCase();
+        const isExpFondFont = state.scope === "exp_fondfont";
+        const isExpFontsHub = state.scope === "exp_fontshub";
+        const basePool = isExpFondFont
+            ? (state.expFamilies || []).filter((f) => f.source === "fondfont")
+            : isExpFontsHub
+                ? (state.expFamilies || []).filter((f) => f.source === "fontshub")
+                : state.families;
 
-        const list = state.families.filter((fam) => {
+        const list = basePool.filter((fam) => {
             const isIcon = isIconOrSymbolFont(fam);
-            if (state.scope === "icons") {
+            if (isExpFondFont || isExpFontsHub) {
+                // Keep all experimental catalog entries visible inside their dedicated sandbox scope
+            } else if (state.scope === "icons") {
                 if (!isIcon) return false;
             } else {
                 // Exclude icon/symbol fonts completely from all normal scopes & filtration
@@ -1126,7 +1164,11 @@
         }
         if (state.scope !== "all") {
             const scopeLabel =
-                state.scope === "icons"
+                state.scope === "exp_fondfont"
+                    ? "FondFont.com (Exp)"
+                    : state.scope === "exp_fontshub"
+                        ? "FontsHub.pro (Exp)"
+                        : state.scope === "icons"
                     ? "Icon Fonts"
                     : state.scope === "activated"
                         ? "Active in Adobe"
@@ -1201,6 +1243,11 @@
         countSystemEl.textContent = String(visiblePool.filter((f) => Boolean(f.isSystemInstalled)).length);
         countRecentEl.textContent = String(visiblePool.filter((f) => f.source !== "local" || f.messageId).length);
         if (countIconsEl) countIconsEl.textContent = String(iconFamilies.length);
+
+        const expList = state.expFamilies || [];
+        if (expTotalBadge) expTotalBadge.textContent = String(expList.length);
+        if (countExpFondFont) countExpFondFont.textContent = String(expList.filter((f) => f.source === "fondfont").length);
+        if (countExpFontsHub) countExpFontsHub.textContent = String(expList.filter((f) => f.source === "fontshub").length);
 
         const totalMasterCount = Object.keys(state.activationMap).length;
         adobeActiveCount.textContent = `${totalMasterCount} Active in Adobe`;
@@ -1468,7 +1515,7 @@
 
         const actBtn = document.createElement("button");
         actBtn.className = "btn-activate" + (activated ? " is-active" : "");
-        actBtn.textContent = activated ? "✓ Active in Adobe" : "Activate";
+        actBtn.textContent = getActivationButtonText(fam, activated, false);
         actBtn.addEventListener("click", (ev) => {
             ev.stopPropagation();
             toggleFamilyActivation(fam);
@@ -1525,7 +1572,7 @@
 
         const actBtn = document.createElement("button");
         actBtn.className = "btn-activate" + (activated ? " is-active" : "");
-        actBtn.textContent = activated ? "✓ Active in Adobe" : "Activate";
+        actBtn.textContent = getActivationButtonText(fam, activated, false);
         actBtn.addEventListener("click", (ev) => {
             ev.stopPropagation();
             toggleFamilyActivation(fam);
@@ -1623,7 +1670,7 @@
 
         const actBtn = document.createElement("button");
         actBtn.className = "btn-activate" + (activated ? " is-active" : "");
-        actBtn.textContent = activated ? "✓ Active in Adobe" : "Activate";
+        actBtn.textContent = getActivationButtonText(fam, activated, false);
         actBtn.addEventListener("click", (ev) => {
             ev.stopPropagation();
             toggleFamilyActivation(fam);
@@ -2161,7 +2208,7 @@
     // EDITORIAL FAMILY DETAIL DRAWER
     // -----------------------------------------------------------------
     function openDetailDrawer(familyId) {
-        const fam = state.families.find((f) => f.id === familyId);
+        const fam = findKnownFamily(familyId);
         if (!fam) return;
         state.selectedFamilyId = familyId;
         state.drawerOtFeatures.clear();
@@ -2174,7 +2221,7 @@
         drawerWeightsBadge.textContent = `${wCount} ${wCount === 1 ? "Style" : "Styles"}`;
 
         const activated = isFamilyActivated(fam);
-        btnDrawerActivateAll.textContent = activated ? "✓ Active in Adobe (Deactivate)" : "Activate Family";
+        btnDrawerActivateAll.textContent = getActivationButtonText(fam, activated, true);
         btnDrawerActivateAll.className = activated ? "btn-danger-ghost flex-1" : "btn-primary flex-1";
         btnDrawerActivateAll.onclick = () => toggleFamilyActivation(fam);
 
@@ -2450,12 +2497,27 @@
     // -----------------------------------------------------------------
     async function toggleFamilyActivation(fam) {
         const active = isFamilyActivated(fam);
+        if (!active && fam?.isExperimentalSource && fam.expStatus === "external_only") {
+            const extUrl = fam.expExternalDownloadUrl || fam.expSourceUrl;
+            if (extUrl) {
+                window.fontVault.openExternal(extUrl);
+                showToast(`Opened external download page for "${fam.family}"`, "info");
+            }
+            return;
+        }
         try {
+            if (!active && fam?.isExperimentalSource && fam.expStatus === "catalog_only") {
+                showToast(`Downloading & extracting ${fam.family} into R&D sandbox…`, "info");
+            }
             const res = active
                 ? await window.fontVault.deactivateFont(fam.id, null, true)
                 : await window.fontVault.activateFont(fam.id, null);
 
             if (res && res.ok) {
+                if (Array.isArray(res.expFamilies)) {
+                    state.expFamilies = res.expFamilies;
+                    if (res.expStats) state.expStats = res.expStats;
+                }
                 state.activationMap = res.activationMap || state.activationMap;
                 state.adobeCommonWritable = Boolean(res.adobeCommonWritable);
                 renderMainViewport();
@@ -3296,10 +3358,83 @@
         settingsModal.classList.remove("hidden");
     });
 
+    // -----------------------------------------------------------------
+    // EXPERIMENTAL MULTI-SOURCE R&D HANDLERS (v7.0-exp)
+    // -----------------------------------------------------------------
+    async function runExpFondFontSync(limit = 6) {
+        syncBanner.classList.remove("hidden");
+        syncBannerText.textContent = `R&D Sandbox: Indexing ${limit} fonts from FondFont.com…`;
+        try {
+            const res = await window.fontVault.expSyncFondFont({ limit, page: 1 });
+            if (res && res.ok) {
+                state.expFamilies = res.expFamilies || [];
+                state.expStats = res.expStats || {};
+                state.scope = "exp_fondfont";
+                document.querySelectorAll(".nav-filter").forEach((b) => b.classList.toggle("active", b.dataset.scope === "exp_fondfont"));
+                renderMainViewport();
+                showToast(`FondFont R&D: Indexed ${res.fetchedCount} fonts (${res.autoDownloadableCount} auto-downloadable, isolated in vault_sources_exp) ✓`, "success");
+            } else {
+                showToast(res?.error || "FondFont sync failed", "error");
+            }
+        } catch (err) {
+            showToast(`FondFont error: ${err.message}`, "error");
+        } finally {
+            syncBanner.classList.add("hidden");
+        }
+    }
+
+    async function runExpFontsHubSync(limit = 15) {
+        const category = expFhCatSelect?.value || "arabic";
+        syncBanner.classList.remove("hidden");
+        syncBannerText.textContent = `R&D Sandbox: Indexing ${limit} fonts from FontsHub.pro (${category})…`;
+        try {
+            const res = await window.fontVault.expSyncFontsHub({ category, pages: 1, limit });
+            if (res && res.ok) {
+                state.expFamilies = res.expFamilies || [];
+                state.expStats = res.expStats || {};
+                state.scope = "exp_fontshub";
+                document.querySelectorAll(".nav-filter").forEach((b) => b.classList.toggle("active", b.dataset.scope === "exp_fontshub"));
+                renderMainViewport();
+                showToast(`FontsHub R&D: Indexed ${res.fetchedCount} fonts (${res.previewReadyCount} live .woff2/.ttf previews ready) ✓`, "success");
+            } else {
+                showToast(res?.error || "FontsHub sync failed", "error");
+            }
+        } catch (err) {
+            showToast(`FontsHub error: ${err.message}`, "error");
+        } finally {
+            syncBanner.classList.add("hidden");
+        }
+    }
+
+    if (btnExpFondFont) btnExpFondFont.addEventListener("click", () => runExpFondFontSync(6));
+    if (btnExpSideFondFont) btnExpSideFondFont.addEventListener("click", () => runExpFondFontSync(6));
+    if (btnExpFontsHub) btnExpFontsHub.addEventListener("click", () => runExpFontsHubSync(15));
+    if (btnExpSideFontsHub) btnExpSideFontsHub.addEventListener("click", () => runExpFontsHubSync(15));
+    if (btnExpClear) {
+        btnExpClear.addEventListener("click", async () => {
+            const res = await window.fontVault.expClearSandbox();
+            if (res && res.ok) {
+                state.expFamilies = [];
+                state.expStats = res.expStats || {};
+                if (state.scope === "exp_fondfont" || state.scope === "exp_fontshub") {
+                    state.scope = "all";
+                    document.querySelectorAll(".nav-filter").forEach((b) => b.classList.toggle("active", b.dataset.scope === "all"));
+                }
+                renderMainViewport();
+                showToast("Cleared experimental vault_sources_exp sandbox ✓", "info");
+            }
+        });
+    }
+    window.fontVault.on("exp-sync-progress", (p) => {
+        if (!p || !syncBannerText) return;
+        syncBanner.classList.remove("hidden");
+        syncBannerText.textContent = `R&D (${p.source}): [${p.index}/${p.total}] ${p.current}`;
+    });
+
     function applyUpdateStatusUI(info) {
         if (!settingsUpdateStatus) return;
         if (!info) {
-            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v6.6).";
+            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v7.0-exp).";
             if (btnInstallUpdate) btnInstallUpdate.classList.add("hidden");
             return;
         }
@@ -3973,7 +4108,7 @@
         if (fromSource !== "drawer" && drawerTesterText) drawerTesterText.value = newText;
         populatePresetSelects(newText);
         if (state.selectedFamilyId) {
-            const fam = state.families.find((f) => f.id === state.selectedFamilyId);
+            const fam = findKnownFamily(state.selectedFamilyId);
             if (fam) updateDrawerWeightsOnly(fam);
         }
     }
@@ -4325,6 +4460,8 @@
         const res = await window.fontVault.getState();
         if (res && res.ok) {
             state.families = res.families || [];
+            state.expFamilies = res.expFamilies || [];
+            state.expStats = res.expStats || {};
             state.activationMap = res.activationMap || {};
             state.adobeCommonWritable = Boolean(res.adobeCommonWritable);
             state.savedConfigHint = res.savedConfigHint || {};
@@ -4712,7 +4849,7 @@
             openDetailDrawer(state.focusedFamilyId);
         } else if (ev.key === " " && state.focusedFamilyId) {
             ev.preventDefault();
-            const fam = state.families.find((f) => f.id === state.focusedFamilyId);
+            const fam = findKnownFamily(state.focusedFamilyId);
             if (fam) toggleFamilyActivation(fam);
         }
     });
