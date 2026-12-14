@@ -56,13 +56,9 @@
         contrastMin: 1,
         contrastMax: 3,
         capItalic: false,
-        capMono: false,
-        capCyrillic: false,
         capVariable: false,
         capTashkeel: false,
         capIndic: false,
-        capBilingual: false,
-        capActivated: false,
         hideSystemDefaultFonts: false,
         searchQuery: "",
         sortBy: "recent",
@@ -133,9 +129,6 @@
     const btnImportFiles = $("btn-import-files");
     const btnImportSingleFont = $("btn-import-single-font");
     const btnImportFolder = $("btn-import-folder");
-    const btnImportWatchFolder = $("btn-import-watch-folder");
-    const btnImportManageSources = $("btn-import-manage-sources");
-    const btnRescanPhotosPick = $("btn-rescan-photos-pick");
     const btnOpenSources = $("btn-open-sources");
     const sourcesBadgeCount = $("sources-badge-count");
     const btnQuickSyncSources = $("btn-quick-sync-sources");
@@ -270,27 +263,14 @@
     const setAutoCheckUpdates = $("set-auto-check-updates");
     const setAutoWatchFolders = $("set-auto-watch-folders");
     const setLinkInPlace = $("set-link-in-place");
-    const settingsWatchedList = $("settings-watched-list");
-    const btnSettingsAddWatch = $("btn-settings-add-watch");
-    const btnSettingsSyncWatch = $("btn-settings-sync-watch");
     const settingsRootReadout = $("settings-root-readout");
     const settingsUpdateStatus = $("settings-update-status");
-    const btnSettingsScanSystem = $("btn-settings-scan-system");
-    const btnSettingsOpenFolder = $("btn-settings-open-folder");
     const btnCheckUpdates = $("btn-check-updates");
     const btnInstallUpdate = $("btn-install-update");
     const btnSettingsSave = $("btn-settings-save");
-    const chkHideWinDefaults = $("chk-hide-win-defaults");
 
     // Developer Toolbar
-    const btnTgConnect = $("btn-tg-connect");
-    const tgStatusDot = $("tg-status-dot");
-    const tgStatusLabel = $("tg-status-label");
-    const btnSyncHistory = $("btn-sync-history");
     const btnScanSystemFonts = $("btn-scan-system-fonts");
-    const btnDevRefreshFolders = $("btn-dev-refresh-folders");
-    const btnDevOnlySystem = $("btn-dev-only-system");
-    const btnRescanPhotos = $("btn-rescan-photos");
     const btnBatchWebThumbs = $("btn-batch-web-thumbs");
     const btnBatchWebOptions = $("btn-batch-web-options");
     const btnReanalyzeLib = $("btn-reanalyze-lib");
@@ -303,8 +283,6 @@
     const btnExpDlFontsHub = $("btn-exp-dl-fontshub");
     const btnExpSyncFoundryDb = $("btn-exp-sync-foundry-db");
     const btnExpClear = $("btn-exp-clear");
-    const btnDedupFonts = $("btn-dedup-fonts");
-    const btnDedupPhotos = $("btn-dedup-photos");
     const btnOpenCache = $("btn-open-cache");
     const btnGrantCommon = $("btn-grant-common");
     const devStatsReadout = $("dev-stats-readout");
@@ -347,18 +325,13 @@
     const moreStylesWrap = $("more-styles-wrap");
 
     const capItalicEl = $("cap-italic");
-    const capMonoEl = $("cap-mono");
-    const capCyrillicEl = $("cap-cyrillic");
     const capVariableEl = $("cap-variable");
     const capTashkeelEl = $("cap-tashkeel");
     const capIndicEl = $("cap-indic");
-    const capBilingualEl = $("cap-bilingual");
-    const capActivatedEl = $("cap-activated");
 
     const activeFilterBar = $("active-filter-bar");
     const activeFilterChips = $("active-filter-chips");
     const activeFilterMatchCount = $("active-filter-match-count");
-    const btnClearAllFilters = $("btn-clear-all-filters");
 
     const samplePresetSelect = $("sample-preset-select");
     const testerTextEl = $("tester-text");
@@ -989,13 +962,9 @@
 
             const caps = fam.capabilities || {};
             if (state.capItalic && !caps.hasItalic) return false;
-            if (state.capMono && !caps.isMonospace && !(fam.styles || []).includes("mono")) return false;
-            if (state.capCyrillic && !caps.supportsCyrillic) return false;
             if (state.capVariable && !caps.isVariable) return false;
             if (state.capTashkeel && !caps.supportsTashkeel) return false;
             if (state.capIndic && !caps.supportsArabicIndicNumerals) return false;
-            if (state.capBilingual && fam.script !== "AR/EN") return false;
-            if (state.capActivated && !isFamilyActivated(fam)) return false;
 
             if (q) {
                 const hay = [
@@ -1291,13 +1260,9 @@
             chips.push({ label: STYLE_LABELS[st] || st, clear: () => { state.styleFilters.delete(st); document.querySelectorAll(`.style-chip[data-style="${st}"]`).forEach((b) => b.classList.remove("active")); } });
         }
         if (state.capItalic) chips.push({ label: "Italic", clear: () => { state.capItalic = false; capItalicEl.checked = false; } });
-        if (state.capMono) chips.push({ label: "Monospace", clear: () => { state.capMono = false; capMonoEl.checked = false; } });
-        if (state.capCyrillic) chips.push({ label: "Cyrillic", clear: () => { state.capCyrillic = false; capCyrillicEl.checked = false; } });
         if (state.capVariable) chips.push({ label: "Variable", clear: () => { state.capVariable = false; capVariableEl.checked = false; } });
         if (state.capTashkeel) chips.push({ label: "Tashkeel", clear: () => { state.capTashkeel = false; capTashkeelEl.checked = false; } });
         if (state.capIndic) chips.push({ label: "Numerals ١٢٣", clear: () => { state.capIndic = false; capIndicEl.checked = false; } });
-        if (state.capBilingual) chips.push({ label: "AR + EN", clear: () => { state.capBilingual = false; capBilingualEl.checked = false; } });
-        if (state.capActivated) chips.push({ label: "Active in Adobe", clear: () => { state.capActivated = false; capActivatedEl.checked = false; } });
         if (state.searchQuery.trim()) {
             chips.push({ label: `"${state.searchQuery.trim()}"`, clear: () => { state.searchQuery = ""; globalSearchEl.value = ""; btnClearSearch.classList.add("hidden"); } });
         }
@@ -1349,7 +1314,6 @@
         const withThumbs = state.families.filter((f) => getFamilyThumbnails(f).length > 0).length;
         devStatsReadout.textContent = `${state.families.length} families · ${withThumbs} with posters · ${state.families.length - withThumbs} specimen`;
 
-        btnDevOnlySystem.classList.toggle("active", state.scope === "system");
         btnGrantCommon.classList.toggle("hidden", state.adobeCommonWritable);
     }
 
@@ -2881,10 +2845,6 @@
         }
     }
 
-    if (btnDevRefreshFolders) {
-        btnDevRefreshFolders.addEventListener("click", () => triggerRefreshWatchedFolders(btnDevRefreshFolders));
-    }
-
     btnScanSystemFonts.addEventListener("click", async () => {
         btnScanSystemFonts.disabled = true;
         showToast("Scanning system & Adobe fonts (Arabic + English)…");
@@ -2940,15 +2900,6 @@
         if (pick && !pick.canceled && pick.path) {
             await switchRootFolder("custom", pick.path);
         }
-    });
-
-    btnDevOnlySystem.addEventListener("click", () => {
-        const nextScope = state.scope === "system" ? "all" : "system";
-        state.scope = nextScope;
-        document.querySelectorAll(".nav-filter").forEach((b) => {
-            b.classList.toggle("active", b.dataset.scope === nextScope);
-        });
-        renderMainViewport();
     });
 
     function applyDevThumbHeight(px, persist = false) {
@@ -3398,7 +3349,6 @@
 
     function applyHideSystemDefaultFonts(hide, persist = false) {
         state.hideSystemDefaultFonts = Boolean(hide);
-        if (chkHideWinDefaults) chkHideWinDefaults.checked = state.hideSystemDefaultFonts;
         if (setHideSysDefaults) setHideSysDefaults.checked = state.hideSystemDefaultFonts;
         if (state.savedConfigHint?.settings) {
             state.savedConfigHint.settings.hideSystemDefaultFonts = state.hideSystemDefaultFonts;
@@ -3408,17 +3358,10 @@
         }
     }
 
-    if (chkHideWinDefaults) {
-        chkHideWinDefaults.addEventListener("change", () => {
-            applyHideSystemDefaultFonts(chkHideWinDefaults.checked, true);
-            renderMainViewport();
-        });
-    }
-
     function renderWatchedFoldersList(targetContainer = null) {
         const containers = targetContainer
             ? [targetContainer]
-            : [settingsWatchedList, sourcesFoldersList].filter(Boolean);
+            : [sourcesFoldersList].filter(Boolean);
         const list = state.savedConfigHint?.watchedFolders || [];
         for (const containerEl of containers) {
             if (!containerEl) continue;
@@ -3515,29 +3458,6 @@
         refreshSourcesSummaryBadges();
     }
 
-    if (btnSettingsAddWatch) {
-        btnSettingsAddWatch.addEventListener("click", async () => {
-            btnSettingsAddWatch.disabled = true;
-            try {
-                const res = await window.fontVault.addWatchedFolder({
-                    linkInPlace: setLinkInPlace ? setLinkInPlace.checked : true,
-                });
-                if (res && !res.canceled && res.ok) {
-                    state.savedConfigHint.watchedFolders = res.watchedFolders || [];
-                    state.families = res.families || state.families;
-                    renderWatchedFoldersList();
-                    renderMainViewport();
-                    showToast(formatSyncSummary(res.syncResult), "success");
-                }
-            } finally {
-                btnSettingsAddWatch.disabled = false;
-            }
-        });
-    }
-    if (btnSettingsSyncWatch) {
-        btnSettingsSyncWatch.addEventListener("click", () => triggerRefreshWatchedFolders(btnSettingsSyncWatch));
-    }
-
     btnOpenSettings.addEventListener("click", () => {
         const s = state.savedConfigHint?.settings || {};
         setMinimizeTray.checked = s.minimizeToTray !== false;
@@ -3549,8 +3469,7 @@
         if (setAutoWatchFolders) setAutoWatchFolders.checked = s.autoWatchImportedFolders !== false;
         if (setLinkInPlace) setLinkInPlace.checked = s.linkImportedFoldersInPlace !== false;
         setThemeSelect.value = state.lightTheme ? "light" : "dark";
-        settingsRootReadout.textContent = state.rootConfig?.activeDir || "AppData Default";
-        renderWatchedFoldersList();
+        if (settingsRootReadout) settingsRootReadout.textContent = state.rootConfig?.activeDir || "AppData Default";
         applyUpdateStatusUI(state.latestUpdateInfo);
         settingsModal.classList.remove("hidden");
     });
@@ -3882,21 +3801,6 @@
         if (ev.target === settingsModal) settingsModal.classList.add("hidden");
     });
 
-    btnSettingsOpenFolder.addEventListener("click", () => window.fontVault.openVaultDataFolder());
-    btnSettingsScanSystem.addEventListener("click", async () => {
-        btnSettingsScanSystem.disabled = true;
-        try {
-            const res = await window.fontVault.scanSystemFonts();
-            if (res && res.ok) {
-                state.families = res.families || state.families;
-                renderMainViewport();
-                showToast(`Scanned ${res.scannedCount} installed fonts (${res.newFamiliesCount} new families) ✓`, "success");
-            }
-        } finally {
-            btnSettingsScanSystem.disabled = false;
-        }
-    });
-
     btnSettingsSave.addEventListener("click", async () => {
         const nextSettings = {
             minimizeToTray: setMinimizeTray.checked,
@@ -3929,6 +3833,7 @@
     // -----------------------------------------------------------------
     function updateTelegramHeaderPill(status) {
         state.telegramStatus = status || {};
+        if (!tgStatusDot || !tgStatusLabel || !btnSyncHistory) return;
         if (status.authorized && status.channelTitle) {
             tgStatusDot.className = "status-dot online";
             tgStatusLabel.textContent = status.channelInput || status.channelTitle;
@@ -4070,7 +3975,6 @@
         }
     }
 
-    btnTgConnect.addEventListener("click", openTelegramModal);
     btnCloseTgModal.addEventListener("click", () => tgModal.classList.add("hidden"));
     $("link-my-telegram").addEventListener("click", (ev) => { ev.preventDefault(); window.fontVault.openExternal("https://my.telegram.org"); });
     tgChannelSelect.addEventListener("change", () => { if (tgChannelSelect.value) tgChannelInput.value = tgChannelSelect.value; });
@@ -4103,7 +4007,6 @@
     }
     btnTgConnectOnly.addEventListener("click", () => handleConnectChannel(false));
     btnTgConnectAndSync.addEventListener("click", () => handleConnectChannel(true));
-    btnSyncHistory.addEventListener("click", () => window.fontVault.tgSyncHistory({ maxMessages: 400 }));
     btnCancelSync.addEventListener("click", () => {
         syncBannerText.textContent = "Stopping…";
         if (window.fontVault.tgCancelSync) window.fontVault.tgCancelSync();
@@ -4369,36 +4272,8 @@
             }
         }
     });
-    if (btnImportWatchFolder) {
-        btnImportWatchFolder.addEventListener("click", async () => {
-            importDropdown.classList.add("hidden");
-            const res = await window.fontVault.addWatchedFolder({
-                linkInPlace: state.savedConfigHint?.settings?.linkImportedFoldersInPlace !== false,
-            });
-            if (res && !res.canceled && res.ok) {
-                state.savedConfigHint.watchedFolders = res.watchedFolders || [];
-                state.families = res.families || state.families;
-                renderWatchedFoldersList();
-                renderMainViewport();
-                showToast(formatSyncSummary(res.syncResult), "success");
-            }
-        });
-    }
     $("btn-empty-local").addEventListener("click", () => runLocalImport("files"));
     $("btn-empty-folder").addEventListener("click", () => runLocalImport("folder"));
-
-    async function runRescanPhotos(pickFolder) {
-        importDropdown.classList.add("hidden");
-        showToast("Re-scanning local Telegram photos…");
-        const res = await window.fontVault.rescanPhotos(pickFolder);
-        if (res && !res.canceled && res.ok) {
-            state.families = res.families || state.families;
-            renderMainViewport();
-            showToast(`Matched ${res.matchedCount} posters · ${res.categorizedIconsCount || 0} icon fonts categorized ✓`, "success");
-        }
-    }
-    btnRescanPhotos.addEventListener("click", () => runRescanPhotos(false));
-    btnRescanPhotosPick.addEventListener("click", () => runRescanPhotos(true));
 
     btnReanalyzeLib.addEventListener("click", async () => {
         showToast("Re-calibrating & analyzing font library…");
@@ -4410,51 +4285,6 @@
             showToast(`Re-analyzed ${res.updated} fonts ✓`, "success");
         }
     });
-
-    btnDedupFonts.addEventListener("click", async () => {
-        btnDedupFonts.disabled = true;
-        showToast("Scanning library for exact & cross-format duplicate fonts…");
-        try {
-            const res = await window.fontVault.deduplicateFonts();
-            if (res && res.ok) {
-                state.families = res.families || state.families;
-                renderMainViewport();
-                showToast(
-                    `Removed ${res.removedFacesCount} duplicate faces and ${res.removedFamiliesCount} duplicate families ✓`,
-                    "success"
-                );
-            }
-        } catch (err) {
-            showToast(`Deduplication failed: ${err.message}`, "error");
-        } finally {
-            btnDedupFonts.disabled = false;
-        }
-    });
-
-    if (btnDedupPhotos) {
-        btnDedupPhotos.addEventListener("click", async () => {
-            btnDedupPhotos.disabled = true;
-            showToast("Scanning thumbnails for exact & visually identical duplicate photos…");
-            try {
-                const res = await window.fontVault.deduplicatePhotos();
-                if (res && res.ok) {
-                    state.families = res.families || state.families;
-                    renderMainViewport();
-                    if (state.selectedFamilyId) openDetailDrawer(state.selectedFamilyId);
-                    showToast(
-                        res.removedCount > 0
-                            ? `Removed ${res.removedCount} duplicate photos across ${res.touchedFamilies} families (${res.deletedOrphanFiles} cache files freed) ✓`
-                            : "No duplicate photos found — all posters are unique ✓",
-                        "success"
-                    );
-                }
-            } catch (err) {
-                showToast(`Photo deduplication failed: ${err.message}`, "error");
-            } finally {
-                btnDedupPhotos.disabled = false;
-            }
-        });
-    }
 
     // -----------------------------------------------------------------
     // VIEW SWITCHER, SPECIMEN CONTROLS & SIDEBAR LISTENERS
@@ -4665,18 +4495,10 @@
         });
     }
 
-    if (btnSidebarReset) {
-        btnSidebarReset.addEventListener("click", () => btnClearAllFilters.click());
-    }
-
     capItalicEl.addEventListener("change", () => { state.capItalic = capItalicEl.checked; renderMainViewport(); });
-    capMonoEl.addEventListener("change", () => { state.capMono = capMonoEl.checked; renderMainViewport(); });
-    capCyrillicEl.addEventListener("change", () => { state.capCyrillic = capCyrillicEl.checked; renderMainViewport(); });
     capVariableEl.addEventListener("change", () => { state.capVariable = capVariableEl.checked; renderMainViewport(); });
     capTashkeelEl.addEventListener("change", () => { state.capTashkeel = capTashkeelEl.checked; renderMainViewport(); });
     capIndicEl.addEventListener("change", () => { state.capIndic = capIndicEl.checked; renderMainViewport(); });
-    capBilingualEl.addEventListener("change", () => { state.capBilingual = capBilingualEl.checked; renderMainViewport(); });
-    capActivatedEl.addEventListener("change", () => { state.capActivated = capActivatedEl.checked; renderMainViewport(); });
 
     function resetAttributeFilters() {
         state.scriptFilter = "ALL";
@@ -4688,20 +4510,16 @@
         state.contrastMax = 3;
         state.styleFilters.clear();
         state.capItalic = false;
-        state.capMono = false;
-        state.capCyrillic = false;
         state.capVariable = false;
         state.capTashkeel = false;
         state.capIndic = false;
-        state.capBilingual = false;
-        state.capActivated = false;
-        [capItalicEl, capMonoEl, capCyrillicEl, capVariableEl, capTashkeelEl, capIndicEl, capBilingualEl, capActivatedEl].forEach((c) => { c.checked = false; });
+        [capItalicEl, capVariableEl, capTashkeelEl, capIndicEl].forEach((c) => { if (c) c.checked = false; });
         document.querySelectorAll(".chip-filter").forEach((b) => b.classList.toggle("active", b.dataset.script === "ALL"));
         document.querySelectorAll(".style-chip").forEach((b) => b.classList.remove("active"));
         updateDualRangeUI();
     }
 
-    btnClearAllFilters.addEventListener("click", () => {
+    function clearAllFilters() {
         state.scope = "all";
         state.activeCollectionId = null;
         state.onlyMissingThumbIds = null;
@@ -4718,7 +4536,11 @@
         renderLanguagesSidebar();
         renderFoundriesSidebar();
         renderMainViewport();
-    });
+    }
+
+    if (btnSidebarReset) {
+        btnSidebarReset.addEventListener("click", clearAllFilters);
+    }
 
     // -----------------------------------------------------------------
     // LANGUAGES SIDEBAR FILTER (Scoped to Vault / FontsHub / FondFont)
@@ -5262,12 +5084,6 @@
     }
 
     if (btnOpenSources) btnOpenSources.addEventListener("click", openSourcesModal);
-    if (btnImportManageSources) {
-        btnImportManageSources.addEventListener("click", () => {
-            importDropdown.classList.add("hidden");
-            openSourcesModal();
-        });
-    }
     if (btnCloseSources) btnCloseSources.addEventListener("click", () => sourcesModal.classList.add("hidden"));
     if (sourcesModal) {
         sourcesModal.addEventListener("click", (ev) => {
@@ -5287,7 +5103,6 @@
                     state.savedConfigHint.watchedFolders = res.watchedFolders || [];
                     state.families = res.families || state.families;
                     renderWatchedFoldersList(sourcesFoldersList);
-                    renderWatchedFoldersList(settingsWatchedList);
                     refreshSourcesSummaryBadges();
                     renderMainViewport();
                     showToast(formatSyncSummary(res.syncResult), "success");

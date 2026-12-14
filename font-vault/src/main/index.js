@@ -273,18 +273,18 @@ function createWindow(forceShow = null) {
                             const styleBadgeCount = document.querySelectorAll(".tester-face-badge").length;
                             blackPill.click();
 
-                            // Open & close General Settings Modal
+                            // Open & close General Settings Modal (including moved Vault Root & Thumb Size controls)
                             document.getElementById("btn-open-settings").click();
                             const settingsVisible = !document.getElementById("settings-modal-backdrop").classList.contains("hidden");
+                            const rootFolderControlVisible = getComputedStyle(document.getElementById("btn-root-appdata")).display !== "none";
+                            const thumbSizeVisible = getComputedStyle(document.getElementById("dev-thumb-size-slider")).display !== "none";
                             document.getElementById("btn-close-settings").click();
 
                             // Switch to Developer Mode and check visibility, then restore User Mode
                             document.getElementById("btn-mode-dev").click();
                             const devToolbarVisible = getComputedStyle(document.getElementById("dev-toolbar")).display !== "none";
                             const batchWebVisible = getComputedStyle(document.getElementById("btn-batch-web-thumbs")).display !== "none";
-                            const rootFolderControlVisible = getComputedStyle(document.getElementById("dev-root-bar")).display !== "none";
-                            const thumbSizeVisible = getComputedStyle(document.getElementById("dev-thumb-size-slider")).display !== "none";
-                            const onlySystemVisible = getComputedStyle(document.getElementById("btn-dev-only-system")).display !== "none";
+                            const devRootBarRemoved = !document.getElementById("dev-root-bar");
                             const thumbRemoveBtnsDev = document.querySelectorAll(".thumb-remove-btn").length;
                             const installedScopeLabel = document.querySelector('.nav-filter[data-scope="system"] span')?.textContent;
                             const sidebarWidth = Math.round(document.getElementById("sidebar").getBoundingClientRect().width);
@@ -372,16 +372,21 @@ function createWindow(forceShow = null) {
                             const resetVisible = !document.getElementById("btn-sidebar-reset").classList.contains("hidden");
                             document.getElementById("btn-sidebar-reset").click();
                             const allCountBeforeHide = Number(document.getElementById("count-all")?.textContent || "0");
-                            const hideChk = document.getElementById("chk-hide-win-defaults");
+                            document.getElementById("btn-open-settings").click();
+                            const hideChk = document.getElementById("set-hide-sys-defaults");
                             hideChk.click();
+                            document.getElementById("btn-settings-save").click();
+                            await new Promise((r) => setTimeout(r, 80));
                             const allCountAfterHide = Number(document.getElementById("count-all")?.textContent || "0");
+                            document.getElementById("btn-open-settings").click();
                             hideChk.click();
+                            document.getElementById("btn-settings-save").click();
 
-                            // Verify Part 1 + Part 2 + Part 3 + Watched Folders Refresh UI
+                            // Verify Part 1 + Part 2 + Part 3 + Sources UI
                             const defaultTesterText = document.getElementById("tester-text")?.value || "";
                             const presetCount = document.querySelectorAll("#sample-preset-select option").length;
                             document.getElementById("btn-mode-user").click();
-                            const refreshHiddenInUser = getComputedStyle(document.getElementById("btn-dev-refresh-folders")).display === "none";
+                            const devToolbarHiddenInUser = getComputedStyle(document.getElementById("dev-toolbar")).display === "none";
                             const hasRefreshIpc = typeof window.fontVault.refreshWatchedFolders === "function";
                             document.getElementById("btn-view-grid").click();
                             const firstCard = document.querySelector(".font-card");
@@ -396,12 +401,12 @@ function createWindow(forceShow = null) {
                             const inspectorVisible = !document.getElementById("glyph-inspector-card").classList.contains("hidden");
                             const inspectorHasSvg = Boolean(document.querySelector("#gi-svg-wrap svg path"));
                             document.getElementById("btn-mode-dev").click();
-                            const refreshVisibleInDev = getComputedStyle(document.getElementById("btn-dev-refresh-folders")).display !== "none";
+                            const devToolbarVisibleInDev = getComputedStyle(document.getElementById("dev-toolbar")).display !== "none";
                             const drawerDevVisibleInDev = getComputedStyle(document.getElementById("drawer-dev-meta")).display !== "none";
                             const drawerOverrideHasNameInput = Boolean(document.getElementById("dev-edit-name")?.value);
                             const drawerDeleteVisibleInDev = getComputedStyle(document.getElementById("btn-drawer-delete")).display !== "none";
                             document.getElementById("btn-close-drawer").click();
-                            const watchedListExists = Boolean(document.getElementById("settings-watched-list"));
+                            const sourcesFoldersListExists = Boolean(document.getElementById("sources-folders-list"));
                             const dropOverlayExists = Boolean(document.getElementById("drop-overlay"));
                             const singleFontModalExists = Boolean(document.getElementById("single-font-modal-backdrop"));
                             const hasSingleFontBridge = typeof window.fontVault.commitSingleFont === "function" && typeof window.fontVault.getPathForFile === "function";
@@ -412,7 +417,8 @@ function createWindow(forceShow = null) {
                             const compareModalExists = Boolean(document.getElementById("compare-modal-backdrop"));
                             const welcomeCardsCount = document.querySelectorAll(".welcome-step-card").length;
                             const drawerMoreBtnExists = Boolean(document.getElementById("btn-drawer-more"));
-                            const dedupPhotosBtnExists = Boolean(document.getElementById("btn-dedup-photos"));
+                            const languagesAccExists = Boolean(document.getElementById("acc-languages"));
+                            const foundryDbBtnExists = Boolean(document.getElementById("btn-exp-sync-foundry-db"));
                             const hasDedupPhotosBridge = typeof window.fontVault.deduplicatePhotos === "function";
                             const hasCancelWebFetch = typeof window.fontVault.cancelWebFetch === "function";
                             const hasCustomThumbBridge = typeof window.fontVault.addCustomThumbnail === "function" && typeof window.fontVault.setPrimaryThumbnail === "function";
@@ -489,7 +495,7 @@ function createWindow(forceShow = null) {
                                 batchWebVisible,
                                 rootFolderControlVisible,
                                 thumbSizeVisible,
-                                onlySystemVisible,
+                                devRootBarRemoved,
                                 thumbRemoveBtnsDev,
                                 installedScopeLabel,
                                 iconScopeButtonExists: Boolean(iconScopeBtn),
@@ -535,10 +541,10 @@ function createWindow(forceShow = null) {
                                 drawerDevVisibleInDev,
                                 drawerOverrideHasNameInput,
                                 drawerDeleteVisibleInDev,
-                                refreshHiddenInUser,
-                                refreshVisibleInDev,
+                                devToolbarHiddenInUser,
+                                devToolbarVisibleInDev,
                                 hasRefreshIpc,
-                                watchedListExists,
+                                sourcesFoldersListExists,
                                 dropOverlayExists,
                                 singleFontModalExists,
                                 hasSingleFontBridge,
@@ -549,7 +555,8 @@ function createWindow(forceShow = null) {
                                 compareModalExists,
                                 welcomeCardsCount,
                                 drawerMoreBtnExists,
-                                dedupPhotosBtnExists,
+                                languagesAccExists,
+                                foundryDbBtnExists,
                                 hasDedupPhotosBridge,
                                 hasCancelWebFetch,
                                 hasCustomThumbBridge,

@@ -18,7 +18,7 @@
     <meta charset="UTF-8" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data: https:; font-src 'self' file: data: https:; script-src 'self' 'unsafe-inline';" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Arabic Font Vault v6.6 — Adobe Fonts &amp; MyFonts Specimen Browser</title>
+    <title>Arabic Font Vault v7.0-exp — Adobe Fonts &amp; MyFonts Specimen Browser</title>
     <style id="vault-font-faces"></style>
     <link rel="stylesheet" href="./styles.css" />
 </head>
@@ -70,10 +70,7 @@
                     <div id="import-dropdown" class="dropdown-menu hidden">
                         <button id="btn-import-single-font">Add Single Font (.ttf / .otf)…</button>
                         <button id="btn-import-folder">Import Folder (incl. Subfolders)…</button>
-                        <button id="btn-import-watch-folder">Link &amp; Watch Folders (Auto-Sync)…</button>
-                        <button id="btn-import-manage-sources">Manage All Font Sources…</button>
                         <button id="btn-import-files">Import Archives / Fonts / Export…</button>
-                        <button id="btn-rescan-photos-pick" class="dev-only">Pick Export Folder &amp; Match Photos…</button>
                     </div>
                 </div>
 
@@ -121,42 +118,14 @@
         <!-- Developer Mode Maintenance Toolbar (Hidden in User Mode) -->
         <div id="dev-toolbar" class="dev-toolbar dev-only">
             <span class="dev-toolbar-label">Developer Diagnostics</span>
-            <button id="btn-tg-connect" class="dev-btn">
-                <span id="tg-status-dot" class="status-dot offline"></span>
-                <span id="tg-status-label">Connect Telegram</span>
-            </button>
-            <button id="btn-sync-history" class="dev-btn hidden">↻ Sync Channel</button>
             <button id="btn-scan-system-fonts" class="dev-btn">Scan Installed Fonts</button>
-            <button id="btn-dev-refresh-folders" class="dev-btn" title="Delta-scan linked library folders for new, moved, or removed fonts &amp; showcase photos">🔄 Refresh Folders</button>
-            <button id="btn-dev-only-system" class="dev-btn" title="Show only fonts installed on Windows / Adobe CoreSync">Only Installed Fonts</button>
-            <button id="btn-rescan-photos" class="dev-btn">Re-Scan Local Photos</button>
             <button id="btn-batch-web-thumbs" class="dev-btn" title="Fetch missing showcase thumbnails, font descriptions, and foundry attributions from trusted sources">Fetch Missing Metadata</button>
             <button id="btn-batch-web-options" class="dev-btn" title="Choose scope (Current View / Retry Unfound / Include Bios)">Metadata Lookup Options…</button>
             <button id="btn-reanalyze-lib" class="dev-btn">Re-Calibrate &amp; Re-Analyze Library</button>
-            <button id="btn-dedup-fonts" class="dev-btn" title="Remove duplicate font faces &amp; cross-format (.ttf/.otf) duplicates">Remove Duplicate Fonts</button>
-            <button id="btn-dedup-photos" class="dev-btn" title="Detect &amp; remove exact &amp; visually identical duplicate photos (even with different filenames/sizes)">Deduplicate Photos</button>
             <button id="btn-open-cache" class="dev-btn">Open Cache Folder</button>
             <button id="btn-exp-clear" class="dev-btn" title="Clear experimental vault_sources_exp sandbox">Clear Exp Sandbox</button>
             <button id="btn-grant-common" class="dev-btn hidden">Unlock Common Files\Adobe\Fonts</button>
             <span id="dev-stats-readout" class="dev-stats"></span>
-        </div>
-
-        <!-- Developer Mode Root Storage Switcher (Hidden in User Mode) -->
-        <div id="dev-root-bar" class="dev-root-bar dev-only">
-            <span class="dev-root-label">Vault Root Location:</span>
-            <span id="dev-root-path" class="dev-root-path" title="">AppData</span>
-            <button id="btn-root-appdata" class="dev-btn root-mode-btn" data-mode="appdata">AppData Default</button>
-            <button id="btn-root-portable" class="dev-btn root-mode-btn" data-mode="portable">Current Dir (Portable)</button>
-            <button id="btn-root-custom" class="dev-btn root-mode-btn" data-mode="custom">Custom Path…</button>
-            <label class="dev-check" title="Copy existing database, fonts, and thumbnails into the new location">
-                <input id="chk-root-migrate" type="checkbox" checked />
-                <span>Copy data on switch</span>
-            </label>
-            <div class="inline-slider-group" style="margin-left:10px;border-left:1px solid var(--border);padding-left:12px;">
-                <span class="dev-root-label">Thumb Size:</span>
-                <input id="dev-thumb-size-slider" type="range" min="110" max="340" step="10" value="190" style="width:95px;" />
-                <span id="dev-thumb-size-val" class="slider-val">190px</span>
-            </div>
         </div>
 
         <!-- Sync / Batch Progress Banner -->
@@ -239,16 +208,15 @@
                             </button>
                         </div>
                         <div id="exp-fh-filter-wrap" class="exp-sync-controls hidden">
-                            <select id="exp-fh-cat-select" title="Filter FontsHub Category">
-                                <option value="ALL">FontsHub: All Fonts</option>
+                            <select id="exp-fh-cat-select" title="Filter FontsHub Specialty Category">
+                                <option value="ALL">FontsHub: All Categories</option>
                                 <option value="arabic">Arabic</option>
-                                <option value="sans-serif-grotesque">Sans Serif / Grotesque</option>
-                                <option value="with-serif">Serif</option>
-                                <option value="slab-serif">Slab Serif</option>
-                                <option value="handwritten-script-calligraphic">Calligraphic &amp; Script</option>
                                 <option value="posters-promotion">Display &amp; Posters</option>
-                                <option value="monospaced-fonts">Monospace</option>
+                                <option value="brush-fonts">Brush Fonts</option>
                                 <option value="decorative">Decorative</option>
+                                <option value="vintage-retro-old-fonts">Vintage / Retro</option>
+                                <option value="outline">Outline</option>
+                                <option value="stencil-fonts">Stencil</option>
                             </select>
                         </div>
                         <button id="btn-exp-sync-foundry-db" class="btn-outline btn-xs" type="button" style="width:100%;justify-content:center;margin-top:4px;" title="Download Google Fonts, Fontsource &amp; MyFonts commercial foundry catalog (~115k fonts) + verify real Arabic fonts">
@@ -500,28 +468,8 @@
                                 <span>Arabic Numerals (١٢٣)</span>
                             </label>
                             <label class="cap-check mf-check">
-                                <input id="cap-bilingual" type="checkbox" />
-                                <span>Bilingual (AR + EN)</span>
-                            </label>
-                            <label class="cap-check mf-check" title="Hide built-in Windows/Office system fonts while keeping user-installed, Adobe, and Vault fonts">
-                                <input id="chk-hide-win-defaults" type="checkbox" />
-                                <span>Hide System Default Fonts</span>
-                            </label>
-                            <label class="cap-check mf-check">
                                 <input id="cap-italic" type="checkbox" />
                                 <span>Has Italic / Oblique</span>
-                            </label>
-                            <label class="cap-check mf-check">
-                                <input id="cap-mono" type="checkbox" />
-                                <span>Monospace Fixed-Width</span>
-                            </label>
-                            <label class="cap-check mf-check">
-                                <input id="cap-cyrillic" type="checkbox" />
-                                <span>Cyrillic / Multilingual</span>
-                            </label>
-                            <label class="cap-check mf-check">
-                                <input id="cap-activated" type="checkbox" />
-                                <span>Active in Adobe</span>
                             </label>
                         </div>
                     </div>
@@ -598,7 +546,6 @@
                     <div id="active-filter-bar" class="active-filter-bar hidden">
                         <div id="active-filter-chips" class="active-filter-chips"></div>
                         <span id="active-filter-match-count" class="active-filter-count"></span>
-                        <button id="btn-clear-all-filters" class="btn-clear-all">Clear All</button>
                     </div>
                 </div>
 
@@ -1079,17 +1026,31 @@
                 </div>
                 <div class="setting-row">
                     <div>
-                        <div class="setting-title">Installed Windows &amp; Adobe Fonts</div>
-                        <div class="setting-desc">Scan Windows &amp; Creative Cloud CoreSync for installed Arabic and English typefaces.</div>
+                        <div class="setting-title">Card Thumbnail Height</div>
+                        <div class="setting-desc">Adjust specimen poster height across grid cards.</div>
                     </div>
-                    <button id="btn-settings-scan-system" class="btn-outline">Scan Now</button>
+                    <div class="inline-slider-group">
+                        <input id="dev-thumb-size-slider" type="range" min="110" max="340" step="10" value="190" style="width:110px;" />
+                        <span id="dev-thumb-size-val" class="slider-val">190px</span>
+                    </div>
                 </div>
-                <div class="setting-row">
-                    <div>
-                        <div class="setting-title">Active Vault Data Folder</div>
-                        <div id="settings-root-readout" class="setting-desc">Loading…</div>
+                <div class="setting-block">
+                    <div class="setting-block-header">
+                        <div>
+                            <div class="setting-title">Vault Root Location</div>
+                            <div id="dev-root-path" class="setting-desc" title="">AppData</div>
+                            <div id="settings-root-readout" class="hidden"></div>
+                        </div>
+                        <label class="dev-check" title="Copy existing database, fonts, and thumbnails into the new location">
+                            <input id="chk-root-migrate" type="checkbox" checked />
+                            <span>Copy data on switch</span>
+                        </label>
                     </div>
-                    <button id="btn-settings-open-folder" class="btn-outline">Open Folder</button>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
+                        <button id="btn-root-appdata" class="btn-outline btn-xs root-mode-btn" data-mode="appdata" type="button">AppData Default</button>
+                        <button id="btn-root-portable" class="btn-outline btn-xs root-mode-btn" data-mode="portable" type="button">Current Dir (Portable)</button>
+                        <button id="btn-root-custom" class="btn-outline btn-xs root-mode-btn" data-mode="custom" type="button">Custom Path…</button>
+                    </div>
                 </div>
                 <div class="setting-row">
                     <div>
@@ -1112,23 +1073,10 @@
                     </div>
                     <input id="set-link-in-place" type="checkbox" checked />
                 </div>
-                <div class="setting-block">
-                    <div class="setting-block-header">
-                        <div>
-                            <div class="setting-title">Linked Watch Folders</div>
-                            <div class="setting-desc">Watched live with fast size/timestamp delta scanning for fonts, archives, and photos.</div>
-                        </div>
-                        <div style="display:flex;gap:6px;">
-                            <button id="btn-settings-sync-watch" class="btn-outline btn-xs" type="button">Sync Now</button>
-                            <button id="btn-settings-add-watch" class="btn-outline btn-xs" type="button">+ Link Folder…</button>
-                        </div>
-                    </div>
-                    <div id="settings-watched-list" class="watched-folders-list"></div>
-                </div>
                 <div class="setting-row">
                     <div>
                         <div class="setting-title">Software Updates</div>
-                        <div id="settings-update-status" class="setting-desc">Current version: v6.6</div>
+                        <div id="settings-update-status" class="setting-desc">Current version: v7.0-exp</div>
                     </div>
                     <div style="display:flex;gap:8px;align-items:center;">
                         <button id="btn-check-updates" class="btn-outline">Check Now</button>
