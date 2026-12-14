@@ -8,6 +8,14 @@ Connect directly to Telegram via **MTProto (GramJS)** or import local font folde
 
 ## Features
 
+- **Multi-Source Catalogs, Foundry Pages & Smart Filtering (`v7.0-exp`):**
+  - **FondFont.com & FontsHub.pro Catalog Browser (Experimental Sandbox):** Stream & search full web font catalogs (500+ FondFont & 26,000+ FontsHub entries) with live remote `@font-face` specimen previewing, one-click archive/GitHub download & Adobe activation, resumable rate-limit protection, and promo banner filtering.
+  - **Downloadable Master Foundry & Multi-Language Database (`Sync Foundry DB`):** Automatically indexes **Google Fonts**, **Fontsource**, **FontSquirrel**, **Wikidata**, and **MyFonts** commercial collection catalogs (when available) alongside OpenType naming rules to populate foundry attributions and **20+ script languages** (`Arabic`, `Latin`, `Latin Extended`, `Cyrillic`, `Greek`, `Hebrew`, `Vietnamese`, `Devanagari`, `Japanese`, `Korean`, `Chinese`, etc.).
+  - **MyFonts-Style `Foundries` & `Languages` Accordions + In-App Foundry Pages:** Searchable sidebar checkboxes with live counts scoped to your active source (`FontsHub`, `FondFont`, or Vault), plus clickable **`By <Foundry>`** links inside the Family Drawer opening dedicated in-app foundry showcase banners.
+  - **Strict True-Arabic Verification:** Inspects `.ttf` binary glyph tables (`U+0621–U+064A`) and open catalog subsets so Arabic-styled Latin display fonts never pollute Arabic language filters while genuine Arabic families remain searchable.
+  - **Fetch Missing Metadata & Full Trusted Bios:** Enriches fonts missing posters and/or descriptions with full multi-paragraph foundry and font bios from **MyFonts**, **FontsInUse**, **Wikipedia**, and **Google Fonts** (preferring trusted web descriptions over short local tags).
+  - **Decluttered UI & Variable/Phrase Polish:** Consolidated Telegram & watched folders into **Sources**, moved **Vault Root Location** and **Card Thumbnail Height** into **General Settings**, trimmed duplicate Developer Mode & sidebar checkboxes, added removable saved custom phrases (`× Delete`), and fixed English variable font sliders (`font-variation-settings`).
+
 - **MyFonts & Adobe Fonts Inspired UI (`v6.6`):**
   - **Custom Thumbnails & Interactive Web Picker:** Attach showcase images directly from User Mode via `+ Image`, drag-and-drop, or `Ctrl+V` clipboard paste; promote any poster with `Set Cover`; or browse verified web candidates across Wikipedia Specimen, Alfont, FontsInUse, Google Fonts, MyFonts, HarfLibrary, and ArFonts with scoped batch lookup (`Current Filtered View` / `Retry Unfound`).
   - **Project Collections, Specimen Copy (PNG/SVG) & Live OpenType Features:** Organize fonts into reusable project kits (`Activate Set`, `Export .zip`), package families as `.zip`, copy transparent `2x` specimen PNGs or editable vector SVGs, toggle live `GSUB` OpenType features (`salt`, `liga`, `swsh`, `ss01`–`ss20`), relocate moved watch folders, and merge split families.
@@ -72,7 +80,7 @@ Run `install.bat` as needed to deploy the CEP panel into Adobe Creative Cloud ex
 
 ## Telegram API Setup
 
-1. Open **Developer Mode → Connect Telegram**.
+1. Open **Sources → Telegram Account…** (top toolbar).
 2. Create API credentials (`api_id`, `api_hash`) at `my.telegram.org` (or use the built-in **Create API Key In-App** portal with SOCKS5/WARP support).
 3. Enter your phone number & verification code once — your session is encrypted locally via Windows DPAPI (`safeStorage`).
 
