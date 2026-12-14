@@ -136,8 +136,6 @@
             <button id="btn-dedup-fonts" class="dev-btn" title="Remove duplicate font faces &amp; cross-format (.ttf/.otf) duplicates">Remove Duplicate Fonts</button>
             <button id="btn-dedup-photos" class="dev-btn" title="Detect &amp; remove exact &amp; visually identical duplicate photos (even with different filenames/sizes)">Deduplicate Photos</button>
             <button id="btn-open-cache" class="dev-btn">Open Cache Folder</button>
-            <button id="btn-exp-fondfont" class="dev-btn" title="R&D Test: Sync 6 fonts from FondFont.com into isolated sandbox">Test FondFont (6)</button>
-            <button id="btn-exp-fontshub" class="dev-btn" title="R&D Test: Sync 1 page from FontsHub.pro into isolated sandbox">Test FontsHub (15)</button>
             <button id="btn-exp-clear" class="dev-btn" title="Clear experimental vault_sources_exp sandbox">Clear Exp Sandbox</button>
             <button id="btn-grant-common" class="dev-btn hidden">Unlock Common Files\Adobe\Fonts</button>
             <span id="dev-stats-readout" class="dev-stats"></span>
@@ -216,27 +214,42 @@
                         <span class="mf-chevron" aria-hidden="true">⌄</span>
                     </summary>
                     <div class="mf-acc-body exp-acc-body">
-                        <button class="nav-filter exp-scope-btn" data-scope="exp_fondfont" type="button">
-                            <span>FondFont.com</span>
-                            <span id="count-exp-fondfont" class="nav-count">0</span>
-                        </button>
-                        <button class="nav-filter exp-scope-btn" data-scope="exp_fontshub" type="button">
-                            <span>FontsHub.pro</span>
-                            <span id="count-exp-fontshub" class="nav-count">0</span>
-                        </button>
-                        <div class="exp-sync-controls dev-only">
-                            <select id="exp-fh-cat-select" title="FontsHub Category">
-                                <option value="arabic">FontsHub: Arabic (80)</option>
-                                <option value="sans-serif-grotesque">FontsHub: Sans / Grotesque</option>
-                                <option value="with-serif">FontsHub: Serif</option>
-                                <option value="handwritten-script-calligraphic">FontsHub: Script / Calligraphy</option>
-                                <option value="posters-promotion">FontsHub: Display / Posters</option>
-                                <option value="monospaced-fonts">FontsHub: Monospace</option>
+                        <div class="exp-source-row">
+                            <button class="nav-filter exp-scope-btn" data-scope="exp_fondfont" type="button">
+                                <span>FondFont.com</span>
+                                <span id="count-exp-fondfont" class="nav-count">0</span>
+                            </button>
+                            <button id="btn-exp-dl-fondfont" class="exp-dl-icon-btn" type="button" title="Download / Resume entire FondFont.com catalog">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M12 3v12m0 0l-4-4m4 4l4-4" />
+                                    <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+                                </svg>
+                            </button>
+                        </div>
+                        <div class="exp-source-row">
+                            <button class="nav-filter exp-scope-btn" data-scope="exp_fontshub" type="button">
+                                <span>FontsHub.pro</span>
+                                <span id="count-exp-fontshub" class="nav-count">0</span>
+                            </button>
+                            <button id="btn-exp-dl-fontshub" class="exp-dl-icon-btn" type="button" title="Download / Resume full FontsHub.pro catalog (26k+ searchable fonts)">
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                    <path d="M12 3v12m0 0l-4-4m4 4l4-4" />
+                                    <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+                                </svg>
+                            </button>
+                        </div>
+                        <div id="exp-fh-filter-wrap" class="exp-sync-controls hidden">
+                            <select id="exp-fh-cat-select" title="Filter FontsHub Category">
+                                <option value="ALL">FontsHub: All Fonts</option>
+                                <option value="arabic">Arabic</option>
+                                <option value="sans-serif-grotesque">Sans Serif / Grotesque</option>
+                                <option value="with-serif">Serif</option>
+                                <option value="slab-serif">Slab Serif</option>
+                                <option value="handwritten-script-calligraphic">Calligraphic &amp; Script</option>
+                                <option value="posters-promotion">Display &amp; Posters</option>
+                                <option value="monospaced-fonts">Monospace</option>
+                                <option value="decorative">Decorative</option>
                             </select>
-                            <div class="exp-sync-btn-row">
-                                <button id="btn-exp-side-fondfont" class="btn-outline btn-xs" type="button">+ FondFont</button>
-                                <button id="btn-exp-side-fontshub" class="btn-outline btn-xs" type="button">+ FontsHub</button>
-                            </div>
                         </div>
                     </div>
                 </details>

@@ -43,8 +43,10 @@ const {
     findExpFamilyById,
     clearExpSandbox,
     getExpStats,
-    syncFondFontSample,
-    syncFontsHubSample,
+    cancelExpSync,
+    syncFondFontFullCatalog,
+    syncFontsHubFullCatalog,
+    hydrateExpFamilies,
     downloadAndExtractExpFamily,
 } = require("./expExternalSources");
 const {
@@ -1150,21 +1152,24 @@ ipcMain.handle("adobe:deactivate", async (_ev, { familyId, facePostscripts, remo
 });
 
 // Experimental Multi-Source R&D (v7.0-exp) — Isolated in vault_sources_exp/
-ipcMain.handle("exp:sync-fondfont", async (_ev, opts = {}) => {
-    return await syncFondFontSample({
-        limit: opts.limit || 8,
-        page: opts.page || 1,
+ipcMain.handle("exp:sync-fondfont-full", async () => {
+    return await syncFondFontFullCatalog({
         onProgress: (prog) => emitToRenderer("exp-sync-progress", prog),
     });
 });
 
-ipcMain.handle("exp:sync-fontshub", async (_ev, opts = {}) => {
-    return await syncFontsHubSample({
-        category: opts.category || "arabic",
-        pages: opts.pages || 1,
-        limit: opts.limit || 15,
+ipcMain.handle("exp:sync-fontshub-full", async () => {
+    return await syncFontsHubFullCatalog({
         onProgress: (prog) => emitToRenderer("exp-sync-progress", prog),
     });
+});
+
+ipcMain.handle("exp:cancel-sync", async () => {
+    return cancelExpSync();
+});
+
+ipcMain.handle("exp:hydrate-batch", async (_ev, familyIds) => {
+    return await hydrateExpFamilies(familyIds);
 });
 
 ipcMain.handle("exp:download-family", async (_ev, familyId) => {

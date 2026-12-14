@@ -3066,9 +3066,52 @@ body.light-theme .cap-check.mf-check input[type="checkbox"]:checked::before,
     gap: 4px;
 }
 
+.exp-source-row {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.exp-source-row .exp-scope-btn {
+    flex: 1;
+    min-width: 0;
+}
+
+.exp-dl-icon-btn {
+    width: 28px;
+    height: 28px;
+    flex-shrink: 0;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+}
+
+.exp-dl-icon-btn:hover {
+    background: var(--bg-hover, #EEF1F4);
+    color: var(--text);
+    border-color: var(--border);
+}
+
+.exp-dl-icon-btn.is-syncing {
+    color: var(--text);
+    background: var(--bg-soft, #F6F8FA);
+    border-color: var(--border-strong);
+    animation: expPulse 1.2s ease-in-out infinite;
+}
+
+@keyframes expPulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.45; }
+}
+
 .exp-sync-controls {
-    margin-top: 6px;
-    padding-top: 8px;
+    margin-top: 4px;
+    padding-top: 6px;
     border-top: 1px solid var(--border);
     display: flex;
     flex-direction: column;

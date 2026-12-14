@@ -81,8 +81,10 @@ contextBridge.exposeInMainWorld("fontVault", {
     tgOpenApiPortal: (proxyCfg) => ipcRenderer.invoke("tg:open-api-portal", proxyCfg),
 
     // Experimental Multi-Source R&D (v7.0-exp)
-    expSyncFondFont: (opts) => ipcRenderer.invoke("exp:sync-fondfont", opts),
-    expSyncFontsHub: (opts) => ipcRenderer.invoke("exp:sync-fontshub", opts),
+    expSyncFondFontFull: () => ipcRenderer.invoke("exp:sync-fondfont-full"),
+    expSyncFontsHubFull: () => ipcRenderer.invoke("exp:sync-fontshub-full"),
+    expCancelSync: () => ipcRenderer.invoke("exp:cancel-sync"),
+    expHydrateBatch: (familyIds) => ipcRenderer.invoke("exp:hydrate-batch", familyIds),
     expDownloadFamily: (familyId) => ipcRenderer.invoke("exp:download-family", familyId),
     expClearSandbox: () => ipcRenderer.invoke("exp:clear-sandbox"),
 

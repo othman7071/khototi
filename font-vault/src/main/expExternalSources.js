@@ -9,13 +9,39 @@ const USER_AGENT =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 const FONTSHUB_CATEGORIES = [
-    { slug: "arabic", label: "Arabic Fonts", scriptHint: "AR" },
-    { slug: "sans-serif-grotesque", label: "Sans Serif / Grotesque", scriptHint: "EN" },
-    { slug: "with-serif", label: "Serif", scriptHint: "EN" },
-    { slug: "handwritten-script-calligraphic", label: "Calligraphic & Script", scriptHint: "EN" },
-    { slug: "posters-promotion", label: "Display & Posters", scriptHint: "EN" },
-    { slug: "monospaced-fonts", label: "Monospace", scriptHint: "EN" },
+    { slug: "arabic", label: "Arabic Fonts" },
+    { slug: "sans-serif-grotesque", label: "Sans Serif / Grotesque" },
+    { slug: "with-serif", label: "Serif" },
+    { slug: "slab-serif", label: "Slab Serif" },
+    { slug: "handwritten-script-calligraphic", label: "Calligraphic & Script" },
+    { slug: "posters-promotion", label: "Display & Posters" },
+    { slug: "monospaced-fonts", label: "Monospace" },
+    { slug: "decorative", label: "Decorative" },
+    { slug: "brush-fonts", label: "Brush Fonts" },
+    { slug: "vintage-retro-old-fonts", label: "Vintage / Retro" },
+    { slug: "outline", label: "Outline" },
+    { slug: "stencil-fonts", label: "Stencil" },
 ];
+
+class SecurityBlockError extends Error {
+    constructor(message, statusCode = 403) {
+        super(message);
+        this.name = "SecurityBlockError";
+        this.statusCode = statusCode;
+        this.isSecurityBlock = true;
+    }
+}
+
+let expSyncCancelled = false;
+
+function cancelExpSync() {
+    expSyncCancelled = true;
+    return { ok: true };
+}
+
+function sleep(ms) {
+    return new Promise((r) => setTimeout(r, ms));
+}
 
 function getExpPaths() {
     const vp = paths.getPaths();
@@ -69,7 +95,8 @@ function saveExpDb(db) {
         syncStats: db.syncStats || {},
     };
     const tmp = `${ep.EXP_DB_FILE}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(out, null, 2), "utf8");
+    // Compact JSON keeps 26k+ catalog saves fast (<50ms) and lightweight on disk
+    fs.writeFileSync(tmp, JSON.stringify(out), "utf8");
     fs.renameSync(tmp, ep.EXP_DB_FILE);
     return out;
 }
@@ -95,13 +122,19 @@ function clearExpSandbox() {
 function getExpStats(dbOverride = null) {
     const db = dbOverride || loadExpDb();
     const fams = db.families || [];
-    const fondfont = fams.filter((f) => f.source === "fondfont");
-    const fontshub = fams.filter((f) => f.source === "fontshub");
+    let fondfontCount = 0;
+    let fontshubCount = 0;
+    let downloadedCount = 0;
+    for (const f of fams) {
+        if (f.source === "fondfont") fondfontCount++;
+        else if (f.source === "fontshub") fontshubCount++;
+        if (f.expStatus === "downloaded") downloadedCount++;
+    }
     return {
         total: fams.length,
-        fondfontCount: fondfont.length,
-        fontshubCount: fontshub.length,
-        downloadedCount: fams.filter((f) => f.expStatus === "downloaded").length,
+        fondfontCount,
+        fontshubCount,
+        downloadedCount,
         syncStats: db.syncStats || {},
         rootDir: getExpPaths().EXP_ROOT_DIR,
     };
@@ -142,12 +175,54 @@ function mapCategoryTermsToStyles(names = []) {
     return Array.from(styles);
 }
 
+function checkSecurityBlockText(text, status) {
+    if ([401, 403, 406, 429, 503].includes(status)) {
+        throw new SecurityBlockError(`Website returned HTTP ${status} security/rate-limit barrier.`, status);
+    }
+    if (
+        text &&
+        /cf-browser-verification|challenges\.cloudflare|turnstile|Just a moment\.\.\.|Access denied \| .*cloudflare|Attention Required! \| Cloudflare|Wordfence|Too Many Requests/i.test(
+            text.slice(0, 4000)
+        )
+    ) {
+        throw new SecurityBlockError("Website security challenge or temporary IP block detected.", status || 403);
+    }
+}
+
+async function fetchSafe(url, { headers = {}, timeoutMs = 20000, expectJson = false } = {}) {
+    const res = await fetch(url, {
+        headers: { "User-Agent": USER_AGENT, ...headers },
+        redirect: "follow",
+        signal: AbortSignal.timeout(timeoutMs),
+    });
+    const ct = res.headers.get("content-type") || "";
+    if ([401, 403, 406, 429, 503].includes(res.status)) {
+        throw new SecurityBlockError(`Temporary security/rate limit (HTTP ${res.status})`, res.status);
+    }
+    const text = await res.text();
+    checkSecurityBlockText(text, res.status);
+    if (!res.ok) {
+        throw new Error(`HTTP ${res.status} for ${url}`);
+    }
+    if (expectJson) {
+        try {
+            return { status: res.status, ct, data: JSON.parse(text), url: res.url };
+        } catch {
+            throw new SecurityBlockError("Unexpected non-JSON response (possible security interstitial).", res.status);
+        }
+    }
+    return { status: res.status, ct, text, url: res.url };
+}
+
 async function fetchBuffer(url, headers = {}, timeoutMs = 20000) {
     const res = await fetch(url, {
         headers: { "User-Agent": USER_AGENT, ...headers },
         redirect: "follow",
         signal: AbortSignal.timeout(timeoutMs),
     });
+    if ([401, 403, 406, 429, 503].includes(res.status)) {
+        throw new SecurityBlockError(`Temporary security/rate limit (HTTP ${res.status})`, res.status);
+    }
     if (!res.ok) throw new Error(`HTTP ${res.status} for ${url}`);
     const arr = await res.arrayBuffer();
     return {
@@ -172,7 +247,8 @@ async function cacheRemotePoster(url, prefix = "exp") {
         if (buffer.length < 200 || (!/image\//i.test(contentType) && contentType)) return null;
         fs.writeFileSync(dest, buffer);
         return dest;
-    } catch {
+    } catch (err) {
+        if (err?.isSecurityBlock) throw err;
         return null;
     }
 }
@@ -190,316 +266,581 @@ function classifyFondFontDownloadUrl(dlUrl) {
 }
 
 /**
- * Syncs a controlled batch of posts from FondFont.com via WordPress REST API.
- * Caches up to 4 full-res showcase PNGs per font + extracts the external download target.
+ * OPTION C — FondFont Full Resumable Catalog Sync:
+ * Stage 1: Pulls all posts quickly via WP REST API (per_page=100, ~6 calls total) so every font is searchable immediately.
+ * Stage 2: Checkpointed, polite poster caching + download-link resolution for remaining unhydrated posts.
+ * Stops cleanly if rate-limited/blocked and reports exact downloaded count for seamless resume later.
  */
-async function syncFondFontSample({ limit = 8, page = 1, onProgress = null } = {}) {
-    const cleanLimit = Math.max(1, Math.min(20, Number(limit) || 8));
-    const cleanPage = Math.max(1, Number(page) || 1);
-    const apiUrl = `https://fondfont.com/wp-json/wp/v2/posts?per_page=${cleanLimit}&page=${cleanPage}&_embed`;
-
-    const res = await fetch(apiUrl, {
-        headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
-        signal: AbortSignal.timeout(15000),
-    });
-    if (!res.ok) throw new Error(`FondFont WP API returned HTTP ${res.status}`);
-    const totalAvailable = Number(res.headers.get("x-wp-total") || 0);
-    const posts = await res.json();
-    if (!Array.isArray(posts)) throw new Error("Unexpected FondFont API response");
-
+async function syncFondFontFullCatalog({ onProgress = null } = {}) {
+    expSyncCancelled = false;
     const db = loadExpDb();
-    let addedCount = 0;
-    let updatedCount = 0;
-    let autoDownloadableCount = 0;
+    let totalAvailable = db.syncStats?.fondfont?.totalAvailable || 0;
+    let securityBlocked = false;
+    let blockMessage = "";
 
-    for (let i = 0; i < posts.length; i++) {
-        const post = posts[i];
-        const title = decodeHtmlEntities(post.title?.rendered || `FondFont #${post.id}`).trim();
-        if (onProgress) {
-            onProgress({ source: "fondfont", current: title, index: i + 1, total: posts.length });
+    try {
+        // Stage 1: Fast WP REST catalog index (per_page=100)
+        let page = 1;
+        let totalPages = 1;
+        while (page <= totalPages && !expSyncCancelled) {
+            if (onProgress) {
+                onProgress({
+                    source: "fondfont",
+                    phase: "catalog",
+                    current: `Indexing FondFont catalog page ${page}/${totalPages || "?"}…`,
+                    downloaded: db.families.filter((f) => f.source === "fondfont").length,
+                    total: totalAvailable || 510,
+                });
+            }
+            const apiUrl = `https://fondfont.com/wp-json/wp/v2/posts?per_page=100&page=${page}&_embed`;
+            const res = await fetch(apiUrl, {
+                headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+                signal: AbortSignal.timeout(20000),
+            });
+            if ([401, 403, 429, 503].includes(res.status)) {
+                throw new SecurityBlockError(`Temporary rate-limit (HTTP ${res.status})`, res.status);
+            }
+            if (!res.ok) {
+                if (res.status === 400) break; // Reached beyond last WP page
+                throw new Error(`FondFont API HTTP ${res.status}`);
+            }
+            totalAvailable = Number(res.headers.get("x-wp-total") || totalAvailable || 0);
+            totalPages = Math.max(1, Number(res.headers.get("x-wp-totalpages") || 1));
+            const posts = await res.json();
+            if (!Array.isArray(posts) || posts.length === 0) break;
+
+            const byId = new Map(db.families.map((f, idx) => [f.id, idx]));
+            for (const post of posts) {
+                const famId = `exp_ff_${post.id}`;
+                const title = decodeHtmlEntities(post.title?.rendered || `FondFont #${post.id}`).trim();
+                const terms = (post._embedded?.["wp:term"] || []).flat().map((t) => t.name).filter(Boolean);
+                const featuredMedia = (post._embedded?.["wp:featuredmedia"] || [])
+                    .map((m) => m.source_url)
+                    .filter(Boolean);
+                const existingIdx = byId.get(famId);
+                if (existingIdx !== undefined) {
+                    const ex = db.families[existingIdx];
+                    if (featuredMedia[0] && !ex.remoteThumbUrl) ex.remoteThumbUrl = featuredMedia[0];
+                    continue;
+                }
+                const entry = {
+                    id: famId,
+                    family: title,
+                    postscript: title.replace(/[^a-zA-Z0-9]+/g, ""),
+                    source: "fondfont",
+                    isExperimentalSource: true,
+                    expHydrated: false,
+                    expStatus: "external_only",
+                    expSourceUrl: post.link,
+                    expArchiveUrl: null,
+                    expExternalDownloadUrl: post.link,
+                    expDownloadType: "external_portal",
+                    remoteThumbUrl: featuredMedia[0] || null,
+                    remoteThumbUrls: featuredMedia,
+                    script: /arabic|عربي/i.test(`${title} ${terms.join(" ")}`) ? "AR/EN" : "EN",
+                    styles: mapCategoryTermsToStyles(terms),
+                    weightClass: 400,
+                    opticalWeight: 400,
+                    contrast: "low",
+                    widthProportion: "normal",
+                    caption: `FondFont Showcase · ${terms.join(" · ")}`,
+                    thumbnails: [],
+                    faces: [
+                        {
+                            ps: title.replace(/[^a-zA-Z0-9]+/g, ""),
+                            style: "Regular",
+                            file_path: null,
+                            weightClass: 400,
+                        },
+                    ],
+                    capabilities: {
+                        hasArabic: false,
+                        hasEnglish: true,
+                        hasTashkeel: false,
+                        hasIndicNumerals: false,
+                        isBilingual: false,
+                        isVariable: /variable/i.test(terms.join(" ")),
+                    },
+                    syncedAt: new Date().toISOString(),
+                };
+                byId.set(famId, db.families.length);
+                db.families.push(entry);
+            }
+            page++;
+            await sleep(180);
         }
 
-        const famId = `exp_ff_${post.id}`;
-        const terms = (post._embedded?.["wp:term"] || []).flat().map((t) => t.name).filter(Boolean);
-        const featuredMedia = (post._embedded?.["wp:featuredmedia"] || []).map((m) => m.source_url).filter(Boolean);
-
-        // Fetch post HTML to get exact btn-download link & all full-res showcase gallery images
-        let dlUrl = post.link;
-        let pageImgs = [];
-        try {
-            const pageHtml = (await fetchBuffer(post.link)).buffer.toString("utf8");
-            const btnMatch =
-                pageHtml.match(/<a[^>]+class="[^"]*btn-download[^"]*"[^>]*href="([^"]+)"/i) ||
-                pageHtml.match(/<a[^>]+href="([^"]+)"[^>]*class="[^"]*btn-download[^"]*"/i);
-            if (btnMatch && btnMatch[1]) dlUrl = decodeHtmlEntities(btnMatch[1]);
-            const rawImgs = pageHtml.match(/https:\/\/fondfont\.com\/wp-content\/uploads\/[^"'\s>)]+\.(?:png|jpe?g|webp)/gi) || [];
-            pageImgs = Array.from(new Set(rawImgs)).filter((u) => !/-\d+x\d+\./i.test(u));
-        } catch {}
-
-        const imgUrls = Array.from(new Set([...featuredMedia, ...pageImgs])).slice(0, 4);
-        const cachedThumbs = [];
-        for (const u of imgUrls) {
-            const localPath = await cacheRemotePoster(u, `ff_${post.id}`);
-            if (localPath) cachedThumbs.push(localPath);
-        }
-
-        const dlClass = classifyFondFontDownloadUrl(dlUrl);
-        if (dlClass.autoDownloadable) autoDownloadableCount++;
-
-        const existingIdx = db.families.findIndex((f) => f.id === famId);
-        const existing = existingIdx >= 0 ? db.families[existingIdx] : null;
-        const alreadyDownloaded = existing && existing.expStatus === "downloaded" && Array.isArray(existing.faces) && existing.faces.some((fc) => fc.file_path && fs.existsSync(fc.file_path));
-
-        const entry = {
-            id: famId,
-            family: title,
-            postscript: existing?.postscript || title.replace(/[^a-zA-Z0-9]+/g, ""),
-            source: "fondfont",
-            isExperimentalSource: true,
-            expStatus: alreadyDownloaded ? "downloaded" : dlClass.autoDownloadable ? "catalog_only" : "external_only",
-            expSourceUrl: post.link,
-            expArchiveUrl: dlClass.autoDownloadable ? dlUrl : null,
-            expExternalDownloadUrl: dlUrl,
-            expDownloadType: dlClass.type,
-            script: /arabic|عربي/i.test(`${title} ${terms.join(" ")}`) ? "AR/EN" : "EN",
-            styles: mapCategoryTermsToStyles(terms),
-            weightClass: existing?.weightClass || 400,
-            opticalWeight: existing?.opticalWeight || 400,
-            contrast: existing?.contrast || "low",
-            widthProportion: existing?.widthProportion || "normal",
-            caption: `FondFont Showcase · ${terms.join(" · ")}\nDownload target: ${dlUrl}`,
-            thumbnails: cachedThumbs.length > 0 ? cachedThumbs : existing?.thumbnails || [],
-            faces: alreadyDownloaded
-                ? existing.faces
-                : [
-                      {
-                          ps: title.replace(/[^a-zA-Z0-9]+/g, ""),
-                          style: "Regular",
-                          file_path: null,
-                          weightClass: 400,
-                      },
-                  ],
-            capabilities: existing?.capabilities || {
-                hasArabic: false,
-                hasEnglish: true,
-                hasTashkeel: false,
-                hasIndicNumerals: false,
-                isBilingual: false,
-                isVariable: /variable/i.test(terms.join(" ")),
-            },
-            syncedAt: new Date().toISOString(),
+        db.syncStats.fondfont = {
+            ...(db.syncStats.fondfont || {}),
+            lastSyncAt: new Date().toISOString(),
+            totalAvailable: totalAvailable || db.families.filter((f) => f.source === "fondfont").length,
+            fetchedCount: db.families.filter((f) => f.source === "fondfont").length,
+            pausedBySecurity: false,
         };
+        saveExpDb(db);
 
-        if (existingIdx >= 0) {
-            db.families[existingIdx] = entry;
-            updatedCount++;
+        // Stage 2: Polite, checkpointed detail + multi-poster hydration for remaining unhydrated posts
+        const pendingIndices = [];
+        for (let i = 0; i < db.families.length; i++) {
+            const f = db.families[i];
+            if (f.source === "fondfont" && !f.expHydrated) pendingIndices.push(i);
+        }
+
+        let hydratedNow = db.families.filter((f) => f.source === "fondfont" && f.expHydrated).length;
+        const ffTotal = db.families.filter((f) => f.source === "fondfont").length;
+        let consecutiveNetErrors = 0;
+
+        for (let k = 0; k < pendingIndices.length && !expSyncCancelled; k++) {
+            const fam = db.families[pendingIndices[k]];
+            if (onProgress) {
+                onProgress({
+                    source: "fondfont",
+                    phase: "hydrating",
+                    current: fam.family,
+                    downloaded: hydratedNow,
+                    total: ffTotal,
+                });
+            }
+            try {
+                await hydrateFondFontRecord(fam);
+                consecutiveNetErrors = 0;
+                hydratedNow++;
+            } catch (err) {
+                if (err?.isSecurityBlock) throw err;
+                consecutiveNetErrors++;
+                if (consecutiveNetErrors >= 4) {
+                    throw new SecurityBlockError("Multiple consecutive failures — site may be limiting connections.", 429);
+                }
+            }
+            if ((k + 1) % 8 === 0) {
+                db.syncStats.fondfont.hydratedCount = hydratedNow;
+                saveExpDb(db);
+            }
+            await sleep(220);
+        }
+    } catch (err) {
+        if (err?.isSecurityBlock || /HTTP (403|429|503)|security|rate/i.test(err?.message || "")) {
+            securityBlocked = true;
+            blockMessage = err.message;
         } else {
-            db.families.unshift(entry);
-            addedCount++;
+            securityBlocked = true;
+            blockMessage = err?.message || "Connection interrupted by website.";
         }
     }
 
-    db.syncStats = {
-        ...(db.syncStats || {}),
-        fondfont: {
-            lastSyncAt: new Date().toISOString(),
-            totalAvailable,
-            fetchedCount: posts.length,
-            autoDownloadableCount,
-        },
+    const ffAll = db.families.filter((f) => f.source === "fondfont");
+    const hydratedTotal = ffAll.filter((f) => f.expHydrated).length;
+    db.syncStats.fondfont = {
+        ...(db.syncStats.fondfont || {}),
+        lastSyncAt: new Date().toISOString(),
+        totalAvailable: totalAvailable || ffAll.length,
+        fetchedCount: ffAll.length,
+        hydratedCount: hydratedTotal,
+        pausedBySecurity: securityBlocked,
+        lastError: securityBlocked ? blockMessage : null,
     };
     const saved = saveExpDb(db);
     return {
-        ok: true,
+        ok: !securityBlocked,
+        securityBlocked,
+        cancelled: expSyncCancelled,
         source: "fondfont",
-        fetchedCount: posts.length,
-        addedCount,
-        updatedCount,
-        autoDownloadableCount,
-        totalAvailable,
+        downloadedCount: hydratedTotal,
+        catalogCount: ffAll.length,
+        totalAvailable: totalAvailable || ffAll.length,
+        error: securityBlocked ? blockMessage : null,
         expFamilies: saved.families,
         expStats: getExpStats(saved),
     };
 }
 
+async function hydrateFondFontRecord(fam) {
+    const pageRes = await fetchSafe(fam.expSourceUrl);
+    const pageHtml = pageRes.text;
+    const btnMatch =
+        pageHtml.match(/<a[^>]+class="[^"]*btn-download[^"]*"[^>]*href="([^"]+)"/i) ||
+        pageHtml.match(/<a[^>]+href="([^"]+)"[^>]*class="[^"]*btn-download[^"]*"/i);
+    const dlUrl = btnMatch && btnMatch[1] ? decodeHtmlEntities(btnMatch[1]) : fam.expSourceUrl;
+    const rawImgs =
+        pageHtml.match(/https:\/\/fondfont\.com\/wp-content\/uploads\/[^"'\s>)]+\.(?:png|jpe?g|webp)/gi) || [];
+    const uniqueImgs = Array.from(
+        new Set([...(fam.remoteThumbUrls || []), ...rawImgs].filter((u) => !/-\d+x\d+\./i.test(u)))
+    ).slice(0, 4);
+
+    const cachedThumbs = [];
+    for (const u of uniqueImgs) {
+        const p = await cacheRemotePoster(u, fam.id.replace("exp_", ""));
+        if (p) cachedThumbs.push(p);
+    }
+
+    const dlClass = classifyFondFontDownloadUrl(dlUrl);
+    const alreadyDownloaded =
+        fam.expStatus === "downloaded" &&
+        Array.isArray(fam.faces) &&
+        fam.faces.some((fc) => fc.file_path && fs.existsSync(fc.file_path));
+
+    fam.expHydrated = true;
+    fam.expExternalDownloadUrl = dlUrl;
+    fam.expArchiveUrl = dlClass.autoDownloadable ? dlUrl : null;
+    fam.expDownloadType = dlClass.type;
+    if (!alreadyDownloaded) {
+        fam.expStatus = dlClass.autoDownloadable ? "catalog_only" : "external_only";
+    }
+    if (cachedThumbs.length > 0) fam.thumbnails = cachedThumbs;
+    if (uniqueImgs[0] && !fam.remoteThumbUrl) fam.remoteThumbUrl = uniqueImgs[0];
+    fam.caption = `${(fam.caption || "").split("\n")[0]}\nDownload target: ${dlUrl}`;
+    return fam;
+}
+
 /**
- * Syncs a controlled batch (1-2 pages / up to N items) from FontsHub.pro category JSON API.
- * Caches showcase images + extracts live @font-face .woff2/.ttf preview URLs + direct font.zip archive URL.
+ * OPTION C — FontsHub.pro Full Searchable Catalog Sync:
+ * Step 1 (<1s): Fetches /font/search-list/get (all ~26,273 font names + slugs) so the ENTIRE site is instantly searchable.
+ * Step 2 (Checkpointed & Resumable): Walks FontsHub category JSON APIs (/category/<slug>/getfonts) in 30-font batches
+ *   to enrich thumbnails + category + license + file counts across categories without scraping 26k HTML pages upfront.
+ *   Stops safely on IP rate-limit/security block and saves exact checkpoint for resume.
  */
-async function syncFontsHubSample({ category = "arabic", pages = 1, limit = 15, onProgress = null } = {}) {
-    const catMeta = FONTSHUB_CATEGORIES.find((c) => c.slug === category) || FONTSHUB_CATEGORIES[0];
-    const cleanPages = Math.max(1, Math.min(2, Number(pages) || 1));
-    const cleanLimit = Math.max(1, Math.min(60, Number(limit) || 15));
-
-    const catPageUrl = `https://fontshub.pro/category/${catMeta.slug}`;
-    const catHtml = (await fetchBuffer(catPageUrl)).buffer.toString("utf8");
-    const catIdMatch = catHtml.match(/currentCatId\s*=\s*['"]([a-f0-9]+)['"]/i);
-    if (!catIdMatch) {
-        throw new Error(`Could not resolve FontsHub category ID for ${catMeta.slug}`);
-    }
-    const catId = catIdMatch[1];
-
-    let totalAvailable = 0;
-    const rawItems = [];
-    for (let p = 0; p < cleanPages; p++) {
-        const start = p * 30;
-        const jsonUrl = `${catPageUrl}/getfonts?sort=-date&lic=0&lang=0&cat=${catId}&start=${start}`;
-        const res = await fetch(jsonUrl, {
-            headers: { "User-Agent": USER_AGENT, "X-Requested-With": "XMLHttpRequest" },
-            signal: AbortSignal.timeout(15000),
-        });
-        if (!res.ok) throw new Error(`FontsHub catalog API returned HTTP ${res.status}`);
-        const payload = await res.json();
-        totalAvailable = Number(payload.count || totalAvailable);
-        if (Array.isArray(payload.fonts)) {
-            rawItems.push(...payload.fonts);
-        }
-        if (rawItems.length >= cleanLimit) break;
-    }
-
-    const batch = rawItems.slice(0, cleanLimit);
+async function syncFontsHubFullCatalog({ onProgress = null } = {}) {
+    expSyncCancelled = false;
     const db = loadExpDb();
-    let addedCount = 0;
-    let updatedCount = 0;
-    let previewReadyCount = 0;
+    let securityBlocked = false;
+    let blockMessage = "";
+    let totalCatalogSize = 0;
 
-    for (let i = 0; i < batch.length; i++) {
-        const item = batch[i];
-        const title = String(item.name || item.slug || item.id).trim();
+    try {
+        // Step 1: Instant full site search index (26,273 entries in 1 JSON call!)
         if (onProgress) {
-            onProgress({ source: "fontshub", current: title, index: i + 1, total: batch.length });
-        }
-
-        const famId = `exp_fh_${item.id}`;
-        const detailUrl = `https://fontshub.pro/font/${item.slug}`;
-        const archiveUrl = `https://fontshub.pro/f-files/${item.id}/font.zip`;
-        const thumbUrl = item.thumb ? `https://fontshub.pro/f-images/${item.id}/${item.thumb}` : null;
-
-        const cachedThumbs = [];
-        if (thumbUrl) {
-            const p = await cacheRemotePoster(thumbUrl, `fh_${item.id}`);
-            if (p) cachedThumbs.push(p);
-        }
-
-        // Inspect detail page HTML for live @font-face .woff2/.ttf URLs and style list
-        let previewFaces = [];
-        try {
-            const detailHtml = (await fetchBuffer(detailUrl)).buffer.toString("utf8");
-            const faceBlocks = detailHtml.match(/@font-face\s*\{[\s\S]*?\}/gi) || [];
-            for (let bIdx = 0; bIdx < faceBlocks.length; bIdx++) {
-                const block = faceBlocks[bIdx];
-                const ffMatch = block.match(/font-family:\s*['"]([^'"]+)['"]/i);
-                const woff2Match = block.match(/url\(['"]?([^'")\s]+\.woff2)['"]?\)/i);
-                const ttfMatch = block.match(/url\(['"]?([^'")\s]+\.(?:ttf|otf))['"]?\)/i);
-                const woffMatch = block.match(/url\(['"]?([^'")\s]+\.woff)['"]?\)/i);
-                const chosenPath = woff2Match?.[1] || ttfMatch?.[1] || woffMatch?.[1] || null;
-                if (chosenPath) {
-                    const fullPreviewUrl = chosenPath.startsWith("http")
-                        ? chosenPath
-                        : `https://fontshub.pro${chosenPath.startsWith("/") ? "" : "/"}${chosenPath}`;
-                    const format = woff2Match ? "woff2" : ttfMatch ? "truetype" : "woff";
-                    const styleRaw = (ffMatch?.[1] || title).replace(title, "").trim() || (bIdx === 0 ? "Regular" : `Style ${bIdx + 1}`);
-                    previewFaces.push({
-                        ps: `${title}_${styleRaw}`.replace(/[^a-zA-Z0-9_-]+/g, ""),
-                        style: styleRaw,
-                        file_path: null,
-                        previewUrl: fullPreviewUrl,
-                        previewFormat: format,
-                        weightClass: /black|heavy/i.test(styleRaw) ? 900 : /bold/i.test(styleRaw) ? 700 : /light/i.test(styleRaw) ? 300 : 400,
-                    });
-                }
-            }
-        } catch {}
-
-        if (previewFaces.length === 0 && item.file) {
-            previewFaces.push({
-                ps: String(item.file).replace(/[^a-zA-Z0-9_-]+/g, ""),
-                style: "Regular",
-                file_path: null,
-                previewUrl: `https://fontshub.pro/f-files/${item.id}/files/${item.file}.woff2`,
-                previewFormat: "woff2",
-                weightClass: 400,
+            onProgress({
+                source: "fontshub",
+                phase: "master-index",
+                current: "Downloading full FontsHub site search index…",
+                downloaded: db.families.filter((f) => f.source === "fontshub").length,
+                total: 26273,
             });
         }
-        if (previewFaces.length > 0) previewReadyCount++;
+        const masterRes = await fetchSafe("https://fontshub.pro/font/search-list/get", {
+            headers: { Accept: "application/json" },
+            timeoutMs: 25000,
+            expectJson: true,
+        });
+        const masterDict = masterRes.data || {};
+        const entries = Object.entries(masterDict);
+        totalCatalogSize = entries.length;
 
-        const existingIdx = db.families.findIndex((f) => f.id === famId);
-        const existing = existingIdx >= 0 ? db.families[existingIdx] : null;
-        const alreadyDownloaded =
-            existing &&
-            existing.expStatus === "downloaded" &&
-            Array.isArray(existing.faces) &&
-            existing.faces.some((fc) => fc.file_path && fs.existsSync(fc.file_path));
+        const bySlug = new Map();
+        for (let i = 0; i < db.families.length; i++) {
+            const f = db.families[i];
+            if (f.source === "fontshub" && f.expSlug) {
+                bySlug.set(f.expSlug, i);
+            }
+        }
 
-        const licMap = { 1: "Unknown", 2: "Free", 3: "Personal Use", 4: "Demo Only", 5: "Paid / Reference" };
-        const licLabel = licMap[item.license] || "Free";
-        const isArabicCat = catMeta.slug === "arabic" || /arabic/i.test(title);
+        for (const [fontName, rawSlug] of entries) {
+            const cleanSlug = String(rawSlug).endsWith("-download") ? String(rawSlug) : `${rawSlug}-download`;
+            if (bySlug.has(cleanSlug)) continue;
+            const title = String(fontName || rawSlug).trim();
+            const isArabicGuess = /arabic|kufi|naskh|ruqaa|diwani|thuluth|cairo|amiri|tajawal|almarai|reem/i.test(title);
+            const entry = {
+                id: `exp_fh_slug_${String(rawSlug).replace(/[^a-z0-9_-]/gi, "_")}`,
+                expSlug: cleanSlug,
+                expHexId: null,
+                family: title,
+                postscript: title.replace(/[^a-zA-Z0-9]+/g, ""),
+                source: "fontshub",
+                isExperimentalSource: true,
+                expHydrated: false,
+                expStatus: "catalog_only",
+                expSourceUrl: `https://fontshub.pro/font/${cleanSlug}`,
+                expArchiveUrl: null,
+                expExternalDownloadUrl: `https://fontshub.pro/font/${cleanSlug}`,
+                expDownloadType: "fontshub_zip",
+                expCategory: isArabicGuess ? "arabic" : "general",
+                expLicenseLabel: "Web Catalog",
+                expFileCount: 1,
+                remoteThumbUrl: null,
+                script: isArabicGuess ? "AR/EN" : "EN",
+                styles: mapCategoryTermsToStyles([title]),
+                weightClass: 400,
+                opticalWeight: 400,
+                contrast: "low",
+                widthProportion: "normal",
+                caption: `FontsHub.pro Full Catalog · Click to load live specimen & download`,
+                thumbnails: [],
+                faces: [
+                    {
+                        ps: title.replace(/[^a-zA-Z0-9]+/g, ""),
+                        style: "Regular",
+                        file_path: null,
+                        weightClass: 400,
+                    },
+                ],
+                capabilities: {
+                    hasArabic: isArabicGuess,
+                    hasEnglish: true,
+                    hasTashkeel: false,
+                    hasIndicNumerals: false,
+                    isBilingual: isArabicGuess,
+                    isVariable: /variable|\bvf\b/i.test(title),
+                },
+            };
+            bySlug.set(cleanSlug, db.families.length);
+            db.families.push(entry);
+        }
 
-        const entry = {
-            id: famId,
-            family: title,
-            postscript: existing?.postscript || previewFaces[0]?.ps || title.replace(/[^a-zA-Z0-9]+/g, ""),
-            source: "fontshub",
-            isExperimentalSource: true,
-            expStatus: alreadyDownloaded ? "downloaded" : "catalog_only",
-            expSourceUrl: detailUrl,
-            expArchiveUrl: archiveUrl,
-            expExternalDownloadUrl: detailUrl,
-            expDownloadType: "fontshub_zip",
-            expCategory: catMeta.slug,
-            expLicenseLabel: licLabel,
-            expFileCount: Number(item.fileCount || previewFaces.length || 1),
-            script: existing?.script || (isArabicCat ? "AR/EN" : "EN"),
-            styles: existing?.styles || mapCategoryTermsToStyles([catMeta.label, catMeta.slug, title]),
-            weightClass: existing?.weightClass || 400,
-            opticalWeight: existing?.opticalWeight || 400,
-            contrast: existing?.contrast || "low",
-            widthProportion: existing?.widthProportion || "normal",
-            caption: `FontsHub.pro (${catMeta.label}) · License: ${licLabel} · ${item.fileCount || 1} file(s)`,
-            thumbnails: cachedThumbs.length > 0 ? cachedThumbs : existing?.thumbnails || [],
-            faces: alreadyDownloaded ? existing.faces : previewFaces,
-            capabilities: existing?.capabilities || {
-                hasArabic: isArabicCat,
-                hasEnglish: true,
-                hasTashkeel: false,
-                hasIndicNumerals: false,
-                isBilingual: isArabicCat,
-                isVariable: /variable|\bvf\b/i.test(title),
-            },
-            syncedAt: new Date().toISOString(),
+        // Save master searchable index right away so even if Stage 2 stops, all 26k fonts are already searchable!
+        db.syncStats.fontshub = {
+            ...(db.syncStats.fontshub || {}),
+            lastSyncAt: new Date().toISOString(),
+            totalAvailable: totalCatalogSize,
+            fetchedCount: db.families.filter((f) => f.source === "fontshub").length,
+            completedCategories: db.syncStats.fontshub?.completedCategories || [],
+            lastCategoryOffset: db.syncStats.fontshub?.lastCategoryOffset || {},
         };
+        saveExpDb(db);
 
-        if (existingIdx >= 0) {
-            db.families[existingIdx] = entry;
-            updatedCount++;
+        // Step 2: Enrich categories via JSON /getfonts (fast 30-per-request JSON, checkpointed & resumable)
+        const completedCats = new Set(db.syncStats.fontshub.completedCategories || []);
+        const catOffsets = { ...(db.syncStats.fontshub.lastCategoryOffset || {}) };
+        let enrichedCount = db.families.filter((f) => f.source === "fontshub" && f.expHexId).length;
+        let consecutiveErrors = 0;
+
+        for (const catMeta of FONTSHUB_CATEGORIES) {
+            if (expSyncCancelled) break;
+            if (completedCats.has(catMeta.slug)) continue;
+
+            const catPageUrl = `https://fontshub.pro/category/${catMeta.slug}`;
+            const catPage = await fetchSafe(catPageUrl);
+            const catIdMatch = catPage.text.match(/currentCatId\s*=\s*['"]([a-f0-9]+)['"]/i);
+            if (!catIdMatch) continue;
+            const catId = catIdMatch[1];
+
+            let start = Number(catOffsets[catMeta.slug] || 0);
+            let catTotal = Infinity;
+
+            while (start < catTotal && !expSyncCancelled) {
+                if (onProgress) {
+                    onProgress({
+                        source: "fontshub",
+                        phase: "enriching",
+                        current: `${catMeta.label} (${enrichedCount} / ${totalCatalogSize})`,
+                        downloaded: enrichedCount,
+                        total: totalCatalogSize,
+                    });
+                }
+                const jsonUrl = `${catPageUrl}/getfonts?sort=-date&lic=0&lang=0&cat=${catId}&start=${start}`;
+                let payload = null;
+                try {
+                    const r = await fetchSafe(jsonUrl, {
+                        headers: { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" },
+                        expectJson: true,
+                    });
+                    payload = r.data;
+                    consecutiveErrors = 0;
+                } catch (err) {
+                    if (err?.isSecurityBlock) throw err;
+                    consecutiveErrors++;
+                    if (consecutiveErrors >= 3) {
+                        throw new SecurityBlockError("Multiple consecutive failures while enriching FontsHub catalog.", 429);
+                    }
+                    break;
+                }
+
+                catTotal = Number(payload.count || 0);
+                const list = Array.isArray(payload.fonts) ? payload.fonts : [];
+                if (list.length === 0) break;
+
+                for (const item of list) {
+                    const idx = bySlug.get(item.slug);
+                    const fam = idx !== undefined ? db.families[idx] : null;
+                    const licMap = { 1: "Unknown", 2: "Free", 3: "Personal Use", 4: "Demo Only", 5: "Paid / Reference" };
+                    const licLabel = licMap[item.license] || "Free";
+                    const thumbUrl = item.thumb ? `https://fontshub.pro/f-images/${item.id}/${item.thumb}` : null;
+                    const archiveUrl = `https://fontshub.pro/f-files/${item.id}/font.zip`;
+                    const isAr = catMeta.slug === "arabic" || /arabic/i.test(item.name || "");
+
+                    if (fam) {
+                        if (!fam.expHexId) enrichedCount++;
+                        fam.expHexId = item.id;
+                        fam.expArchiveUrl = archiveUrl;
+                        fam.expCategory = catMeta.slug;
+                        fam.expLicenseLabel = licLabel;
+                        fam.expFileCount = Number(item.fileCount || fam.expFileCount || 1);
+                        if (thumbUrl && !fam.remoteThumbUrl) fam.remoteThumbUrl = thumbUrl;
+                        if (isAr) {
+                            fam.script = "AR/EN";
+                            fam.capabilities = { ...(fam.capabilities || {}), hasArabic: true, isBilingual: true };
+                        }
+                        if (!fam.expHydrated && item.file) {
+                            fam.faces = [
+                                {
+                                    ps: String(item.file).replace(/[^a-zA-Z0-9_-]+/g, ""),
+                                    style: "Regular",
+                                    file_path: null,
+                                    previewUrl: `https://fontshub.pro/f-files/${item.id}/files/${item.file}.woff2`,
+                                    previewFormat: "woff2",
+                                    weightClass: 400,
+                                },
+                            ];
+                        }
+                        fam.styles = Array.from(new Set([...(fam.styles || []), ...mapCategoryTermsToStyles([catMeta.label, catMeta.slug])]));
+                        fam.caption = `FontsHub.pro (${catMeta.label}) · License: ${licLabel} · ${item.fileCount || 1} file(s)`;
+                    }
+                }
+
+                start += list.length;
+                catOffsets[catMeta.slug] = start;
+                if (start % 150 === 0) {
+                    db.syncStats.fontshub.completedCategories = Array.from(completedCats);
+                    db.syncStats.fontshub.lastCategoryOffset = catOffsets;
+                    db.syncStats.fontshub.enrichedCount = enrichedCount;
+                    saveExpDb(db);
+                }
+                await sleep(240);
+            }
+
+            if (!expSyncCancelled && start >= catTotal) {
+                completedCats.add(catMeta.slug);
+            }
+            db.syncStats.fontshub.completedCategories = Array.from(completedCats);
+            db.syncStats.fontshub.lastCategoryOffset = catOffsets;
+            db.syncStats.fontshub.enrichedCount = enrichedCount;
+            saveExpDb(db);
+        }
+    } catch (err) {
+        if (err?.isSecurityBlock || /HTTP (403|429|503)|security|rate/i.test(err?.message || "")) {
+            securityBlocked = true;
+            blockMessage = err.message;
         } else {
-            db.families.unshift(entry);
-            addedCount++;
+            securityBlocked = true;
+            blockMessage = err?.message || "Connection interrupted by website.";
         }
     }
 
-    db.syncStats = {
-        ...(db.syncStats || {}),
-        fontshub: {
-            lastSyncAt: new Date().toISOString(),
-            category: catMeta.slug,
-            totalAvailable,
-            fetchedCount: batch.length,
-            previewReadyCount,
-        },
+    const fhAll = db.families.filter((f) => f.source === "fontshub");
+    const enrichedTotal = fhAll.filter((f) => f.expHexId).length;
+    db.syncStats.fontshub = {
+        ...(db.syncStats.fontshub || {}),
+        lastSyncAt: new Date().toISOString(),
+        totalAvailable: totalCatalogSize || fhAll.length,
+        fetchedCount: fhAll.length,
+        enrichedCount: enrichedTotal,
+        pausedBySecurity: securityBlocked,
+        lastError: securityBlocked ? blockMessage : null,
     };
     const saved = saveExpDb(db);
     return {
-        ok: true,
+        ok: !securityBlocked,
+        securityBlocked,
+        cancelled: expSyncCancelled,
         source: "fontshub",
-        category: catMeta.slug,
-        fetchedCount: batch.length,
-        addedCount,
-        updatedCount,
-        previewReadyCount,
-        totalAvailable,
+        downloadedCount: fhAll.length,
+        enrichedCount: enrichedTotal,
+        totalAvailable: totalCatalogSize || fhAll.length,
+        error: securityBlocked ? blockMessage : null,
         expFamilies: saved.families,
         expStats: getExpStats(saved),
+    };
+}
+
+async function hydrateFontsHubRecord(fam) {
+    const res = await fetchSafe(fam.expSourceUrl);
+    const detailHtml = res.text;
+    const hexIdMatch = detailHtml.match(/data-id=["']([a-f0-9]{16,32})["']/i) || detailHtml.match(/\/f-images\/([a-f0-9]{16,32})\//i);
+    const hexId = hexIdMatch?.[1] || fam.expHexId;
+    if (hexId) {
+        fam.expHexId = hexId;
+        fam.expArchiveUrl = `https://fontshub.pro/f-files/${hexId}/font.zip`;
+    }
+
+    const imgMatch = detailHtml.match(/src=["'](\/f-images\/[^"']+\.(?:png|jpe?g|webp))["']/i);
+    const thumbUrl = imgMatch?.[1]
+        ? `https://fontshub.pro${imgMatch[1]}`
+        : fam.remoteThumbUrl;
+    if (thumbUrl) {
+        fam.remoteThumbUrl = thumbUrl;
+        const localThumb = await cacheRemotePoster(thumbUrl, `fh_${hexId || fam.expSlug}`);
+        if (localThumb) fam.thumbnails = [localThumb];
+    }
+
+    const previewFaces = [];
+    const faceBlocks = detailHtml.match(/@font-face\s*\{[\s\S]*?\}/gi) || [];
+    for (let bIdx = 0; bIdx < faceBlocks.length; bIdx++) {
+        const block = faceBlocks[bIdx];
+        const ffMatch = block.match(/font-family:\s*['"]([^'"]+)['"]/i);
+        const woff2Match = block.match(/url\(['"]?([^'")\s]+\.woff2)['"]?\)/i);
+        const ttfMatch = block.match(/url\(['"]?([^'")\s]+\.(?:ttf|otf))['"]?\)/i);
+        const woffMatch = block.match(/url\(['"]?([^'")\s]+\.woff)['"]?\)/i);
+        const chosenPath = woff2Match?.[1] || ttfMatch?.[1] || woffMatch?.[1] || null;
+        if (chosenPath) {
+            const fullPreviewUrl = chosenPath.startsWith("http")
+                ? chosenPath
+                : `https://fontshub.pro${chosenPath.startsWith("/") ? "" : "/"}${chosenPath}`;
+            const format = woff2Match ? "woff2" : ttfMatch ? "truetype" : "woff";
+            const styleRaw =
+                (ffMatch?.[1] || fam.family).replace(fam.family, "").trim() ||
+                (bIdx === 0 ? "Regular" : `Style ${bIdx + 1}`);
+            previewFaces.push({
+                ps: `${fam.family}_${styleRaw}`.replace(/[^a-zA-Z0-9_-]+/g, ""),
+                style: styleRaw,
+                file_path: null,
+                previewUrl: fullPreviewUrl,
+                previewFormat: format,
+                weightClass: /black|heavy/i.test(styleRaw)
+                    ? 900
+                    : /bold/i.test(styleRaw)
+                      ? 700
+                      : /light/i.test(styleRaw)
+                        ? 300
+                        : 400,
+            });
+        }
+    }
+
+    if (previewFaces.length > 0 && fam.expStatus !== "downloaded") {
+        fam.faces = previewFaces;
+    }
+    fam.expHydrated = true;
+    return fam;
+}
+
+/**
+ * Lazily hydrates a small visible/searched slice of unhydrated experimental entries
+ * (caches poster thumbnail + resolves remote @font-face .woff2/.ttf URL or FondFont links).
+ */
+async function hydrateExpFamilies(familyIds = []) {
+    const cleanIds = Array.from(new Set((familyIds || []).filter(Boolean))).slice(0, 12);
+    if (cleanIds.length === 0) return { ok: true, updatedFamilies: [] };
+
+    const db = loadExpDb();
+    const byId = new Map(db.families.map((f) => [f.id, f]));
+    const updated = [];
+    let securityBlocked = false;
+    let blockMessage = "";
+
+    for (const id of cleanIds) {
+        const fam = byId.get(id);
+        if (!fam || fam.expHydrated) continue;
+        try {
+            if (fam.source === "fondfont") await hydrateFondFontRecord(fam);
+            else if (fam.source === "fontshub") await hydrateFontsHubRecord(fam);
+            updated.push(fam);
+            await sleep(100);
+        } catch (err) {
+            if (err?.isSecurityBlock) {
+                securityBlocked = true;
+                blockMessage = err.message;
+                break;
+            }
+        }
+    }
+
+    if (updated.length > 0) {
+        saveExpDb(db);
+    }
+    return {
+        ok: !securityBlocked,
+        securityBlocked,
+        error: blockMessage || null,
+        updatedFamilies: updated,
     };
 }
 
@@ -523,7 +864,6 @@ async function downloadGithubRepoFontsToDir(targetUrl, extractDir) {
     const owner = repoMatch[1];
     const repo = repoMatch[2].replace(/\.git$/i, "");
 
-    // 1. Prefer GitHub Releases .zip asset (usually small, fonts-only)
     try {
         const relRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/releases/latest`, {
             headers: { "User-Agent": USER_AGENT, Accept: "application/vnd.github+json" },
@@ -539,7 +879,6 @@ async function downloadGithubRepoFontsToDir(targetUrl, extractDir) {
         }
     } catch {}
 
-    // 2. Discover default_branch & fetch .ttf/.otf files directly via Git Tree API (avoids huge repo downloads)
     let defaultBranch = "main";
     try {
         const metaRes = await fetch(`https://api.github.com/repos/${owner}/${repo}`, {
@@ -565,7 +904,6 @@ async function downloadGithubRepoFontsToDir(targetUrl, extractDir) {
             const fontItems = (treeJson.tree || []).filter(
                 (n) => n.type === "blob" && /\.(ttf|otf)$/i.test(n.path || "") && !/variable.*ufo|backup/i.test(n.path)
             );
-            // Prefer .otf or .ttf directory subset up to 24 files so download finishes in seconds
             if (fontItems.length > 0) {
                 const otfs = fontItems.filter((n) => /\.otf$/i.test(n.path));
                 const chosen = (otfs.length > 0 ? otfs : fontItems).slice(0, 24);
@@ -590,7 +928,6 @@ async function downloadGithubRepoFontsToDir(targetUrl, extractDir) {
         }
     } catch {}
 
-    // 3. Fallback: download branch archive zip
     for (const branch of Array.from(new Set([defaultBranch, "main", "master"]))) {
         try {
             const dl = await fetchBuffer(`https://github.com/${owner}/${repo}/archive/refs/heads/${branch}.zip`, {}, 90000);
@@ -603,6 +940,7 @@ async function downloadGithubRepoFontsToDir(targetUrl, extractDir) {
 /**
  * Downloads and extracts a catalog-only experimental font on-demand into vault_sources_exp/fonts/,
  * parses its .ttf/.otf files via OpenType, and upgrades it to a full Adobe-activatable family.
+ * Automatically hydrates FontsHub hexId first if the entry came from the fast 26k master index!
  */
 async function downloadAndExtractExpFamily(familyId) {
     const ep = ensureExpDirs();
@@ -611,7 +949,14 @@ async function downloadAndExtractExpFamily(familyId) {
     if (famIdx < 0) return { ok: false, error: "Experimental font not found." };
     const fam = db.families[famIdx];
 
+    if (fam.source === "fontshub" && !fam.expArchiveUrl) {
+        await hydrateFontsHubRecord(fam);
+    } else if (fam.source === "fondfont" && !fam.expHydrated) {
+        await hydrateFondFontRecord(fam);
+    }
+
     if (fam.expStatus === "external_only") {
+        saveExpDb(db);
         return {
             ok: false,
             externalOnly: true,
@@ -634,7 +979,7 @@ async function downloadAndExtractExpFamily(familyId) {
         }
     } else {
         if (!fam.expArchiveUrl) {
-            return { ok: false, error: "No direct archive URL for this external listing." };
+            return { ok: false, error: "No direct archive URL for this font listing." };
         }
         const dl = await fetchBuffer(fam.expArchiveUrl, {}, 90000);
         const fileName = path.basename(fam.expArchiveUrl.split("?")[0]) || "font.zip";
@@ -689,6 +1034,7 @@ async function downloadAndExtractExpFamily(familyId) {
         family: bestParsed?.family || fam.family,
         postscript: parsedFaces[0].ps,
         expStatus: "downloaded",
+        expHydrated: true,
         script: bestParsed?.script || fam.script,
         styles: Array.from(new Set([...(fam.styles || []), ...(bestParsed?.styles || [])])),
         weightClass: bestParsed?.weightClass || fam.weightClass,
@@ -716,13 +1062,16 @@ async function downloadAndExtractExpFamily(familyId) {
 
 module.exports = {
     FONTSHUB_CATEGORIES,
+    SecurityBlockError,
     getExpPaths,
     loadExpDb,
     saveExpDb,
     findExpFamilyById,
     clearExpSandbox,
     getExpStats,
-    syncFondFontSample,
-    syncFontsHubSample,
+    cancelExpSync,
+    syncFondFontFullCatalog,
+    syncFontsHubFullCatalog,
+    hydrateExpFamilies,
     downloadAndExtractExpFamily,
 };
