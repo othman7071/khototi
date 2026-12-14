@@ -3,7 +3,7 @@ const path = require("path");
 const crypto = require("crypto");
 const AdmZip = require("adm-zip");
 const paths = require("./paths");
-const { parseFontFile, normalizeFoundryName } = require("./fontParser");
+const { parseFontFile, parseFontBuffer, normalizeFoundryName } = require("./fontParser");
 const { isBlockedPromoUrl, isBlockedPromoBuffer } = require("./promoBlocklist");
 
 const USER_AGENT =
@@ -88,10 +88,19 @@ function loadExpDb() {
     }
     try {
         const parsed = JSON.parse(fs.readFileSync(ep.EXP_DB_FILE, "utf8"));
+        const families = Array.isArray(parsed.families) ? parsed.families : [];
+        for (const f of families) {
+            if (f && f.isExperimentalSource && f.expStatus !== "downloaded" && !f.expScriptVerified) {
+                f.supports_arabic = false;
+                if (f.script === "AR" || f.script === "AR/EN") {
+                    f.script = "EN";
+                }
+            }
+        }
         return {
             version: "7.0-exp",
             updatedAt: parsed.updatedAt || null,
-            families: Array.isArray(parsed.families) ? parsed.families : [],
+            families,
             syncStats: parsed.syncStats || {},
         };
     } catch {
@@ -267,6 +276,88 @@ async function cacheRemotePoster(url, prefix = "exp") {
     }
 }
 
+function extractFoundryFromFondFont(plainSummary = "", dlUrl = "", title = "") {
+    const byName = normalizeFoundryName("", "", "", title);
+    if (byName) return byName;
+
+    const text = String(plainSummary || "");
+    const patterns = [
+        /(?:designed|created|developed|crafted|made|published)\s+by\s+([A-Z][\w.'&-]+(?:\s+[A-Z][\w.'&-]+){0,3})/i,
+        /\bby\s+foundry\s+([A-Z][\w.'&-]+(?:\s+[A-Z][\w.'&-]+){0,2})/i,
+    ];
+    for (const rx of patterns) {
+        const m = text.match(rx);
+        if (m && m[1]) {
+            const cleaned = m[1].replace(/[.,;:!?]+$/, "").trim();
+            if (cleaned.length >= 2 && cleaned.length <= 42 && !/^(the|a|an|font|this|our|free)$/i.test(cleaned)) {
+                return normalizeFoundryName(cleaned, "", "", title) || cleaned;
+            }
+        }
+    }
+    try {
+        const u = new URL(dlUrl);
+        if (/github\.com$/i.test(u.hostname)) {
+            const owner = u.pathname.split("/").filter(Boolean)[0];
+            if (owner && owner.length >= 2 && owner.length <= 36) return owner;
+        }
+        const sub = u.hostname.match(/^([a-z0-9-]+)\.gumroad\.com$/i)?.[1];
+        if (sub && sub.length >= 2) return sub;
+    } catch {}
+    return "";
+}
+
+async function inspectRemoteTtfIntoFamily(ttfUrl, fam) {
+    if (!ttfUrl || !fam || fam.expStatus === "downloaded") return fam;
+    try {
+        const dl = await fetchBuffer(ttfUrl, {}, 12000);
+        if (!dl.buffer || dl.buffer.length < 1024) return fam;
+        const parsed = parseFontBuffer(dl.buffer, path.basename(ttfUrl.split("?")[0]) || "preview.ttf");
+        if (!parsed) return fam;
+
+        fam.expScriptVerified = true;
+        if (parsed.foundry && !fam.foundry) fam.foundry = parsed.foundry;
+        if (parsed.designer && !fam.designer) fam.designer = parsed.designer;
+        if (parsed.fontDescription && !fam.fontDescription) fam.fontDescription = parsed.fontDescription;
+
+        fam.supports_arabic = Boolean(parsed.supports_arabic);
+        fam.supports_latin = Boolean(parsed.supports_latin);
+        fam.script = parsed.script;
+        if (!parsed.supports_arabic) {
+            // Boot faux-Arabic / Arabic-styled Latin display fonts out of Arabic categories!
+            fam.fauxArabicRejected = true;
+            if (fam.expCategory === "arabic") {
+                fam.expCategory = "decorative";
+            }
+        } else {
+            fam.fauxArabicRejected = false;
+        }
+        fam.capabilities = {
+            ...(fam.capabilities || {}),
+            ...(parsed.capabilities || {}),
+            hasArabic: Boolean(parsed.supports_arabic),
+            isBilingual: Boolean(parsed.supports_arabic && parsed.supports_latin),
+        };
+        if (Array.isArray(parsed.variableAxes) && parsed.variableAxes.length > 0) {
+            fam.variableAxes = parsed.variableAxes;
+            fam.variableInstances = parsed.variableInstances || [];
+            if (fam.faces && fam.faces[0]) {
+                fam.faces[0].isVariable = true;
+                fam.faces[0].variableAxes = parsed.variableAxes;
+            }
+        }
+        if (parsed.weightClass) fam.weightClass = parsed.weightClass;
+        if (parsed.widthProportion) fam.widthProportion = parsed.widthProportion;
+        if (parsed.contrast) fam.contrast = parsed.contrast;
+        if (parsed.glyphSample) fam.glyphSample = parsed.glyphSample;
+        const nextStyles = new Set([...(fam.styles || []), ...(parsed.latinClasses || [])]);
+        if (!parsed.supports_arabic) {
+            ["kufic", "naskh", "ruqaa", "diwani", "thuluth"].forEach((s) => nextStyles.delete(s));
+        }
+        fam.styles = Array.from(nextStyles);
+    } catch {}
+    return fam;
+}
+
 function classifyFondFontDownloadUrl(dlUrl) {
     if (!dlUrl) return { type: "external_portal", autoDownloadable: false };
     const clean = String(dlUrl).split("?")[0];
@@ -305,19 +396,30 @@ async function syncFondFontFullCatalog({ onProgress = null, onChunk = null } = {
             const plainSummary = decodeHtmlEntities(String(post.content?.rendered || post.excerpt?.rendered || "").replace(/<[^>]+>/g, " "))
                 .replace(/\s+/g, " ")
                 .trim()
-                .slice(0, 420);
+                .slice(0, 2200);
             const existingIdx = byId.get(famId);
             if (existingIdx !== undefined) {
                 const ex = db.families[existingIdx];
                 if (featuredMedia[0] && !ex.remoteThumbUrl) ex.remoteThumbUrl = featuredMedia[0];
-                if (plainSummary && !ex.fontDescription) ex.fontDescription = plainSummary;
+                if (plainSummary && (!ex.fontDescription || plainSummary.length > ex.fontDescription.length)) {
+                    ex.fontDescription = plainSummary;
+                }
+                if (!ex.foundry) {
+                    const inferred = extractFoundryFromFondFont(plainSummary, ex.expExternalDownloadUrl || post.link, title);
+                    if (inferred) ex.foundry = inferred;
+                }
+                // Never leave unverified FondFont entries tagged AR/EN unless real downloaded .ttf proved Arabic Unicode
+                if (ex.expStatus !== "downloaded") {
+                    ex.script = "EN";
+                    ex.supports_arabic = false;
+                }
                 continue;
             }
             const entry = {
                 id: famId,
                 family: title,
                 postscript: title.replace(/[^a-zA-Z0-9]+/g, ""),
-                foundry: normalizeFoundryName("", "", "", title),
+                foundry: extractFoundryFromFondFont(plainSummary, post.link, title),
                 fontDescription: plainSummary,
                 source: "fondfont",
                 isExperimentalSource: true,
@@ -329,7 +431,9 @@ async function syncFondFontFullCatalog({ onProgress = null, onChunk = null } = {
                 expDownloadType: "external_portal",
                 remoteThumbUrl: featuredMedia[0] || null,
                 remoteThumbUrls: featuredMedia,
-                script: /arabic|عربي/i.test(`${title} ${terms.join(" ")}`) ? "AR/EN" : "EN",
+                supports_arabic: false,
+                supports_latin: true,
+                script: "EN",
                 styles: mapCategoryTermsToStyles(terms),
                 weightClass: 400,
                 opticalWeight: 400,
@@ -554,6 +658,10 @@ async function hydrateFondFontRecord(fam) {
         fam.expStatus = dlClass.autoDownloadable ? "catalog_only" : "external_only";
     }
     if (cachedThumbs.length > 0) fam.thumbnails = cachedThumbs;
+    if (!fam.foundry) {
+        const inferred = extractFoundryFromFondFont(fam.fontDescription || "", dlUrl, fam.family);
+        if (inferred) fam.foundry = inferred;
+    }
     if (uniqueImgs[0] && (!fam.remoteThumbUrl || isBlockedPromoUrl(fam.remoteThumbUrl))) {
         fam.remoteThumbUrl = uniqueImgs[0];
     }
@@ -601,7 +709,6 @@ async function syncFontsHubFullCatalog({ onProgress = null, onChunk = null } = {
             const cleanSlug = String(rawSlug).endsWith("-download") ? String(rawSlug) : `${rawSlug}-download`;
             if (bySlug.has(cleanSlug)) continue;
             const title = String(fontName || rawSlug).trim();
-            const isArabicGuess = /arabic|kufi|naskh|ruqaa|diwani|thuluth|cairo|amiri|tajawal|almarai|reem/i.test(title);
             const entry = {
                 id: `exp_fh_slug_${String(rawSlug).replace(/[^a-z0-9_-]/gi, "_")}`,
                 expSlug: cleanSlug,
@@ -612,16 +719,19 @@ async function syncFontsHubFullCatalog({ onProgress = null, onChunk = null } = {
                 source: "fontshub",
                 isExperimentalSource: true,
                 expHydrated: false,
+                expScriptVerified: false,
                 expStatus: "catalog_only",
                 expSourceUrl: `https://fontshub.pro/font/${cleanSlug}`,
                 expArchiveUrl: null,
                 expExternalDownloadUrl: `https://fontshub.pro/font/${cleanSlug}`,
                 expDownloadType: "fontshub_zip",
-                expCategory: isArabicGuess ? "arabic" : "general",
+                expCategory: "general",
                 expLicenseLabel: "Web Catalog",
                 expFileCount: 1,
                 remoteThumbUrl: null,
-                script: isArabicGuess ? "AR/EN" : "EN",
+                supports_arabic: false,
+                supports_latin: true,
+                script: "EN",
                 styles: mapCategoryTermsToStyles([title]),
                 weightClass: 400,
                 opticalWeight: 400,
@@ -638,11 +748,11 @@ async function syncFontsHubFullCatalog({ onProgress = null, onChunk = null } = {
                     },
                 ],
                 capabilities: {
-                    hasArabic: isArabicGuess,
+                    hasArabic: false,
                     hasEnglish: true,
                     hasTashkeel: false,
                     hasIndicNumerals: false,
-                    isBilingual: isArabicGuess,
+                    isBilingual: false,
                     isVariable: /variable|\bvf\b/i.test(title),
                 },
             };
@@ -693,20 +803,17 @@ async function syncFontsHubFullCatalog({ onProgress = null, onChunk = null } = {
                     const licLabel = licMap[item.license] || "Free";
                     const thumbUrl = item.thumb ? `https://fontshub.pro/f-images/${item.id}/${item.thumb}` : null;
                     const archiveUrl = `https://fontshub.pro/f-files/${item.id}/font.zip`;
-                    const isAr = catMeta.slug === "arabic" || /arabic/i.test(item.name || "");
 
                     if (fam) {
                         if (!fam.expHexId) enrichedCount++;
                         fam.expHexId = item.id;
                         fam.expArchiveUrl = archiveUrl;
-                        fam.expCategory = catMeta.slug;
+                        if (!fam.fauxArabicRejected) {
+                            fam.expCategory = catMeta.slug;
+                        }
                         fam.expLicenseLabel = licLabel;
                         fam.expFileCount = Number(item.fileCount || fam.expFileCount || 1);
-                        if (thumbUrl && !fam.remoteThumbUrl) fam.remoteThumbUrl = thumbUrl;
-                        if (isAr) {
-                            fam.script = "AR/EN";
-                            fam.capabilities = { ...(fam.capabilities || {}), hasArabic: true, isBilingual: true };
-                        }
+                        if (thumbUrl && !fam.remoteThumbUrl && !isBlockedPromoUrl(thumbUrl)) fam.remoteThumbUrl = thumbUrl;
                         if (!fam.expHydrated && item.file) {
                             fam.faces = [
                                 {
@@ -714,10 +821,13 @@ async function syncFontsHubFullCatalog({ onProgress = null, onChunk = null } = {
                                     style: "Regular",
                                     file_path: null,
                                     previewUrl: `https://fontshub.pro/f-files/${item.id}/files/${item.file}.woff2`,
+                                    ttfUrl: `https://fontshub.pro/f-files/${item.id}/files/${item.file}.ttf`,
                                     previewFormat: "woff2",
                                     weightClass: 400,
                                 },
                             ];
+                        } else if (item.file && fam.faces?.[0] && !fam.faces[0].ttfUrl) {
+                            fam.faces[0].ttfUrl = `https://fontshub.pro/f-files/${item.id}/files/${item.file}.ttf`;
                         }
                         fam.styles = Array.from(new Set([...(fam.styles || []), ...mapCategoryTermsToStyles([catMeta.label, catMeta.slug])]));
                         fam.caption = `FontsHub.pro (${catMeta.label}) · License: ${licLabel} · ${item.fileCount || 1} file(s)`;
@@ -805,6 +915,33 @@ async function syncFontsHubFullCatalog({ onProgress = null, onChunk = null } = {
             db.syncStats.fontshub.enrichedCount = enrichedCount;
             saveExpDb(db);
         }
+
+        // Verify true Arabic Unicode coverage & embedded foundry via .ttf header for Arabic-tagged FontsHub entries
+        const arabicVerifyList = db.families.filter(
+            (f) => f.source === "fontshub" && (f.expCategory === "arabic" || f.script === "AR" || f.script === "AR/EN") && !f.expScriptVerified
+        );
+        if (arabicVerifyList.length > 0 && !expSyncCancelled && !securityBlocked) {
+            if (onProgress) {
+                onProgress({
+                    source: "fontshub",
+                    phase: "verifying-arabic",
+                    current: `Verifying real Arabic glyphs (${arabicVerifyList.length} fonts)…`,
+                    downloaded: enrichedCount,
+                    total: totalCatalogSize || db.families.length,
+                });
+            }
+            await runWithConcurrency(arabicVerifyList, 6, async (fam) => {
+                if (expSyncCancelled || securityBlocked) return;
+                const ttfUrl = fam.faces?.[0]?.ttfUrl;
+                if (ttfUrl) {
+                    await inspectRemoteTtfIntoFamily(ttfUrl, fam);
+                } else {
+                    await hydrateFontsHubRecord(fam);
+                }
+            });
+            saveExpDb(db);
+            if (onChunk) onChunk({ source: "fontshub", families: arabicVerifyList, stats: getExpStats(db) });
+        }
     } catch (err) {
         if (err?.isSecurityBlock || /HTTP (403|429|503)|security|rate/i.test(err?.message || "")) {
             securityBlocked = true;
@@ -862,6 +999,7 @@ async function hydrateFontsHubRecord(fam) {
     }
 
     const previewFaces = [];
+    let discoveredTtfUrl = fam.faces?.[0]?.ttfUrl || null;
     const faceBlocks = detailHtml.match(/@font-face\s*\{[\s\S]*?\}/gi) || [];
     for (let bIdx = 0; bIdx < faceBlocks.length; bIdx++) {
         const block = faceBlocks[bIdx];
@@ -869,6 +1007,11 @@ async function hydrateFontsHubRecord(fam) {
         const woff2Match = block.match(/url\(['"]?([^'")\s]+\.woff2)['"]?\)/i);
         const ttfMatch = block.match(/url\(['"]?([^'")\s]+\.(?:ttf|otf))['"]?\)/i);
         const woffMatch = block.match(/url\(['"]?([^'")\s]+\.woff)['"]?\)/i);
+        if (ttfMatch?.[1] && !discoveredTtfUrl) {
+            discoveredTtfUrl = ttfMatch[1].startsWith("http")
+                ? ttfMatch[1]
+                : `https://fontshub.pro${ttfMatch[1].startsWith("/") ? "" : "/"}${ttfMatch[1]}`;
+        }
         const chosenPath = woff2Match?.[1] || ttfMatch?.[1] || woffMatch?.[1] || null;
         if (chosenPath) {
             const fullPreviewUrl = chosenPath.startsWith("http")
@@ -883,6 +1026,9 @@ async function hydrateFontsHubRecord(fam) {
                 style: styleRaw,
                 file_path: null,
                 previewUrl: fullPreviewUrl,
+                ttfUrl: ttfMatch?.[1]
+                    ? (ttfMatch[1].startsWith("http") ? ttfMatch[1] : `https://fontshub.pro${ttfMatch[1].startsWith("/") ? "" : "/"}${ttfMatch[1]}`)
+                    : null,
                 previewFormat: format,
                 weightClass: /black|heavy/i.test(styleRaw)
                     ? 900
@@ -897,6 +1043,9 @@ async function hydrateFontsHubRecord(fam) {
 
     if (previewFaces.length > 0 && fam.expStatus !== "downloaded") {
         fam.faces = previewFaces;
+    }
+    if (discoveredTtfUrl && !fam.expScriptVerified) {
+        await inspectRemoteTtfIntoFamily(discoveredTtfUrl, fam);
     }
     fam.expHydrated = true;
     return fam;

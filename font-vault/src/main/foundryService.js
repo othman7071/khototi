@@ -5,130 +5,132 @@ const paths = require("./paths");
 const USER_AGENT =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
+const TRUSTED_WEB_SOURCES = new Set(["MyFonts", "FontsInUse", "Wikipedia", "Google Fonts", "Adobe Fonts"]);
+
 const CURATED_FOUNDRY_BIOS = {
     monotype: {
         name: "Monotype",
         description:
-            "Founded in 1887 as Lanston Monotype, Monotype is one of the world's historic type foundries and creator of seminal typefaces including Times New Roman, Gill Sans, Futura Now, and Frutiger.",
+            "Founded in 1887 as the Lanston Monotype Machine Company by Tolbert Lanston in Philadelphia, Monotype grew into one of the world's most influential type foundries and font technology companies.\n\nOver more than a century of type design, Monotype has published and preserved cornerstone typefaces including Times New Roman, Gill Sans, Frutiger, Futura Now, Helvetica Now, and extensive multilingual Arabic and Latin suites.",
         source: "Typography Reference",
         url: "https://www.myfonts.com/collections/monotype-foundry",
     },
     itc: {
         name: "ITC",
         description:
-            "International Typeface Corporation (ITC), founded in New York in 1970 by Aaron Burns, Herb Lubalin, and Edward Rondthaler, pioneered expressive display and editorial type families such as Avant Garde Gothic, Garamond ITC, and Souvenir.",
+            "International Typeface Corporation (ITC) was founded in New York in 1970 by Aaron Burns, Herb Lubalin, and Edward Rondthaler as one of the first independent type licensing foundries.\n\nITC helped define editorial and advertising typography of the late 20th century with bold, high-x-height classics such as ITC Avant Garde Gothic, ITC Garamond, ITC Lubalin Graph, ITC Franklin Gothic, and ITC Souvenir.",
         source: "Typography Reference",
         url: "https://www.myfonts.com/collections/itc-foundry",
     },
     linotype: {
         name: "Linotype",
         description:
-            "Originating with Ottmar Mergenthaler's 1886 typesetting machine, Linotype curates landmark families including Helvetica, Neue Haas Grotesk, Palatino, Optima, and DIN.",
+            "Tracing its heritage to Ottmar Mergenthaler's 1886 Linotype typesetting machine, Linotype became one of Europe's foremost type houses.\n\nIts library houses landmark 20th-century designs including Helvetica, Neue Haas Grotesk, Palatino, Optima, Univers, Frutiger, and DIN.",
         source: "Typography Reference",
         url: "https://www.myfonts.com/collections/linotype-foundry",
     },
     "urw type foundry": {
         name: "URW Type Foundry",
         description:
-            "Founded in Hamburg in 1971, URW pioneered digital Bézier curve font outlining (IKARUS) and maintains an extensive library of classic Latin and multilingual typefaces.",
+            "Founded in Hamburg in 1971 by Peter Karow and partners, URW (Unternehmensberatung Rubow Weber) pioneered digital outline font production with the IKARUS system.\n\nThe foundry maintains a vast digital catalog spanning classical text serifs, grotesques, display families, and multilingual scripts.",
         source: "Typography Reference",
         url: "https://www.myfonts.com/collections/urw-foundry",
     },
     adobe: {
         name: "Adobe",
         description:
-            "Adobe Originals (launched in 1989 by Sumner Stone and Robert Slimbach) crafts high-precision multi-script typefaces including Garamond Premier, Minion, Myriad, and Adobe Arabic.",
+            "Adobe Originals was established in 1989 by Sumner Stone, Carol Twombly, and Robert Slimbach to craft original digital typefaces of archival typographic quality.\n\nIts collection encompasses acclaimed multi-script families including Adobe Garamond, Minion, Myriad, Arno, Source Sans, and Adobe Arabic.",
         source: "Typography Reference",
         url: "https://fonts.adobe.com/foundries/adobe",
     },
     "google fonts": {
         name: "Google Fonts",
         description:
-            "Google Fonts commissions and hosts open-source typefaces designed for cross-platform web, mobile, and editorial typography across Latin, Arabic, and global writing systems.",
+            "Google Fonts commissions, maintains, and distributes open-source typefaces designed for global web, mobile, and print typography.\n\nIts catalog spans Arabic, Latin, Devanagari, CJK, and variable font systems crafted by independent designers worldwide.",
         source: "Typography Reference",
         url: "https://fonts.google.com/",
     },
     "29lt": {
         name: "29LT",
         description:
-            "29LT (29Letters) is an independent design and typography foundry led by Pascal Zoghbi, specializing in contemporary Arabic, Latin, and bilingual type systems for branding and editorial design.",
+            "29LT (29Letters) is an independent design and typography foundry led by Pascal Zoghbi, dedicated to creating and publishing multiscript typefaces with a focus on contemporary Arabic and Latin typography.\n\nIts families—including 29LT Bukra, 29LT Zarid, 29LT Riwaya, and 29LT Azer—are widely used across Middle Eastern branding, editorial publishing, and motion design.",
         source: "Typography Reference",
         url: "https://www.29lt.com/",
     },
     zetafonts: {
         name: "Zetafonts",
         description:
-            "Zetafonts is an independent type foundry based in Florence, Italy, established in 2001 by Cosimo Lorenzo Pancini, Francesco Canovaro, and Debora Manetti, producing versatile display and editorial families.",
+            "Zetafonts is an independent type foundry based in Florence, Italy, established in 2001 by Cosimo Lorenzo Pancini, Francesco Canovaro, and Debora Manetti.\n\nOver the years Zetafonts has produced a prolific portfolio of versatile display, sans, serif, and multi-script families—including Heading Now, Extenda, Lovelace, and Beatrice—alongside custom brand typefaces.",
         source: "Typography Reference",
         url: "https://www.myfonts.com/collections/zetafonts-foundry",
     },
     "grilli type": {
         name: "Grilli Type",
         description:
-            "Grilli Type is an independent Swiss type foundry founded in 2009 by Noël Leu and Thierry Blancpain in Lucerne, crafting expressive contemporary families such as GT America, GT Walsheim, and GT Super.",
+            "Grilli Type is an independent Swiss type foundry founded in 2009 by Noël Leu and Thierry Blancpain in Lucerne.\n\nKnown for meticulous Swiss craftsmanship with contemporary warmth, its families include GT America, GT Walsheim, GT Super, GT Sectra, and multiscript editions including GT America Arabic.",
         source: "Typography Reference",
         url: "https://www.grillitype.com/",
     },
     "pangram pangram": {
         name: "Pangram Pangram",
         description:
-            "Pangram Pangram Foundry (founded by Mathieu Desjardins in Montreal) publishes trend-defining display, grotesque, and variable typefaces popular across branding and motion design.",
+            "Pangram Pangram Foundry, founded by Mathieu Desjardins in Montreal, publishes contemporary display, grotesque, and variable typefaces tailored for graphic, branding, and motion designers.\n\nPopular releases include Neue Montreal, Editorial New, Monument Extended, and Formula Condensed.",
         source: "Typography Reference",
         url: "https://pangrampangram.com/",
     },
     dinamo: {
         name: "Dinamo",
         description:
-            "ABCDinamo is a Swiss type foundry founded by Johannes Breyer and Fabian Harb, recognized for forward-looking variable display and grotesque families including ABC Whyte and Favorit.",
+            "ABCDinamo is a Swiss type foundry founded by Johannes Breyer and Fabian Harb, operating between Basel and Berlin.\n\nDinamo focuses on expressive variable display systems, technical grotesques, and bespoke brand typography such as ABC Whyte, Diatype, Favorit, and Marist.",
         source: "Typography Reference",
         url: "https://abcdinamo.com/",
     },
     microsoft: {
         name: "Microsoft",
         description:
-            "Microsoft Typography produces core system, UI, and variable typefaces engineered for ClearType screen legibility and wide multilingual support including Segoe UI Variable, Bahnschrift, and Sitka.",
+            "Microsoft Typography designs and engineers core system UI, reading, and multilingual fonts optimized for ClearType and variable rendering across Windows and Office.\n\nKey releases include Segoe UI Variable, Bahnschrift, Sitka, Cascadia Code, and Arabic system faces.",
         source: "Typography Reference",
         url: "https://learn.microsoft.com/en-us/typography/",
     },
     "sakkal design": {
         name: "Sakkal Design",
         description:
-            "Founded by calligrapher and typographer Dr. Mamoun Sakkal, Sakkal Design creates authentic Arabic calligraphic and modern editorial typefaces including Sakkal Majalla, Shilia, and Aldhabi.",
+            "Founded by renowned calligrapher and typographer Dr. Mamoun Sakkal, Sakkal Design specializes in authentic Arabic calligraphic and modern editorial type systems grounded in traditional Kufic, Naskh, Thuluth, and Diwani proportions.\n\nNotable typefaces include Sakkal Majalla, Aldhabi, Shilia, and Bustan.",
         source: "Typography Reference",
         url: "https://www.sakkal.com/",
     },
     boutros: {
         name: "Boutros",
         description:
-            "Boutros International is a pioneering Arabic type house founded in 1972 by Mourad Boutros, known for bilingual branding, corporate Arabic typography, and calligraphic news faces.",
+            "Boutros International is a pioneering Arabic type house founded in 1972 by Mourad Boutros.\n\nFor over five decades Boutros has created bilingual corporate, newspaper, and calligraphic Arabic families bridging classic proportion with modern digital publishing.",
         source: "Typography Reference",
         url: "https://www.boutrostype.com/",
     },
     "dalton maag": {
         name: "Dalton Maag",
         description:
-            "London-based international type foundry founded by Bruno Maag in 1991, designing bespoke corporate and multilingual font systems across Latin, Arabic, and global scripts.",
+            "Founded in London by Bruno Maag in 1991, Dalton Maag is an international type studio specializing in bespoke corporate and global multiscript font families across Latin, Arabic, CJK, and Indic scripts.",
         source: "Typography Reference",
         url: "https://www.daltonmaag.com/",
     },
     "font bureau": {
         name: "Font Bureau",
         description:
-            "Founded in 1989 by Roger Black and David Berlow, Font Bureau is a major American digital type studio behind iconic editorial and display families for publications and brands.",
+            "Founded in 1989 by Roger Black and David Berlow, Font Bureau is a prominent American digital type studio recognized for high-performance editorial, newspaper, and display typography.",
         source: "Typography Reference",
         url: "https://www.myfonts.com/collections/font-bureau-foundry",
     },
     "hoefler & co.": {
         name: "Hoefler & Co.",
         description:
-            "New York type foundry founded by Jonathan Hoefler, celebrated for precision editorial and display typefaces including Gotham, Mercury, Knockout, and Sentinel.",
+            "New York type foundry founded by Jonathan Hoefler, renowned for engineered editorial and display type systems including Gotham, Mercury, Knockout, Verlag, and Sentinel.",
         source: "Typography Reference",
         url: "https://www.typography.com/",
     },
     "khaled hosny": {
         name: "Khaled Hosny",
         description:
-            "Arabic typographer and font engineer specializing in OpenType Arabic shaping and open-source classical & modern typefaces including Amiri, Aref Ruqaa, and Reem Kufi.",
+            "Arabic typographer and font engineer known for OpenType Arabic shaping tools and open-source classical & modern typefaces including Amiri, Aref Ruqaa, and Reem Kufi.",
         source: "Typography Reference",
         url: "https://github.com/aliftype",
     },
@@ -165,16 +167,22 @@ function saveFoundryCache(cache) {
     fs.renameSync(tmp, file);
 }
 
-function stripHtml(html) {
+function stripHtmlPreserveParagraphs(html) {
     return String(html || "")
-        .replace(/<br\s*\/?>/gi, " ")
-        .replace(/<\/p>/gi, " ")
+        .replace(/<script[\s\S]*?<\/script>/gi, " ")
+        .replace(/<style[\s\S]*?<\/style>/gi, " ")
+        .replace(/<br\s*\/?>/gi, "\n")
+        .replace(/<\/(?:p|div|li|h[1-6])>/gi, "\n\n")
         .replace(/<[^>]+>/g, " ")
         .replace(/&nbsp;/g, " ")
         .replace(/&amp;/g, "&")
         .replace(/&quot;/g, '"')
-        .replace(/&#39;/g, "'")
-        .replace(/\s+/g, " ")
+        .replace(/&#39;|&#039;/g, "'")
+        .replace(/&mdash;/g, "—")
+        .replace(/&ndash;/g, "–")
+        .replace(/[ \t]+/g, " ")
+        .replace(/\n[ \t]+/g, "\n")
+        .replace(/\n{3,}/g, "\n\n")
         .trim();
 }
 
@@ -200,7 +208,6 @@ async function fetchMyFontsFoundry(foundryName, cache) {
                 signal: AbortSignal.timeout(7000),
             });
             if (res.status === 429) {
-                // Respect MyFonts rate-limit cleanly with a 10-minute cooldown
                 cache.myfontsCooldownUntil = Date.now() + 10 * 60 * 1000;
                 saveFoundryCache(cache);
                 return null;
@@ -208,11 +215,11 @@ async function fetchMyFontsFoundry(foundryName, cache) {
             if (!res.ok) continue;
             const json = await res.json();
             const col = json?.collection;
-            const bio = stripHtml(col?.body_html || "");
+            const bio = stripHtmlPreserveParagraphs(col?.body_html || "");
             if (col && bio.length >= 25) {
                 return {
                     name: col.title || foundryName,
-                    description: bio.slice(0, 750),
+                    description: bio.slice(0, 3500),
                     logoUrl: col.image?.src || null,
                     source: "MyFonts",
                     url: `https://www.myfonts.com/collections/${h}`,
@@ -223,7 +230,115 @@ async function fetchMyFontsFoundry(foundryName, cache) {
     return null;
 }
 
-async function fetchWikipediaSummary(query) {
+async function fetchMyFontsFontBio(familyName, foundryName, cache) {
+    if (Date.now() < Number(cache.myfontsCooldownUntil || 0)) return null;
+    const fSlug = slugifyHandle(familyName);
+    if (!fSlug) return null;
+
+    const candidates = [];
+    if (foundryName) {
+        const fnSlug = slugifyHandle(foundryName);
+        if (fnSlug) candidates.push(`${fSlug}-font-${fnSlug}`);
+    }
+    // Also discover collection handle via search if direct handle not known
+    try {
+        const srRes = await fetch(`https://www.myfonts.com/search?q=${encodeURIComponent(familyName)}`, {
+            headers: { "User-Agent": USER_AGENT },
+            signal: AbortSignal.timeout(7000),
+        });
+        if (srRes.status === 429) {
+            cache.myfontsCooldownUntil = Date.now() + 10 * 60 * 1000;
+            saveFoundryCache(cache);
+            return null;
+        }
+        if (srRes.ok) {
+            const html = await srRes.text();
+            const matched = Array.from(new Set(html.match(/\/collections\/([a-z0-9-]+-font-[a-z0-9-]+)/gi) || []));
+            for (const m of matched.slice(0, 4)) {
+                const handle = m.replace(/^\/collections\//i, "");
+                if (handle.startsWith(fSlug) && !candidates.includes(handle)) {
+                    candidates.push(handle);
+                }
+            }
+        }
+    } catch {}
+
+    for (const h of candidates.slice(0, 2)) {
+        try {
+            const res = await fetch(`https://www.myfonts.com/collections/${h}.json`, {
+                headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+                signal: AbortSignal.timeout(7000),
+            });
+            if (res.status === 429) {
+                cache.myfontsCooldownUntil = Date.now() + 10 * 60 * 1000;
+                saveFoundryCache(cache);
+                return null;
+            }
+            if (!res.ok) continue;
+            const json = await res.json();
+            const col = json?.collection;
+            const bio = stripHtmlPreserveParagraphs(col?.body_html || "");
+            if (col && bio.length >= 30) {
+                const fMatch = h.match(/-font-(.+)$/i);
+                const inferredFoundry = fMatch ? fMatch[1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "";
+                return {
+                    description: bio.slice(0, 3500),
+                    foundry: foundryName || inferredFoundry,
+                    source: "MyFonts",
+                    url: `https://www.myfonts.com/collections/${h}`,
+                };
+            }
+        } catch {}
+    }
+    return null;
+}
+
+async function fetchFontsInUseBio(query, kind = "foundry") {
+    if (!query) return null;
+    try {
+        const srRes = await fetch(`https://fontsinuse.com/search?terms=${encodeURIComponent(query)}`, {
+            headers: { "User-Agent": USER_AGENT },
+            signal: AbortSignal.timeout(7000),
+        });
+        if (!srRes.ok) return null;
+        const html = await srRes.text();
+        const rx = kind === "foundry" ? /\/foundry\/\d+\/[^"'\s<]+/gi : /\/typeface\/\d+\/[^"'\s<]+/gi;
+        const hits = Array.from(new Set(html.match(rx) || []));
+        const cleanQ = slugifyHandle(query);
+        const bestPath = hits.find((p) => p.toLowerCase().includes(cleanQ)) || hits[0];
+        if (!bestPath) return null;
+
+        const pageRes = await fetch(`https://fontsinuse.com${bestPath}`, {
+            headers: { "User-Agent": USER_AGENT },
+            signal: AbortSignal.timeout(7000),
+        });
+        if (!pageRes.ok) return null;
+        const pageHtml = await pageRes.text();
+
+        const pTags = (pageHtml.match(/<p[^>]*>[\s\S]{45,1500}?<\/p>/gi) || [])
+            .map((p) => stripHtmlPreserveParagraphs(p))
+            .filter(
+                (t) =>
+                    t.length >= 45 &&
+                    !/Contributed by|FontsInUse|cookies|privacy|log in|sign up/i.test(t)
+            );
+        const metaDesc = stripHtmlPreserveParagraphs(
+            pageHtml.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i)?.[1] || ""
+        ).replace(/^Fonts from the foundry [“"][^”"]+[”"] in use\.?\s*/i, "");
+
+        const fullBio = pTags.length > 0 ? pTags.slice(0, 3).join("\n\n") : metaDesc;
+        if (fullBio && fullBio.length >= 30) {
+            return {
+                description: fullBio.slice(0, 3500),
+                source: "FontsInUse",
+                url: `https://fontsinuse.com${bestPath}`,
+            };
+        }
+    } catch {}
+    return null;
+}
+
+async function fetchWikipediaFullBio(query) {
     if (!query) return null;
     try {
         const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=3&format=json&origin=*`;
@@ -234,23 +349,27 @@ async function fetchWikipediaSummary(query) {
         if (!srRes.ok) return null;
         const srJson = await srRes.json();
         const hits = srJson?.query?.search || [];
-        const match = hits.find((h) => /type|font|foundry|typography|script|calligraph/i.test(`${h.title} ${h.snippet}`)) || hits[0];
+        const match =
+            hits.find((h) => /type|font|foundry|typography|script|calligraph/i.test(`${h.title} ${h.snippet}`)) || hits[0];
         if (!match?.title) return null;
 
-        const sumUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(match.title.replace(/ /g, "_"))}`;
-        const sumRes = await fetch(sumUrl, {
+        // Fetch full introductory prose (not truncated 1-sentence REST summary!)
+        const extractUrl = `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(match.title)}&prop=extracts|pageimages|info&inprop=url&exintro=1&explaintext=1&pithumbsize=400&format=json&origin=*`;
+        const exRes = await fetch(extractUrl, {
             headers: { "User-Agent": USER_AGENT },
-            signal: AbortSignal.timeout(6000),
+            signal: AbortSignal.timeout(6500),
         });
-        if (!sumRes.ok) return null;
-        const sumJson = await sumRes.json();
-        if (sumJson?.extract && sumJson.extract.length >= 30 && /type|font|foundry|letter|design|script/i.test(sumJson.extract)) {
+        if (!exRes.ok) return null;
+        const exJson = await exRes.json();
+        const page = Object.values(exJson?.query?.pages || {})[0];
+        const text = String(page?.extract || "").trim();
+        if (text.length >= 40 && /type|font|foundry|letter|design|script/i.test(text)) {
             return {
-                title: sumJson.title,
-                description: sumJson.extract.slice(0, 750),
-                logoUrl: sumJson.thumbnail?.source || null,
+                title: page.title,
+                description: text.slice(0, 3500),
+                logoUrl: page.thumbnail?.source || null,
                 source: "Wikipedia",
-                url: sumJson.content_urls?.desktop?.page || null,
+                url: page.fullurl || `https://en.wikipedia.org/wiki/${encodeURIComponent(match.title.replace(/ /g, "_"))}`,
             };
         }
     } catch {}
@@ -276,22 +395,26 @@ async function loadGoogleMetadataOnce() {
 }
 
 /**
- * Fetches & permanently caches official foundry description + optional logo/link.
- * Lazy: only called on-demand when user opens a Foundry Page.
+ * Fetches & permanently caches full official foundry bio + logo/url.
+ * Prefers trusted web sources (MyFonts -> FontsInUse -> Wikipedia -> Curated Reference) over generic fallback.
  */
-async function getFoundryProfile(foundryName) {
+async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
     const clean = String(foundryName || "").trim();
     if (!clean) return { ok: false, error: "Foundry name missing." };
     const key = clean.toLowerCase();
     const cache = loadFoundryCache();
 
-    // Return cached official web bio immediately if already stored (unless only placeholder)
     const cached = cache.foundries[key];
-    if (cached && cached.source && cached.source !== "Fallback") {
+    if (
+        !forceWeb &&
+        cached &&
+        TRUSTED_WEB_SOURCES.has(cached.source) &&
+        String(cached.description || "").length >= 120
+    ) {
         return { ok: true, profile: cached };
     }
 
-    // 1. Try MyFonts official foundry collection JSON (with automatic 429 cooldown protection)
+    // 1. MyFonts official foundry collection JSON
     const mf = await fetchMyFontsFoundry(clean, cache);
     if (mf) {
         cache.foundries[key] = { ...mf, fetchedAt: new Date().toISOString() };
@@ -299,16 +422,23 @@ async function getFoundryProfile(foundryName) {
         return { ok: true, profile: cache.foundries[key] };
     }
 
-    // 2. Try curated built-in reference (instant, verified, reliable when MyFonts hits 429)
-    const curated = CURATED_FOUNDRY_BIOS[key];
-    if (curated) {
-        cache.foundries[key] = { ...curated, logoUrl: null, fetchedAt: new Date().toISOString() };
+    // 2. FontsInUse commercial & indie foundry profile
+    const fiu = await fetchFontsInUseBio(clean, "foundry");
+    if (fiu) {
+        cache.foundries[key] = {
+            name: clean,
+            description: fiu.description,
+            logoUrl: cached?.logoUrl || null,
+            source: "FontsInUse",
+            url: fiu.url,
+            fetchedAt: new Date().toISOString(),
+        };
         saveFoundryCache(cache);
         return { ok: true, profile: cache.foundries[key] };
     }
 
-    // 3. Try Wikipedia summary for independent/historic type foundries
-    const wiki = await fetchWikipediaSummary(`${clean} type foundry`);
+    // 3. Wikipedia Full Extract API
+    const wiki = await fetchWikipediaFullBio(`${clean} type foundry`);
     if (wiki) {
         cache.foundries[key] = {
             name: clean,
@@ -322,66 +452,103 @@ async function getFoundryProfile(foundryName) {
         return { ok: true, profile: cache.foundries[key] };
     }
 
-    const fallback = {
-        name: clean,
-        description: `Typefaces published or manufactured by ${clean} in your local & connected libraries.`,
-        logoUrl: null,
-        source: "Local Library Metadata",
-        url: null,
+    // 4. Built-in Typography Reference (full bio)
+    const curated = CURATED_FOUNDRY_BIOS[key];
+    if (curated) {
+        cache.foundries[key] = { ...curated, logoUrl: null, fetchedAt: new Date().toISOString() };
+        saveFoundryCache(cache);
+        return { ok: true, profile: cache.foundries[key] };
+    }
+
+    return {
+        ok: true,
+        profile: {
+            name: clean,
+            description: `Typefaces manufactured or designed by ${clean} in your library.`,
+            logoUrl: null,
+            source: "Local Library Metadata",
+            url: null,
+        },
     };
-    return { ok: true, profile: fallback };
 }
 
 /**
- * Fetches & caches an editorial font description lazily when viewing a font in the Detail Drawer.
+ * Fetches & caches full font description preferring trusted web sources BEFORE falling back to local headers.
  */
-async function getFontEditorialBio(fam) {
+async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = false } = {}) {
     if (!fam) return { ok: false };
     const familyName = String(fam.family || "").trim();
     if (!familyName) return { ok: false };
-
-    // 1. Prefer existing local OpenType description or clean FondFont prose
-    if (fam.fontDescription && fam.fontDescription.length >= 20) {
-        return { ok: true, description: fam.fontDescription, source: "OpenType Metadata" };
-    }
-    if (fam.source === "fondfont" && fam.caption && !/^FondFont Showcase ·\s*$/i.test(fam.caption)) {
-        const cleanCap = String(fam.caption).split("\nDownload target:")[0].trim();
-        if (cleanCap.length >= 20) {
-            return { ok: true, description: cleanCap, source: "FondFont" };
-        }
-    }
-
     const key = familyName.toLowerCase();
     const cache = loadFoundryCache();
-    if (cache.fonts[key]) {
-        return { ok: true, ...cache.fonts[key] };
+
+    // If family already has a trusted web bio saved directly on its DB record, return immediately
+    if (!forceWeb && fam.fontDescription && TRUSTED_WEB_SOURCES.has(fam.fontDescriptionSource) && fam.fontDescription.length >= 60) {
+        return {
+            ok: true,
+            description: fam.fontDescription,
+            foundry: fam.foundry || "",
+            source: fam.fontDescriptionSource,
+        };
     }
 
-    // 2. Check Google Fonts catalog metadata (designers + classification)
-    const gfList = await loadGoogleMetadataOnce();
-    if (gfList) {
-        const gf = gfList.find((g) => String(g.family || "").toLowerCase() === key);
-        if (gf) {
-            const des = Array.isArray(gf.designers) && gf.designers.length ? gf.designers.join(", ") : "";
-            const desc = `${gf.family} is a ${gf.category || "digital"} typeface${des ? ` designed by ${des}` : ""} available via Google Fonts.`;
-            cache.fonts[key] = { description: desc, foundry: des || "Google Fonts", source: "Google Fonts", fetchedAt: new Date().toISOString() };
+    const cached = cache.fonts[key];
+    if (!forceWeb && cached && TRUSTED_WEB_SOURCES.has(cached.source) && String(cached.description || "").length >= 60) {
+        return { ok: true, ...cached };
+    }
+
+    // 1. MyFonts font collection description
+    if (!skipSlowMyFonts) {
+        const mf = await fetchMyFontsFontBio(familyName, fam.foundry || "", cache);
+        if (mf) {
+            cache.fonts[key] = { ...mf, fetchedAt: new Date().toISOString() };
             saveFoundryCache(cache);
             return { ok: true, ...cache.fonts[key] };
         }
     }
 
-    // 3. Check Wikipedia Typeface entry (e.g. "Helvetica", "Bahnschrift", "Garamond", "Amiri (typeface)")
-    const wiki = await fetchWikipediaSummary(`${familyName} typeface`);
+    // 2. FontsInUse typeface page bio
+    const fiu = await fetchFontsInUseBio(familyName, "typeface");
+    if (fiu) {
+        cache.fonts[key] = { description: fiu.description, source: "FontsInUse", url: fiu.url, fetchedAt: new Date().toISOString() };
+        saveFoundryCache(cache);
+        return { ok: true, ...cache.fonts[key] };
+    }
+
+    // 3. Wikipedia Full Extract API
+    const wiki = await fetchWikipediaFullBio(`${familyName} typeface`);
     if (wiki) {
         cache.fonts[key] = { description: wiki.description, source: "Wikipedia", url: wiki.url, fetchedAt: new Date().toISOString() };
         saveFoundryCache(cache);
         return { ok: true, ...cache.fonts[key] };
     }
 
+    // 4. Google Fonts catalog metadata (for open-source fonts)
+    const gfList = await loadGoogleMetadataOnce();
+    if (gfList) {
+        const gf = gfList.find((g) => String(g.family || "").toLowerCase() === key);
+        if (gf) {
+            const des = Array.isArray(gf.designers) && gf.designers.length ? gf.designers.join(", ") : "";
+            const desc = `${gf.family} is a ${gf.category || "digital"} typeface${des ? ` designed by ${des}` : ""} published in the Google Fonts open-source library.`;
+            cache.fonts[key] = { description: desc, foundry: des || "Google Fonts", source: "Google Fonts", fetchedAt: new Date().toISOString() };
+            saveFoundryCache(cache);
+            return { ok: true, ...cache.fonts[key] };
+        }
+    }
+
+    // 5. Fallback to local metadata / FondFont editorial text ONLY when trusted web sources don't have it
+    if (fam.source === "fondfont" && fam.fontDescription && fam.fontDescription.length >= 20) {
+        return { ok: true, description: fam.fontDescription, source: "FondFont" };
+    }
+    if (fam.fontDescription && fam.fontDescription.length >= 16) {
+        return { ok: true, description: fam.fontDescription, source: "OpenType Metadata" };
+    }
+
     return { ok: false };
 }
 
 module.exports = {
+    TRUSTED_WEB_SOURCES,
     getFoundryProfile,
     getFontEditorialBio,
 };

@@ -602,8 +602,7 @@ function extractFoundryMetadataFromFile(filePath, familyName = "") {
     }
 }
 
-function parseFontFile(filePath) {
-    const buf = fs.readFileSync(filePath);
+function parseFontBuffer(buf, hintName = "font.ttf") {
     const hash = crypto.createHash("sha256").update(buf).digest("hex").slice(0, 16);
     const ab = buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
     const font = opentype.parse(ab);
@@ -612,7 +611,7 @@ function parseFontFile(filePath) {
     const familyRaw =
         pickLocalizedName(names.preferredFamily) ||
         pickLocalizedName(names.fontFamily) ||
-        path.basename(filePath, path.extname(filePath));
+        path.basename(hintName, path.extname(hintName));
 
     const styleRaw =
         pickLocalizedName(names.preferredSubfamily) ||
@@ -669,9 +668,14 @@ function parseFontFile(filePath) {
         variableAxes,
         variableInstances,
         fileHash: hash,
-        ext: path.extname(filePath).toLowerCase(),
+        ext: path.extname(hintName).toLowerCase(),
         fileSize: buf.length,
     };
+}
+
+function parseFontFile(filePath) {
+    const buf = fs.readFileSync(filePath);
+    return parseFontBuffer(buf, path.basename(filePath));
 }
 
 function expandCoverageGlyphs(cov) {
@@ -891,6 +895,7 @@ function renderSpecimenSvg(filePath, text, fontSize = 72) {
 module.exports = {
     STYLE_RULES,
     parseFontFile,
+    parseFontBuffer,
     autoTagFontStyles,
     inferWeightClass,
     detectIconOrSymbolPack,

@@ -130,8 +130,8 @@
             <button id="btn-dev-refresh-folders" class="dev-btn" title="Delta-scan linked library folders for new, moved, or removed fonts &amp; showcase photos">🔄 Refresh Folders</button>
             <button id="btn-dev-only-system" class="dev-btn" title="Show only fonts installed on Windows / Adobe CoreSync">Only Installed Fonts</button>
             <button id="btn-rescan-photos" class="dev-btn">Re-Scan Local Photos</button>
-            <button id="btn-batch-web-thumbs" class="dev-btn">Fetch Missing Web Thumbnails</button>
-            <button id="btn-batch-web-options" class="dev-btn" title="Choose scope (Current View / Retry Unfound)">Web Lookup Options…</button>
+            <button id="btn-batch-web-thumbs" class="dev-btn" title="Fetch missing showcase thumbnails, font descriptions, and foundry attributions from trusted sources">Fetch Missing Metadata</button>
+            <button id="btn-batch-web-options" class="dev-btn" title="Choose scope (Current View / Retry Unfound / Include Bios)">Metadata Lookup Options…</button>
             <button id="btn-reanalyze-lib" class="dev-btn">Re-Calibrate &amp; Re-Analyze Library</button>
             <button id="btn-dedup-fonts" class="dev-btn" title="Remove duplicate font faces &amp; cross-format (.ttf/.otf) duplicates">Remove Duplicate Fonts</button>
             <button id="btn-dedup-photos" class="dev-btn" title="Detect &amp; remove exact &amp; visually identical duplicate photos (even with different filenames/sizes)">Deduplicate Photos</button>
@@ -1380,8 +1380,8 @@
         <div class="modal-card" style="max-width:440px;">
             <div class="modal-header">
                 <div>
-                    <h3>Fetch Missing Thumbnails</h3>
-                    <p class="modal-sub">Target the whole vault or only fonts in your current filter/search</p>
+                    <h3>Fetch Missing Metadata</h3>
+                    <p class="modal-sub">Fetch missing thumbnails, trusted font descriptions, and foundry attributions</p>
                 </div>
                 <button id="btn-close-batch-web" class="icon-btn" type="button">×</button>
             </div>
@@ -1391,12 +1391,16 @@
                     <span id="bw-scope-label">Only fonts in current filtered view</span>
                 </label>
                 <label class="wf-check-label">
+                    <input id="bw-include-bios" type="checkbox" checked />
+                    <span>Also fetch full descriptions &amp; foundries for fonts that already have posters</span>
+                </label>
+                <label class="wf-check-label">
                     <input id="bw-retry-unfound" type="checkbox" />
                     <span>Retry fonts previously marked not found</span>
                 </label>
                 <div class="modal-actions">
                     <button id="btn-bw-cancel" class="btn-outline" type="button">Cancel</button>
-                    <button id="btn-bw-start" class="btn-primary" type="button">Start Web Lookup</button>
+                    <button id="btn-bw-start" class="btn-primary" type="button">Start Metadata Lookup</button>
                 </div>
             </div>
         </div>

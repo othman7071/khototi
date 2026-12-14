@@ -211,6 +211,7 @@
     const btnCloseBatchWeb = $("btn-close-batch-web");
     const bwScopeCurrent = $("bw-scope-current");
     const bwScopeLabel = $("bw-scope-label");
+    const bwIncludeBios = $("bw-include-bios");
     const bwRetryUnfound = $("bw-retry-unfound");
     const btnBwCancel = $("btn-bw-cancel");
     const btnBwStart = $("btn-bw-start");
@@ -925,6 +926,16 @@
                 if ((fam.foundry || "").toLowerCase() !== state.activeFoundryPage.toLowerCase()) return false;
             } else if (state.selectedFoundries && state.selectedFoundries.size > 0) {
                 if (!fam.foundry || !state.selectedFoundries.has(fam.foundry)) return false;
+            }
+
+            const filteringArabic =
+                state.scriptFilter === "AR" ||
+                state.scriptFilter === "AR/EN" ||
+                (isExpFontsHub && state.expCatFilter === "arabic");
+            if (filteringArabic) {
+                if (fam.fauxArabicRejected === true || fam.supports_arabic === false) return false;
+                if (fam.source === "fondfont" && fam.expStatus !== "downloaded" && !fam.expScriptVerified) return false;
+                if (fam.source === "fontshub" && fam.expStatus !== "downloaded" && !fam.expScriptVerified) return false;
             }
 
             if (state.scriptFilter !== "ALL" && fam.script !== state.scriptFilter) return false;
@@ -2326,6 +2337,15 @@
             }
         }
         if (drawerFontDesc) {
+            const trustedBioSources = new Set([
+                "myfonts",
+                "fontsinuse",
+                "wikipedia",
+                "google fonts",
+                "googlefonts",
+                "adobe fonts",
+                "typography reference",
+            ]);
             const localBio = fam.fontDescription || (fam.source === "fondfont" && fam.caption ? String(fam.caption).split("\nDownload target:")[0] : "");
             if (localBio && localBio.length >= 18) {
                 drawerFontDesc.textContent = localBio;
@@ -2333,23 +2353,31 @@
             } else {
                 drawerFontDesc.classList.add("hidden");
                 drawerFontDesc.textContent = "";
-                if (window.fontVault.getFontBio) {
-                    const targetId = fam.id;
-                    window.fontVault.getFontBio(targetId).then((bioRes) => {
-                        if (state.selectedFamilyId !== targetId || !bioRes?.ok || !bioRes.description) return;
+            }
+            const hasTrustedBio =
+                trustedBioSources.has(String(fam.fontDescriptionSource || "").toLowerCase()) &&
+                (fam.fontDescription || "").length >= 60;
+            if (!hasTrustedBio && window.fontVault.getFontBio) {
+                const targetId = fam.id;
+                window.fontVault.getFontBio(targetId).then((bioRes) => {
+                    if (state.selectedFamilyId !== targetId || !bioRes?.ok) return;
+                    const srcLower = String(bioRes.source || "").toLowerCase();
+                    if (bioRes.description && (trustedBioSources.has(srcLower) || !localBio || bioRes.description.length > localBio.length)) {
                         fam.fontDescription = bioRes.description;
+                        fam.fontDescriptionSource = bioRes.source || "web";
                         drawerFontDesc.textContent = bioRes.description;
                         drawerFontDesc.classList.remove("hidden");
-                        if (bioRes.foundry && !fam.foundry) {
-                            fam.foundry = bioRes.foundry;
-                            if (drawerFoundryBtn) {
-                                drawerFoundryBtn.textContent = `By ${fam.foundry}`;
-                                drawerFoundryBtn.classList.remove("hidden");
-                                drawerFoundryBtn.onclick = () => openFoundryPage(fam.foundry);
-                            }
+                    }
+                    if (bioRes.foundry && !fam.foundry) {
+                        fam.foundry = bioRes.foundry;
+                        if (drawerFoundryBtn) {
+                            drawerFoundryBtn.textContent = `By ${fam.foundry}`;
+                            drawerFoundryBtn.classList.remove("hidden");
+                            drawerFoundryBtn.onclick = () => openFoundryPage(fam.foundry);
                         }
-                    }).catch(() => {});
-                }
+                        renderFoundriesSidebar();
+                    }
+                }).catch(() => {});
             }
         }
         drawerScriptBadge.textContent = isIconOrSymbolFont(fam) ? "ICON" : (fam.script || "AR");
@@ -2717,13 +2745,18 @@
         btnBatchWebThumbs.disabled = true;
         if (btnBatchWebOptions) btnBatchWebOptions.disabled = true;
         syncBanner.classList.remove("hidden");
-        syncBannerText.textContent = "Checking verified web sources for fonts lacking local thumbnails…";
+        syncBannerText.textContent = "Fetching missing thumbnails, descriptions, and foundries from trusted sources…";
         try {
-            const res = await window.fontVault.batchFetchWebThumbnails(opts);
+            const res = await window.fontVault.batchFetchWebThumbnails({
+                includeBiosForExistingThumbs: true,
+                ...opts,
+            });
             syncBanner.classList.add("hidden");
             if (res && res.ok) {
                 state.families = res.families || state.families;
+                renderFoundriesSidebar();
                 renderMainViewport();
+                const metaCount = Number(res.enrichedMetaCount || 0);
                 const stillIds = Array.isArray(res.stillMissingIds) ? res.stillMissingIds : [];
                 const toastOpts = stillIds.length > 0
                     ? {
@@ -2735,11 +2768,11 @@
                     }
                     : null;
                 if (res.cancelled) {
-                    showToast(`Web lookup stopped (${res.verifiedCount} verified out of ${res.checked} checked)`, "info", toastOpts);
+                    showToast(`Metadata lookup stopped (${res.verifiedCount} posters, ${metaCount} bios out of ${res.checked})`, "info", toastOpts);
                 } else if (res.total === 0) {
-                    showToast("All fonts in scope already have thumbnails or were previously checked ✓", "info");
+                    showToast("All fonts in scope already have thumbnails & trusted metadata ✓", "info");
                 } else {
-                    showToast(`Web lookup complete: ${res.verifiedCount} verified out of ${res.checked} checked ✓`, "success", toastOpts);
+                    showToast(`Metadata lookup complete: ${res.verifiedCount} posters & ${metaCount} bios updated (${res.checked} checked) ✓`, "success", toastOpts);
                 }
             }
         } finally {
@@ -2749,12 +2782,13 @@
         }
     }
 
-    btnBatchWebThumbs.addEventListener("click", () => runBatchWebFetch({}));
+    btnBatchWebThumbs.addEventListener("click", () => runBatchWebFetch({ includeBiosForExistingThumbs: true }));
     if (btnBatchWebOptions && batchWebModal) {
         btnBatchWebOptions.addEventListener("click", () => {
             if (bwScopeLabel) {
-                const count = (state.currentFilteredList || []).filter((f) => !(f.thumbnails && f.thumbnails.length > 0)).length;
-                bwScopeLabel.textContent = `Only fonts in current filtered view (${count} without thumbnails)`;
+                const list = state.currentFilteredList || [];
+                const missingThumb = list.filter((f) => !(f.thumbnails && f.thumbnails.length > 0)).length;
+                bwScopeLabel.textContent = `Only fonts in current filtered view (${list.length} total, ${missingThumb} without thumbnails)`;
             }
             batchWebModal.classList.remove("hidden");
         });
@@ -2770,10 +2804,11 @@
     if (btnBwStart) {
         btnBwStart.addEventListener("click", async () => {
             const useScope = Boolean(bwScopeCurrent && bwScopeCurrent.checked);
+            const includeBiosForExistingThumbs = bwIncludeBios ? Boolean(bwIncludeBios.checked) : true;
             const retryUnfound = Boolean(bwRetryUnfound && bwRetryUnfound.checked);
             const scopeIds = useScope ? (state.currentFilteredList || []).map((f) => f.id) : null;
             closeBatchWebModal();
-            await runBatchWebFetch({ scopeIds, retryUnfound });
+            await runBatchWebFetch({ scopeIds, retryUnfound, includeBiosForExistingThumbs });
         });
     }
 
@@ -4757,7 +4792,8 @@
             return;
         }
         syncBanner.classList.remove("hidden");
-        syncBannerText.textContent = `Web Lookup ${prog.checked}/${prog.total}: ${prog.current} (${prog.verifiedCount} verified)…`;
+        const metaTxt = prog.enrichedMetaCount ? `, ${prog.enrichedMetaCount} bios` : "";
+        syncBannerText.textContent = `Metadata Lookup ${prog.checked}/${prog.total}: ${prog.current} (${prog.verifiedCount} posters${metaTxt})…`;
         if (prog.total > 0) syncProgressFill.style.width = `${Math.round((prog.checked / prog.total) * 100)}%`;
     });
     let expChunkRenderTimer = null;

@@ -3251,8 +3251,9 @@ body.light-theme .cap-check.mf-check input[type="checkbox"]:checked::before,
 .drawer-font-desc {
     margin: 0;
     font-size: 12.5px;
-    line-height: 1.55;
+    line-height: 1.6;
     color: var(--text-muted);
+    white-space: pre-line;
 }
 
 /* In-App MyFonts-Style Foundry Banner */
@@ -3317,13 +3318,14 @@ body.light-theme .cap-check.mf-check input[type="checkbox"]:checked::before,
 }
 .fp-bio {
     margin: 0;
-    padding: 10px 12px;
+    padding: 12px 14px;
     border-radius: 8px;
     background: var(--bg-subtle);
     border: 1px solid var(--border);
     font-size: 12.5px;
-    line-height: 1.6;
+    line-height: 1.65;
     color: var(--text-muted);
+    white-space: pre-line;
 }
 .fp-related-row {
     display: flex;

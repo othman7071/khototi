@@ -18,6 +18,7 @@ const {
 const AdmZip = require("adm-zip");
 const { findVerifiedWebThumbnails, searchWebThumbnailCandidates, downloadAndCacheImage } = require("./webThumbnailService");
 const { deduplicateFamilyThumbnails, deduplicateDatabasePhotos } = require("./photoDeduplicator");
+const { TRUSTED_WEB_SOURCES, getFoundryProfile, getFontEditorialBio } = require("./foundryService");
 
 function slugify(name) {
     return (
@@ -2105,6 +2106,7 @@ async function batchFetchMissingWebThumbnails(optsOrCb = null) {
     const onProgress = typeof opts.onProgress === "function" ? opts.onProgress : null;
     const scopeIdSet = Array.isArray(opts.scopeIds) && opts.scopeIds.length > 0 ? new Set(opts.scopeIds.map(String)) : null;
     const retryUnfound = Boolean(opts.retryUnfound);
+    const includeBiosForExistingThumbs = opts.includeBiosForExistingThumbs !== false;
 
     if (activeWebFetchController) {
         try { activeWebFetchController.abort(); } catch {}
@@ -2140,33 +2142,43 @@ async function batchFetchMissingWebThumbnails(optsOrCb = null) {
         }
     }
 
-    // Strict Local-First Rule: ONLY check non-icon, non-OS-default fonts with zero existing thumbnails
-    const targets = db.families.filter((f) => {
-        if (scopeIdSet && !scopeIdSet.has(f.id)) return false;
-        if (f.isIconFont) return false;
-        if (f.systemOrigin === "windows" && f.source === "system" && !scopeIdSet) return false;
-        if (!retryUnfound && (f.webLookupStatus === "unverified_not_found" || f.webLookupCheckedAt)) return false;
-        const hasAnyValid =
-            (Array.isArray(f.thumbnails) && f.thumbnails.some(isValidThumbPath)) ||
-            isValidThumbPath(f.posterPath) ||
-            isValidThumbPath(f.packPosterPath);
-        return !hasAnyValid;
-    });
+    const hasAnyThumbFn = (f) =>
+        (Array.isArray(f.thumbnails) && f.thumbnails.some(isValidThumbPath)) ||
+        isValidThumbPath(f.posterPath) ||
+        isValidThumbPath(f.packPosterPath);
+
+    // Target fonts missing thumbnails and/or missing trusted metadata (descriptions & foundries)
+    const targetIds = db.families
+        .filter((f) => {
+            if (scopeIdSet && !scopeIdSet.has(f.id)) return false;
+            if (f.isIconFont) return false;
+            if (f.systemOrigin === "windows" && f.source === "system" && !scopeIdSet) return false;
+            const hasThumb = hasAnyThumbFn(f);
+            const needsThumb = !hasThumb && (retryUnfound || (!f.webLookupCheckedAt && f.webLookupStatus !== "unverified_not_found"));
+            const hasTrustedBio = TRUSTED_WEB_SOURCES.has(f.fontDescriptionSource || "") && (f.fontDescription || "").length >= 60;
+            const needsMeta = includeBiosForExistingThumbs && !hasTrustedBio && (retryUnfound || !f.metaLookupCheckedAt);
+            return needsThumb || needsMeta;
+        })
+        .map((f) => f.id);
 
     let checked = 0;
     let verifiedCount = 0;
+    let enrichedMetaCount = 0;
     const stillMissingIds = [];
     let cancelled = false;
+    let dirtyMeta = false;
 
     try {
-        for (let idx = 0; idx < targets.length; idx++) {
-            const fam = targets[idx];
+        for (let idx = 0; idx < targetIds.length; idx++) {
+            const targetId = targetIds[idx];
+            let fam = db.families.find((f) => f.id === targetId);
+            if (!fam) continue;
             if (ctrl.signal.aborted) {
                 cancelled = true;
                 break;
             }
             if (idx > 0) {
-                await new Promise((r) => setTimeout(r, 180));
+                await new Promise((r) => setTimeout(r, 140));
                 if (ctrl.signal.aborted) {
                     cancelled = true;
                     break;
@@ -2177,24 +2189,71 @@ async function batchFetchMissingWebThumbnails(optsOrCb = null) {
                 onProgress({
                     phase: "fetching",
                     checked,
-                    total: targets.length,
+                    total: targetIds.length,
                     verifiedCount,
+                    enrichedMetaCount,
                     current: fam.family,
                 });
             }
-            try {
-                const r = await fetchWebThumbnailsForFamily(fam.id, retryUnfound, ctrl.signal, tgIndex, dirs);
-                if (r.verified && r.addedCount > 0) verifiedCount++;
-                else if (!r.cancelled && !r.skippedLocal) stillMissingIds.push(fam.id);
-                if (r.cancelled || ctrl.signal.aborted) {
-                    cancelled = true;
-                    break;
+
+            const hasThumb = hasAnyThumbFn(fam);
+            const needsThumbLookup =
+                !hasThumb && (retryUnfound || (!fam.webLookupCheckedAt && fam.webLookupStatus !== "unverified_not_found"));
+
+            if (needsThumbLookup) {
+                try {
+                    if (dirtyMeta) {
+                        saveVaultDb(db);
+                        dirtyMeta = false;
+                    }
+                    const r = await fetchWebThumbnailsForFamily(fam.id, retryUnfound, ctrl.signal, tgIndex, dirs);
+                    if (r.verified && r.addedCount > 0) verifiedCount++;
+                    else if (!r.cancelled && !r.skippedLocal) stillMissingIds.push(fam.id);
+                    if (r.cancelled || ctrl.signal.aborted) {
+                        cancelled = true;
+                        break;
+                    }
+                    db = loadVaultDb();
+                    fam = db.families.find((f) => f.id === targetId) || fam;
+                } catch {
+                    stillMissingIds.push(fam.id);
                 }
-            } catch {
-                stillMissingIds.push(fam.id);
+            }
+
+            const hasTrustedBio =
+                TRUSTED_WEB_SOURCES.has(fam.fontDescriptionSource || "") && (fam.fontDescription || "").length >= 60;
+            const needsMetaLookup = includeBiosForExistingThumbs && !hasTrustedBio && (retryUnfound || !fam.metaLookupCheckedAt);
+
+            if (!ctrl.signal.aborted && needsMetaLookup) {
+                try {
+                    const bioRes = await getFontEditorialBio(fam, { forceWeb: retryUnfound, skipSlowMyFonts: false });
+                    fam.metaLookupCheckedAt = new Date().toISOString();
+                    if (bioRes?.ok) {
+                        if (bioRes.description && (TRUSTED_WEB_SOURCES.has(bioRes.source || "") || !fam.fontDescription)) {
+                            fam.fontDescription = bioRes.description;
+                            fam.fontDescriptionSource = bioRes.source || "web";
+                        }
+                        if (bioRes.foundry && !fam.foundry) {
+                            fam.foundry = bioRes.foundry;
+                        }
+                        if (fam.foundry) {
+                            try { await getFoundryProfile(fam.foundry, { forceWeb: false }); } catch {}
+                        }
+                        if (bioRes.description || bioRes.foundry) enrichedMetaCount++;
+                    }
+                    dirtyMeta = true;
+                } catch {}
+            }
+
+            if (dirtyMeta && checked % 10 === 0) {
+                saveVaultDb(db);
+                dirtyMeta = false;
             }
         }
     } finally {
+        if (dirtyMeta) {
+            try { saveVaultDb(db); } catch {}
+        }
         if (activeWebFetchController === ctrl) {
             activeWebFetchController = null;
         }
@@ -2205,8 +2264,9 @@ async function batchFetchMissingWebThumbnails(optsOrCb = null) {
             phase: "complete",
             cancelled,
             checked,
-            total: targets.length,
+            total: targetIds.length,
             verifiedCount,
+            enrichedMetaCount,
             recoveredLocalCount,
             notFoundCount: stillMissingIds.length,
             stillMissingIds,
@@ -2219,8 +2279,9 @@ async function batchFetchMissingWebThumbnails(optsOrCb = null) {
         ok: true,
         cancelled,
         checked,
-        total: targets.length,
+        total: targetIds.length,
         verifiedCount,
+        enrichedMetaCount,
         recoveredLocalCount,
         notFoundCount: stillMissingIds.length,
         stillMissingIds,
@@ -3474,6 +3535,7 @@ module.exports = {
     updateVisualMetricsBatch,
     fetchWebThumbnailsForFamily,
     batchFetchMissingWebThumbnails,
+    batchFetchMissingMetadata: batchFetchMissingWebThumbnails,
     cancelBatchWebFetch,
     scanSystemArabicFonts,
     relocateSystemFontCopiesFromVault,
