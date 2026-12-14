@@ -196,7 +196,7 @@ function createWindow(forceShow = null) {
         show: false,
         backgroundColor: cfg.lightTheme ? "#FFFFFF" : "#121214",
         icon: iconPath || undefined,
-        title: "Arabic Font Vault v7.0-exp — Multi-Source R&D Sandbox",
+        title: "Arabic Font Vault v7.0 — Adobe Fonts & MyFonts Specimen Browser",
         autoHideMenuBar: true,
         webPreferences: {
             preload: path.join(__dirname, "preload.js"),

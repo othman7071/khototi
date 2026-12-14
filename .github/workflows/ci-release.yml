@@ -64,7 +64,7 @@ jobs:
 
       - name: Build Windows Installer
         working-directory: font-vault
-        run: npm run dist
+        run: npm run dist -- --publish never
 
       - name: Publish Release Asset
         uses: softprops/action-gh-release@v2

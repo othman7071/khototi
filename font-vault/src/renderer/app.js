@@ -3706,7 +3706,7 @@
                     document.querySelectorAll(".nav-filter").forEach((b) => b.classList.toggle("active", b.dataset.scope === "all"));
                 }
                 renderMainViewport();
-                showToast("Cleared experimental vault_sources_exp sandbox ✓", "info");
+                showToast("Cleared cached web font catalogs ✓", "info");
             }
         });
     }
@@ -3720,7 +3720,7 @@
     function applyUpdateStatusUI(info) {
         if (!settingsUpdateStatus) return;
         if (!info) {
-            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v7.0-exp).";
+            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v7.0.0).";
             if (btnInstallUpdate) btnInstallUpdate.classList.add("hidden");
             return;
         }

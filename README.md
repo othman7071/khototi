@@ -8,8 +8,8 @@ Connect directly to Telegram via **MTProto (GramJS)** or import local font folde
 
 ## Features
 
-- **Multi-Source Catalogs, Foundry Pages & Smart Filtering (`v7.0-exp`):**
-  - **FondFont.com & FontsHub.pro Catalog Browser (Experimental Sandbox):** Stream & search full web font catalogs (500+ FondFont & 26,000+ FontsHub entries) with live remote `@font-face` specimen previewing, one-click archive/GitHub download & Adobe activation, resumable rate-limit protection, and promo banner filtering.
+- **Multi-Source Catalogs, Foundry Pages & Smart Filtering (`v7.0`):**
+  - **FondFont.com & FontsHub.pro Catalog Browser:** Stream & search full web font catalogs (500+ FondFont & 26,000+ FontsHub entries) with live remote `@font-face` specimen previewing, one-click archive/GitHub download & Adobe activation, resumable rate-limit protection, and promo banner filtering.
   - **Downloadable Master Foundry & Multi-Language Database (`Sync Foundry DB`):** Automatically indexes **Google Fonts**, **Fontsource**, **FontSquirrel**, **Wikidata**, and **MyFonts** commercial collection catalogs (when available) alongside OpenType naming rules to populate foundry attributions and **20+ script languages** (`Arabic`, `Latin`, `Latin Extended`, `Cyrillic`, `Greek`, `Hebrew`, `Vietnamese`, `Devanagari`, `Japanese`, `Korean`, `Chinese`, etc.).
   - **MyFonts-Style `Foundries` & `Languages` Accordions + In-App Foundry Pages:** Searchable sidebar checkboxes with live counts scoped to your active source (`FontsHub`, `FondFont`, or Vault), plus clickable **`By <Foundry>`** links inside the Family Drawer opening dedicated in-app foundry showcase banners.
   - **Strict True-Arabic Verification:** Inspects `.ttf` binary glyph tables (`U+0621–U+064A`) and open catalog subsets so Arabic-styled Latin display fonts never pollute Arabic language filters while genuine Arabic families remain searchable.
