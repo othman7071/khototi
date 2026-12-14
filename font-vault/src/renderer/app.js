@@ -93,6 +93,8 @@
         selectedFoundries: new Set(),
         activeFoundryPage: null,
         foundrySearchQuery: "",
+        selectedLanguages: new Set(),
+        languageSearchQuery: "",
     };
 
     function findKnownFamily(familyId) {
@@ -385,6 +387,9 @@
     const foundriesCountBadge = $("foundries-count-badge");
     const foundrySearchInput = $("foundry-search-input");
     const sidebarFoundriesList = $("sidebar-foundries-list");
+    const languagesCountBadge = $("languages-count-badge");
+    const languageSearchInput = $("language-search-input");
+    const sidebarLanguagesList = $("sidebar-languages-list");
     const specimenGridEl = $("specimen-grid");
     const typeTesterListEl = $("type-tester-list");
     const posterGalleryEl = $("poster-gallery");
@@ -943,6 +948,16 @@
                 if (fam.source === "fontshub" && fam.expStatus !== "downloaded" && !fam.expScriptVerified) return false;
             }
 
+            if (state.selectedLanguages && state.selectedLanguages.size > 0) {
+                const fLangs = getFamilyLanguages(fam);
+                let anyLang = false;
+                for (const lg of state.selectedLanguages) {
+                    if (lg === "Arabic" && (fam.fauxArabicRejected === true || fam.supports_arabic === false)) continue;
+                    if (fLangs.includes(lg)) { anyLang = true; break; }
+                }
+                if (!anyLang) return false;
+            }
+
             if (state.scriptFilter !== "ALL" && fam.script !== state.scriptFilter) return false;
 
             if (state.weightMin > 100 || state.weightMax < 900) {
@@ -1233,6 +1248,12 @@
             chips.push({
                 label: `Foundry: ${fn}`,
                 clear: () => { state.selectedFoundries.delete(fn); renderFoundriesSidebar(); },
+            });
+        }
+        for (const lg of state.selectedLanguages || []) {
+            chips.push({
+                label: `Language: ${lg}`,
+                clear: () => { state.selectedLanguages.delete(lg); renderLanguagesSidebar(); },
             });
         }
         if (state.scope !== "all") {
@@ -3673,6 +3694,7 @@
                 if (res && res.ok) {
                     state.expFamilies = res.expFamilies || state.expFamilies;
                     if (res.expStats) state.expStats = res.expStats;
+                    renderLanguagesSidebar();
                     renderFoundriesSidebar();
                     renderMainViewport();
                 }
@@ -3714,6 +3736,7 @@
                 const res = await window.fontVault.expSyncFoundryCatalog();
                 if (res?.expFamilies) state.expFamilies = res.expFamilies;
                 if (res?.expStats) state.expStats = res.expStats;
+                renderLanguagesSidebar();
                 renderFoundriesSidebar();
                 renderMainViewport();
                 await refreshFoundryCatalogButtonLabel();
@@ -4542,6 +4565,8 @@
             document.querySelectorAll(".nav-filter").forEach((b) => b.classList.remove("active"));
             btn.classList.add("active");
             state.scope = nextScope;
+            renderLanguagesSidebar();
+            renderFoundriesSidebar();
             renderMainViewport();
             if (nextScope === "exp_fontshub") maybeAutoVerifyExpArabic(false);
         });
@@ -4682,6 +4707,7 @@
         state.onlyMissingThumbIds = null;
         state.activeFoundryPage = null;
         state.selectedFoundries.clear();
+        state.selectedLanguages.clear();
         if (foundryPageBanner) foundryPageBanner.classList.add("hidden");
         resetAttributeFilters();
         state.searchQuery = "";
@@ -4689,9 +4715,96 @@
         btnClearSearch.classList.add("hidden");
         document.querySelectorAll(".nav-filter").forEach((b) => b.classList.toggle("active", b.dataset.scope === "all"));
         renderCollectionsSidebar();
+        renderLanguagesSidebar();
         renderFoundriesSidebar();
         renderMainViewport();
     });
+
+    // -----------------------------------------------------------------
+    // LANGUAGES SIDEBAR FILTER (Scoped to Vault / FontsHub / FondFont)
+    // -----------------------------------------------------------------
+    function getFamilyLanguages(fam) {
+        if (!fam) return [];
+        const langs = new Set(Array.isArray(fam.languages) ? fam.languages : []);
+        if (fam.supports_arabic && !fam.fauxArabicRejected) langs.add("Arabic");
+        else langs.delete("Arabic");
+        if (fam.supports_latin !== false && fam.script !== "AR" && fam.script !== "SYM") langs.add("Latin");
+        if (fam.capabilities?.supportsCyrillic) langs.add("Cyrillic");
+        return Array.from(langs);
+    }
+
+    function getLanguageCountsMap() {
+        const isExpFondFont = state.scope === "exp_fondfont";
+        const isExpFontsHub = state.scope === "exp_fontshub";
+        const pool = isExpFondFont
+            ? (state.expFamilies || []).filter((f) => f.source === "fondfont")
+            : isExpFontsHub
+                ? (state.expFamilies || []).filter((f) => f.source === "fontshub")
+                : state.families || [];
+        const map = new Map();
+        for (const fam of pool) {
+            if (isIconOrSymbolFont(fam)) continue;
+            if (!isExpFondFont && !isExpFontsHub && state.hideSystemDefaultFonts && isSystemDefaultFont(fam)) continue;
+            for (const lg of getFamilyLanguages(fam)) {
+                map.set(lg, (map.get(lg) || 0) + 1);
+            }
+        }
+        return Array.from(map.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    }
+
+    function renderLanguagesSidebar() {
+        const entries = getLanguageCountsMap();
+        if (languagesCountBadge) languagesCountBadge.textContent = String(entries.length);
+        if (!sidebarLanguagesList) return;
+        const lq = (state.languageSearchQuery || "").trim().toLowerCase();
+        const filtered = lq ? entries.filter(([name]) => name.toLowerCase().includes(lq)) : entries;
+        sidebarLanguagesList.innerHTML = "";
+        if (filtered.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "setting-desc";
+            empty.textContent = "No matching languages.";
+            sidebarLanguagesList.appendChild(empty);
+            return;
+        }
+        for (const [name, cnt] of filtered) {
+            const row = document.createElement("div");
+            row.className = "foundry-check-row";
+
+            const lbl = document.createElement("label");
+            lbl.className = "foundry-check-left";
+            const chk = document.createElement("input");
+            chk.type = "checkbox";
+            chk.checked = state.selectedLanguages.has(name);
+            chk.addEventListener("change", () => {
+                if (chk.checked) state.selectedLanguages.add(name);
+                else state.selectedLanguages.delete(name);
+                if (name === "Arabic" && chk.checked && state.scope === "exp_fontshub") {
+                    maybeAutoVerifyExpArabic(false);
+                }
+                renderMainViewport();
+            });
+            const nameSpan = document.createElement("span");
+            nameSpan.className = "foundry-check-name";
+            nameSpan.textContent = name;
+            lbl.appendChild(chk);
+            lbl.appendChild(nameSpan);
+
+            const cntSpan = document.createElement("span");
+            cntSpan.className = "nav-count";
+            cntSpan.textContent = String(cnt);
+
+            row.appendChild(lbl);
+            row.appendChild(cntSpan);
+            sidebarLanguagesList.appendChild(row);
+        }
+    }
+
+    if (languageSearchInput) {
+        languageSearchInput.addEventListener("input", () => {
+            state.languageSearchQuery = languageSearchInput.value || "";
+            renderLanguagesSidebar();
+        });
+    }
 
     // -----------------------------------------------------------------
     // FOUNDRIES SIDEBAR FILTER & IN-APP FOUNDRY SHOWCASE PAGE
@@ -5037,6 +5150,7 @@
             updateTelegramHeaderPill(res.telegramStatus || {});
             refreshSourcesSummaryBadges();
             renderCollectionsSidebar();
+            renderLanguagesSidebar();
             renderFoundriesSidebar();
             updateCompareBar();
             populatePresetSelects(state.testerText);

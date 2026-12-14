@@ -23,6 +23,10 @@ const FONTSHUB_CATEGORIES = [
     { slug: "vintage-retro-old-fonts", label: "Vintage / Retro" },
     { slug: "outline", label: "Outline" },
     { slug: "stencil-fonts", label: "Stencil" },
+    { slug: "ukrainian-fonts", label: "Ukrainian / Cyrillic" },
+    { slug: "old-cyrillic-fonts", label: "Old Cyrillic" },
+    { slug: "greek-antique", label: "Greek" },
+    { slug: "east-asian-fonts", label: "East Asian" },
 ];
 
 class SecurityBlockError extends Error {
@@ -331,6 +335,9 @@ async function inspectRemoteTtfIntoFamily(ttfUrl, fam) {
         fam.supports_arabic = Boolean(parsed.supports_arabic);
         fam.supports_latin = Boolean(parsed.supports_latin);
         fam.script = parsed.script;
+        if (Array.isArray(parsed.languages) && parsed.languages.length > 0) {
+            fam.languages = parsed.languages.slice();
+        }
         if (!parsed.supports_arabic) {
             // Boot faux-Arabic / Arabic-styled Latin display fonts out of Arabic categories!
             fam.fauxArabicRejected = true;

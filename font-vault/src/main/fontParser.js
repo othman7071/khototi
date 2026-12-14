@@ -162,6 +162,58 @@ function inferPanoseContrast(font) {
     return null;
 }
 
+function detectFontLanguages(font, script) {
+    const langs = new Set();
+    const hasCp = (cp) => {
+        try {
+            return (font.charToGlyphIndex(String.fromCodePoint(cp)) || 0) > 0;
+        } catch {
+            return false;
+        }
+    };
+    const countRange = (cps) => cps.reduce((acc, cp) => acc + (hasCp(cp) ? 1 : 0), 0);
+
+    if (script === "AR" || script === "AR/EN") langs.add("Arabic");
+    if (script === "EN" || script === "AR/EN") langs.add("Latin");
+    if (countRange([0x00c0, 0x00e9, 0x00fc, 0x0104, 0x011e, 0x0141, 0x015e, 0x017c]) >= 4) {
+        langs.add("Latin Extended");
+    }
+    if (countRange([0x0410, 0x0411, 0x0414, 0x0416, 0x0418, 0x042f, 0x0430, 0x044f]) >= 6) {
+        langs.add("Cyrillic");
+    }
+    if (countRange([0x0391, 0x0393, 0x0394, 0x03a9, 0x03b1, 0x03b2, 0x03c0, 0x03c9]) >= 6) {
+        langs.add("Greek");
+    }
+    if (countRange([0x05d0, 0x05d1, 0x05d2, 0x05d3, 0x05de, 0x05e9, 0x05ea]) >= 5) {
+        langs.add("Hebrew");
+    }
+    if (countRange([0x1ea0, 0x1ea2, 0x1eb8, 0x1ec6, 0x1ed0, 0x1ee4, 0x1ef2]) >= 4) {
+        langs.add("Vietnamese");
+    }
+    if (countRange([0x0905, 0x0915, 0x0917, 0x0924, 0x092a, 0x0930, 0x0938]) >= 5) {
+        langs.add("Devanagari");
+    }
+    if (countRange([0x0e01, 0x0e02, 0x0e07, 0x0e14, 0x0e21, 0x0e2a]) >= 4) {
+        langs.add("Thai");
+    }
+    if (countRange([0x3042, 0x304b, 0x3055, 0x30a2, 0x30ab, 0x30b5]) >= 4) {
+        langs.add("Japanese");
+    }
+    if (countRange([0xac00, 0xb098, 0xb2e4, 0xc774, 0xd55c]) >= 3) {
+        langs.add("Korean");
+    }
+    if (countRange([0x4e00, 0x4e2d, 0x56fd, 0x6587, 0x5b57, 0x4eba]) >= 4) {
+        langs.add("Chinese");
+    }
+    if (countRange([0x10d0, 0x10d1, 0x10d2, 0x10d8, 0x10e1]) >= 4) {
+        langs.add("Georgian");
+    }
+    if (countRange([0x0531, 0x0532, 0x0561, 0x0574, 0x057d]) >= 4) {
+        langs.add("Armenian");
+    }
+    return Array.from(langs);
+}
+
 function detectScriptSupport(font) {
     try {
         const arGids = AR_TEST_CHARS.map((cp) => font.charToGlyphIndex(String.fromCodePoint(cp)));
@@ -645,6 +697,7 @@ function parseFontBuffer(buf, hintName = "font.ttf") {
         capabilities.isVariable = true;
     }
     const foundryMeta = extractFoundryMetadata(font, familyRaw);
+    const languages = detectFontLanguages(font, script);
 
     return {
         family: familyRaw,
@@ -659,6 +712,7 @@ function parseFontBuffer(buf, hintName = "font.ttf") {
         contrast: panoseContrast || "medium",
         capabilities,
         latinClasses,
+        languages,
         isIconFont,
         script,
         supports_arabic: script === "AR" || script === "AR/EN",

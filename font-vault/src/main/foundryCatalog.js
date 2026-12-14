@@ -247,6 +247,48 @@ function getFoundryCatalogStats() {
     };
 }
 
+const SUBSET_LANGUAGE_MAP = {
+    arabic: "Arabic",
+    latin: "Latin",
+    "latin-ext": "Latin Extended",
+    cyrillic: "Cyrillic",
+    "cyrillic-ext": "Cyrillic",
+    greek: "Greek",
+    "greek-ext": "Greek",
+    hebrew: "Hebrew",
+    vietnamese: "Vietnamese",
+    devanagari: "Devanagari",
+    thai: "Thai",
+    japanese: "Japanese",
+    korean: "Korean",
+    "chinese-simplified": "Chinese",
+    "chinese-traditional": "Chinese",
+    "chinese-hongkong": "Chinese",
+    bengali: "Bengali",
+    tamil: "Tamil",
+    telugu: "Telugu",
+    georgian: "Georgian",
+    armenian: "Armenian",
+    ethiopic: "Ethiopic",
+    khmer: "Khmer",
+    myanmar: "Myanmar",
+    gujarati: "Gujarati",
+    kannada: "Kannada",
+    malayalam: "Malayalam",
+};
+
+function normalizeSubsetLanguages(subsets = []) {
+    const out = new Set();
+    for (const raw of subsets || []) {
+        const clean = String(raw || "").toLowerCase().trim();
+        if (!clean || clean === "menu" || clean === "math" || clean === "symbols" || clean === "emoji") continue;
+        if (SUBSET_LANGUAGE_MAP[clean]) {
+            out.add(SUBSET_LANGUAGE_MAP[clean]);
+        }
+    }
+    return Array.from(out);
+}
+
 function mapGfCategoryToStyle(catStr) {
     const c = String(catStr || "").toLowerCase();
     if (c.includes("sans")) return "sans";
@@ -286,6 +328,7 @@ function lookupCatalogEntry(familyName, catalog = null) {
         style: null,
         isArabic: null, // boolean ONLY when confirmed by Google Fonts / Fontsource
         isVariable: null,
+        languages: [],
         source: null,
     };
 
@@ -297,6 +340,7 @@ function lookupCatalogEntry(familyName, catalog = null) {
             result.style = gf.c || null;
             result.isArabic = Boolean(gf.ar);
             result.isVariable = Boolean(gf.v);
+            if (Array.isArray(gf.l)) result.languages = gf.l.slice();
             result.source = "Google Fonts";
             break;
         }
@@ -309,6 +353,9 @@ function lookupCatalogEntry(familyName, catalog = null) {
             if (result.isArabic === null) result.isArabic = Boolean(fsItem.ar);
             if (!result.style && fsItem.c) result.style = fsItem.c;
             if (result.isVariable === null) result.isVariable = Boolean(fsItem.v);
+            if (Array.isArray(fsItem.l) && fsItem.l.length > 0) {
+                result.languages = Array.from(new Set([...result.languages, ...fsItem.l]));
+            }
             if (!result.source) result.source = "Fontsource";
             break;
         }
@@ -366,10 +413,37 @@ function lookupCatalogEntry(familyName, catalog = null) {
         }
     }
 
-    if (!result.foundry && result.isArabic === null && !result.style && result.isVariable === null) {
+    if (!result.foundry && result.isArabic === null && !result.style && result.isVariable === null && result.languages.length === 0) {
         return null;
     }
     return result;
+}
+
+function inferLanguagesFromTextAndCategory(fam) {
+    const langs = new Set(Array.isArray(fam.languages) ? fam.languages : []);
+    if (fam.supports_arabic && !fam.fauxArabicRejected) langs.add("Arabic");
+    else langs.delete("Arabic");
+    if (fam.supports_latin !== false) langs.add("Latin");
+    if (fam.capabilities?.supportsCyrillic) langs.add("Cyrillic");
+
+    const cat = String(fam.expCategory || "").toLowerCase();
+    if (/ukrainian|cyrillic|ussr/.test(cat)) langs.add("Cyrillic");
+    if (/greek/.test(cat)) langs.add("Greek");
+    if (/east-asian/.test(cat)) langs.add("East Asian");
+
+    const text = `${fam.family || ""} ${fam.caption || ""} ${fam.fontDescription || ""}`;
+    if (/\bcyrillic\b|кирилл/i.test(text)) langs.add("Cyrillic");
+    if (/\bgreek\b/i.test(text)) langs.add("Greek");
+    if (/\bhebrew\b/i.test(text)) langs.add("Hebrew");
+    if (/\bvietnamese\b/i.test(text)) langs.add("Vietnamese");
+    if (/\bjapanese\b/i.test(text)) langs.add("Japanese");
+    if (/\bkorean\b/i.test(text)) langs.add("Korean");
+    if (/\bchinese\b/i.test(text)) langs.add("Chinese");
+    if (/\bdevanagari\b/i.test(text)) langs.add("Devanagari");
+    if (/\bthai\b/i.test(text)) langs.add("Thai");
+    if (/\blatin[- ]extended\b|\bmultilingual\b/i.test(text)) langs.add("Latin Extended");
+
+    return Array.from(langs);
 }
 
 /**
@@ -384,52 +458,72 @@ function enrichFamiliesWithCatalog(families = [], catalog = null) {
     for (const fam of families) {
         if (!fam || !fam.family) continue;
         const match = lookupCatalogEntry(fam.family, cat);
-        if (!match) continue;
-
         let touched = false;
-        if (match.foundry && !fam.foundry) {
-            fam.foundry = match.foundry;
-            foundryAddedCount++;
-            touched = true;
-        }
-        if (match.style) {
-            const cur = Array.isArray(fam.styles) ? fam.styles : [];
-            if (!cur.includes(match.style)) {
-                fam.styles = Array.from(new Set([...cur, match.style]));
+
+        if (match) {
+            if (match.foundry && !fam.foundry) {
+                fam.foundry = match.foundry;
+                foundryAddedCount++;
                 touched = true;
             }
-        }
-        if (match.isVariable === true && fam.capabilities && !fam.capabilities.isVariable) {
-            fam.capabilities.isVariable = true;
-            touched = true;
+            if (match.style) {
+                const cur = Array.isArray(fam.styles) ? fam.styles : [];
+                if (!cur.includes(match.style)) {
+                    fam.styles = Array.from(new Set([...cur, match.style]));
+                    touched = true;
+                }
+            }
+            if (match.isVariable === true && fam.capabilities && !fam.capabilities.isVariable) {
+                fam.capabilities.isVariable = true;
+                touched = true;
+            }
+
+            // Exact subset truth from Google Fonts / Fontsource (crucial to kick out Noto Sans Hebrew, Warnes, etc.!)
+            if (match.isArabic !== null && fam.expStatus !== "downloaded" && !fam.expScriptVerified) {
+                fam.expScriptVerified = true;
+                fam.supports_arabic = Boolean(match.isArabic);
+                fam.supports_latin = true;
+                fam.script = match.isArabic ? "AR/EN" : "EN";
+                if (!match.isArabic) {
+                    fam.fauxArabicRejected = true;
+                    if (fam.expCategory === "arabic") {
+                        fam.expCategory =
+                            match.style === "sans"
+                                ? "sans-serif-grotesque"
+                                : match.style === "serif"
+                                  ? "with-serif"
+                                  : match.style === "handwritten"
+                                    ? "handwritten-script-calligraphic"
+                                    : "decorative";
+                    }
+                } else {
+                    fam.fauxArabicRejected = false;
+                }
+                if (fam.capabilities) {
+                    fam.capabilities.hasArabic = Boolean(match.isArabic);
+                    fam.capabilities.isBilingual = Boolean(match.isArabic);
+                }
+                scriptVerifiedCount++;
+                touched = true;
+            }
+
+            if (Array.isArray(match.languages) && match.languages.length > 0) {
+                const prevLen = (fam.languages || []).length;
+                const merged = Array.from(new Set([...(fam.languages || []), ...match.languages]));
+                fam.languages = merged;
+                if (fam.capabilities && merged.includes("Cyrillic")) {
+                    fam.capabilities.supportsCyrillic = true;
+                }
+                if (merged.length !== prevLen) touched = true;
+            }
         }
 
-        // Exact subset truth from Google Fonts / Fontsource (crucial to kick out Noto Sans Hebrew, Warnes, etc.!)
-        if (match.isArabic !== null && fam.expStatus !== "downloaded" && !fam.expScriptVerified) {
-            fam.expScriptVerified = true;
-            fam.supports_arabic = Boolean(match.isArabic);
-            fam.supports_latin = true;
-            fam.script = match.isArabic ? "AR/EN" : "EN";
-            if (!match.isArabic) {
-                fam.fauxArabicRejected = true;
-                if (fam.expCategory === "arabic") {
-                    fam.expCategory =
-                        match.style === "sans"
-                            ? "sans-serif-grotesque"
-                            : match.style === "serif"
-                              ? "with-serif"
-                              : match.style === "handwritten"
-                                ? "handwritten-script-calligraphic"
-                                : "decorative";
-                }
-            } else {
-                fam.fauxArabicRejected = false;
+        const nextLangs = inferLanguagesFromTextAndCategory(fam);
+        if (nextLangs.length > 0 && (!Array.isArray(fam.languages) || nextLangs.length !== fam.languages.length)) {
+            fam.languages = nextLangs;
+            if (fam.capabilities && nextLangs.includes("Cyrillic")) {
+                fam.capabilities.supportsCyrillic = true;
             }
-            if (fam.capabilities) {
-                fam.capabilities.hasArabic = Boolean(match.isArabic);
-                fam.capabilities.isBilingual = Boolean(match.isArabic);
-            }
-            scriptVerifiedCount++;
             touched = true;
         }
 
@@ -469,11 +563,13 @@ async function syncMasterFoundryCatalog({ onProgress = null, includeMyFonts = tr
                 const key = slugifyFamilyKey(g.family);
                 if (!key) continue;
                 const d = Array.isArray(g.designers) && g.designers.length ? g.designers[0] : "Google Fonts";
+                const langs = normalizeSubsetLanguages(g.subsets);
                 gfMap[key] = {
                     d: normalizeFoundryName(d, d, "", g.family) || d,
                     c: mapGfCategoryToStyle(g.category),
                     ar: Array.isArray(g.subsets) ? g.subsets.includes("arabic") : false,
                     v: Array.isArray(g.axes) && g.axes.length > 0,
+                    l: langs,
                 };
             }
             cat.google = gfMap;
@@ -501,6 +597,7 @@ async function syncMasterFoundryCatalog({ onProgress = null, includeMyFonts = tr
                         c: mapGfCategoryToStyle(item.category),
                         ar: Array.isArray(item.subsets) ? item.subsets.includes("arabic") : false,
                         v: Boolean(item.variable),
+                        l: normalizeSubsetLanguages(item.subsets),
                     };
                 }
                 cat.fontsource = fsMap;
