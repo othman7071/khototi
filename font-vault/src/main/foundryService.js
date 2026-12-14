@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const paths = require("./paths");
+const { lookupCatalogEntry } = require("./foundryCatalog");
 
 const USER_AGENT =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -537,11 +538,16 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
     }
 
     // 5. Fallback to local metadata / FondFont editorial text ONLY when trusted web sources don't have it
+    const catFoundry = !fam.foundry ? (lookupCatalogEntry(familyName)?.foundry || "") : fam.foundry;
     if (fam.source === "fondfont" && fam.fontDescription && fam.fontDescription.length >= 20) {
-        return { ok: true, description: fam.fontDescription, source: "FondFont" };
+        return { ok: true, description: fam.fontDescription, foundry: catFoundry, source: "FondFont" };
     }
     if (fam.fontDescription && fam.fontDescription.length >= 16) {
-        return { ok: true, description: fam.fontDescription, source: "OpenType Metadata" };
+        return { ok: true, description: fam.fontDescription, foundry: catFoundry, source: "OpenType Metadata" };
+    }
+
+    if (catFoundry) {
+        return { ok: true, description: "", foundry: catFoundry, source: "Foundry Catalog" };
     }
 
     return { ok: false };

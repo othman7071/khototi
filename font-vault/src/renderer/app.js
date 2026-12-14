@@ -299,6 +299,7 @@
     const expFhCatSelect = $("exp-fh-cat-select");
     const btnExpDlFondFont = $("btn-exp-dl-fondfont");
     const btnExpDlFontsHub = $("btn-exp-dl-fontshub");
+    const btnExpSyncFoundryDb = $("btn-exp-sync-foundry-db");
     const btnExpClear = $("btn-exp-clear");
     const btnDedupFonts = $("btn-dedup-fonts");
     const btnDedupPhotos = $("btn-dedup-photos");
@@ -902,8 +903,12 @@
         const list = basePool.filter((fam) => {
             const isIcon = isIconOrSymbolFont(fam);
             if (isExpFondFont || isExpFontsHub) {
-                if (isExpFontsHub && state.expCatFilter !== "ALL" && fam.expCategory !== state.expCatFilter) {
-                    return false;
+                if (isExpFontsHub && state.expCatFilter !== "ALL") {
+                    if (state.expCatFilter === "arabic") {
+                        if (fam.expCategory !== "arabic" && fam.supports_arabic !== true) return false;
+                    } else if (fam.expCategory !== state.expCatFilter) {
+                        return false;
+                    }
                 }
             } else if (state.scope === "icons") {
                 if (!isIcon) return false;
@@ -3648,8 +3653,105 @@
         expFhCatSelect.addEventListener("change", () => {
             state.expCatFilter = expFhCatSelect.value || "ALL";
             renderMainViewport();
+            if (state.expCatFilter === "arabic") maybeAutoVerifyExpArabic();
         });
     }
+    let expArabicVerifyPromise = null;
+    async function maybeAutoVerifyExpArabic(force = false) {
+        if (expArabicVerifyPromise || !window.fontVault.expVerifyArabicFonts) return;
+        const pending = (state.expFamilies || []).some(
+            (f) => f.source === "fontshub" && !f.expScriptVerified && f.expStatus !== "downloaded" && (f.expCategory === "arabic" || /\barabic\b/i.test(f.family || ""))
+        );
+        if (!pending && !force) return;
+        expArabicVerifyPromise = (async () => {
+            try {
+                if (syncBanner && syncBannerText) {
+                    syncBanner.classList.remove("hidden");
+                    syncBannerText.textContent = "Verifying true Arabic Unicode glyphs on FontsHub…";
+                }
+                const res = await window.fontVault.expVerifyArabicFonts();
+                if (res && res.ok) {
+                    state.expFamilies = res.expFamilies || state.expFamilies;
+                    if (res.expStats) state.expStats = res.expStats;
+                    renderFoundriesSidebar();
+                    renderMainViewport();
+                }
+            } catch {} finally {
+                if (syncBanner) syncBanner.classList.add("hidden");
+                expArabicVerifyPromise = null;
+            }
+        })();
+        return expArabicVerifyPromise;
+    }
+
+    async function refreshFoundryCatalogButtonLabel() {
+        if (!btnExpSyncFoundryDb || !window.fontVault.expGetFoundryCatalogStats) return;
+        try {
+            const st = await window.fontVault.expGetFoundryCatalogStats();
+            const totalEntries =
+                Number(st?.myfontsCount || 0) +
+                Number(st?.googleCount || 0) +
+                Number(st?.fontsquirrelCount || 0) +
+                Number(st?.wikidataCount || 0);
+            if (totalEntries > 2000) {
+                const kLabel = totalEntries >= 10000 ? `${Math.round(totalEntries / 1000)}k` : `${(totalEntries / 1000).toFixed(1)}k`;
+                btnExpSyncFoundryDb.textContent = `Foundry DB (${kLabel}) ✓`;
+            } else {
+                btnExpSyncFoundryDb.textContent = "Sync Foundry DB";
+            }
+        } catch {}
+    }
+
+    if (btnExpSyncFoundryDb) {
+        btnExpSyncFoundryDb.addEventListener("click", async () => {
+            if (!window.fontVault.expSyncFoundryCatalog) return;
+            btnExpSyncFoundryDb.disabled = true;
+            btnExpSyncFoundryDb.textContent = "Downloading DB…";
+            syncBanner.classList.remove("hidden");
+            syncProgressFill.style.width = "10%";
+            syncBannerText.textContent = "Downloading Google Fonts, FontSquirrel, Wikidata & MyFonts foundry catalogs…";
+            try {
+                const res = await window.fontVault.expSyncFoundryCatalog();
+                if (res?.expFamilies) state.expFamilies = res.expFamilies;
+                if (res?.expStats) state.expStats = res.expStats;
+                renderFoundriesSidebar();
+                renderMainViewport();
+                await refreshFoundryCatalogButtonLabel();
+                const attr = res?.enriched?.foundryAddedCount || 0;
+                const st = res?.stats || {};
+                const totalC =
+                    Number(st.myfontsCount || 0) +
+                    Number(st.googleCount || 0) +
+                    Number(st.fontsquirrelCount || 0) +
+                    Number(st.wikidataCount || 0);
+                if (res?.cancelled) {
+                    showToast("Foundry DB download paused — partial index saved", "info");
+                } else if (res?.securityBlocked) {
+                    showToast(res.error || "Foundry DB partially downloaded — click again later to finish", "info");
+                } else if (res?.myfontsRateLimited) {
+                    showToast(`Foundry DB synced (${totalC.toLocaleString()} entries, +${attr.toLocaleString()} foundries; MyFonts rate-limited) ✓`, "success");
+                } else {
+                    showToast(`Foundry DB ready (${totalC.toLocaleString()} indexed, +${attr.toLocaleString()} foundries matched) ✓`, "success");
+                }
+            } catch (err) {
+                showToast(`Foundry DB error: ${err.message}`, "error");
+            } finally {
+                syncBanner.classList.add("hidden");
+                btnExpSyncFoundryDb.disabled = false;
+                await refreshFoundryCatalogButtonLabel();
+            }
+        });
+    }
+
+    window.fontVault.on("foundry-catalog-progress", (p) => {
+        if (!p || !syncBannerText) return;
+        syncBanner.classList.remove("hidden");
+        syncBannerText.textContent = p.current || "Indexing Foundry DB…";
+        if (p.total > 0) {
+            syncProgressFill.style.width = `${Math.max(8, Math.round((p.done / p.total) * 100))}%`;
+        }
+    });
+
     if (btnExpClear) {
         btnExpClear.addEventListener("click", async () => {
             const res = await window.fontVault.expClearSandbox();
@@ -4441,6 +4543,7 @@
             btn.classList.add("active");
             state.scope = nextScope;
             renderMainViewport();
+            if (nextScope === "exp_fontshub") maybeAutoVerifyExpArabic(false);
         });
     });
     document.querySelectorAll(".chip-filter").forEach((btn) => {
@@ -4449,6 +4552,7 @@
             btn.classList.add("active");
             state.scriptFilter = btn.dataset.script;
             renderMainViewport();
+            if (state.scriptFilter === "AR" || state.scriptFilter === "AR/EN") maybeAutoVerifyExpArabic(false);
         });
     });
     document.querySelectorAll(".style-chip").forEach((btn) => {
@@ -4945,6 +5049,8 @@
                 );
             }
             setTimeout(runBackgroundVisualAnalysis, 1500);
+            refreshFoundryCatalogButtonLabel();
+            setTimeout(() => maybeAutoVerifyExpArabic(false), 2600);
         } else if (window.fontVault.signalFirstPaintReady) {
             window.fontVault.signalFirstPaintReady();
         }

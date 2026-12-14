@@ -50,7 +50,14 @@ const {
     syncFontsHubFullCatalog,
     hydrateExpFamilies,
     downloadAndExtractExpFamily,
+    applyFoundryCatalogToExpDb,
+    verifyFontsHubArabicCatalog,
 } = require("./expExternalSources");
+const {
+    syncMasterFoundryCatalog,
+    getFoundryCatalogStats,
+    cancelFoundryCatalogSync,
+} = require("./foundryCatalog");
 const {
     getActivationStatusMap,
     activateFontFaces,
@@ -1215,7 +1222,46 @@ ipcMain.handle("exp:sync-fontshub-full", async () => {
 });
 
 ipcMain.handle("exp:cancel-sync", async () => {
+    cancelFoundryCatalogSync();
     return cancelExpSync();
+});
+
+ipcMain.handle("exp:verify-arabic-fonts", async () => {
+    return await verifyFontsHubArabicCatalog({
+        onProgress: (prog) => emitToRenderer("exp-sync-progress", prog),
+        onChunk: (chunk) => emitToRenderer("exp-families-chunk", chunk),
+    });
+});
+
+ipcMain.handle("exp:get-foundry-catalog-stats", async () => {
+    return getFoundryCatalogStats();
+});
+
+ipcMain.handle("exp:sync-foundry-catalog", async () => {
+    const syncRes = await syncMasterFoundryCatalog({
+        includeMyFonts: true,
+        onProgress: (prog) => emitToRenderer("foundry-catalog-progress", prog),
+    });
+    const expRes = await applyFoundryCatalogToExpDb();
+    let arabicRes = null;
+    try {
+        arabicRes = await verifyFontsHubArabicCatalog({
+            onProgress: (prog) => emitToRenderer("exp-sync-progress", prog),
+            onChunk: (chunk) => emitToRenderer("exp-families-chunk", chunk),
+        });
+    } catch {}
+    return {
+        ok: syncRes.ok,
+        cancelled: syncRes.cancelled,
+        securityBlocked: syncRes.securityBlocked,
+        myfontsRateLimited: Boolean(syncRes.myfontsRateLimited),
+        error: syncRes.error,
+        stats: syncRes.stats,
+        enriched: expRes,
+        arabicVerified: arabicRes,
+        expFamilies: arabicRes?.expFamilies || expRes.expFamilies,
+        expStats: arabicRes?.expStats || expRes.expStats,
+    };
 });
 
 ipcMain.handle("exp:hydrate-batch", async (_ev, familyIds) => {

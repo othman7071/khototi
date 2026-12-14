@@ -92,6 +92,9 @@ contextBridge.exposeInMainWorld("fontVault", {
     expHydrateBatch: (familyIds) => ipcRenderer.invoke("exp:hydrate-batch", familyIds),
     expDownloadFamily: (familyId) => ipcRenderer.invoke("exp:download-family", familyId),
     expClearSandbox: () => ipcRenderer.invoke("exp:clear-sandbox"),
+    expVerifyArabicFonts: () => ipcRenderer.invoke("exp:verify-arabic-fonts"),
+    expGetFoundryCatalogStats: () => ipcRenderer.invoke("exp:get-foundry-catalog-stats"),
+    expSyncFoundryCatalog: () => ipcRenderer.invoke("exp:sync-foundry-catalog"),
 
     // OS Helpers & App Updates
     openExternal: (url) => ipcRenderer.invoke("app:open-external", url),
@@ -119,6 +122,7 @@ contextBridge.exposeInMainWorld("fontVault", {
             "update-download-progress",
             "exp-sync-progress",
             "exp-families-chunk",
+            "foundry-catalog-progress",
         ]);
         if (!valid.has(channel)) return () => {};
         const wrapped = (_event, data) => handler(data);

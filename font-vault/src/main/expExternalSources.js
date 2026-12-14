@@ -5,6 +5,7 @@ const AdmZip = require("adm-zip");
 const paths = require("./paths");
 const { parseFontFile, parseFontBuffer, normalizeFoundryName } = require("./fontParser");
 const { isBlockedPromoUrl, isBlockedPromoBuffer } = require("./promoBlocklist");
+const { loadFoundryCatalog, enrichFamiliesWithCatalog, getFoundryCatalogStats, syncMasterFoundryCatalog } = require("./foundryCatalog");
 
 const USER_AGENT =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -97,6 +98,12 @@ function loadExpDb() {
                 }
             }
         }
+        try {
+            const cat = loadFoundryCatalog();
+            if (cat && (cat.googleCount > 0 || cat.myfontsCount > 0)) {
+                enrichFamiliesWithCatalog(families, cat);
+            }
+        } catch {}
         return {
             version: "7.0-exp",
             updatedAt: parsed.updatedAt || null,
@@ -283,7 +290,9 @@ function extractFoundryFromFondFont(plainSummary = "", dlUrl = "", title = "") {
     const text = String(plainSummary || "");
     const patterns = [
         /(?:designed|created|developed|crafted|made|published)\s+by\s+([A-Z][\w.'&-]+(?:\s+[A-Z][\w.'&-]+){0,3})/i,
-        /\bby\s+foundry\s+([A-Z][\w.'&-]+(?:\s+[A-Z][\w.'&-]+){0,2})/i,
+        /(?:font\s+creator|type\s+designer|designer\s+of\s+this\s+font)[,:]?\s+([A-Z][\w.'&-]+(?:\s+[A-Z][\w.'&-]+){0,2})/i,
+        /\bby\s+(?:foundry|type\s+foundry|studio)\s+([A-Z][\w.'&-]+(?:\s+[A-Z][\w.'&-]+){0,2})/i,
+        /\bfrom\s+([A-Z][\w.'&-]+(?:\s+[A-Z][\w.'&-]+){0,2})\s+(?:type\s+)?(?:foundry|studio)/i,
     ];
     for (const rx of patterns) {
         const m = text.match(rx);
@@ -516,6 +525,9 @@ async function syncFondFontFullCatalog({ onProgress = null, onChunk = null } = {
             }
         });
 
+        try {
+            enrichFamiliesWithCatalog(db.families);
+        } catch {}
         db.syncStats.fondfont = {
             ...(db.syncStats.fondfont || {}),
             lastSyncAt: new Date().toISOString(),
@@ -775,6 +787,14 @@ async function syncFontsHubFullCatalog({ onProgress = null, onChunk = null } = {
             onChunk({ source: "fontshub", families: newlySeeded, stats: getExpStats(db) });
         }
 
+        // Step 1b: Enrich immediately with cached Foundry & Open-Font Catalog (Google Fonts + Fontsource + MyFonts)
+        try {
+            const catRes = enrichFamiliesWithCatalog(db.families);
+            if (catRes.updatedCount > 0) {
+                saveExpDb(db);
+            }
+        } catch {}
+
         // Step 2: Enrich categories via parallel JSON /getfonts batches (4 concurrent requests per category)
         const completedCats = new Set(db.syncStats.fontshub.completedCategories || []);
         const catOffsets = { ...(db.syncStats.fontshub.lastCategoryOffset || {}) };
@@ -942,6 +962,9 @@ async function syncFontsHubFullCatalog({ onProgress = null, onChunk = null } = {
             saveExpDb(db);
             if (onChunk) onChunk({ source: "fontshub", families: arabicVerifyList, stats: getExpStats(db) });
         }
+        try {
+            enrichFamiliesWithCatalog(db.families);
+        } catch {}
     } catch (err) {
         if (err?.isSecurityBlock || /HTTP (403|429|503)|security|rate/i.test(err?.message || "")) {
             securityBlocked = true;
@@ -1061,7 +1084,9 @@ async function hydrateExpFamilies(familyIds = []) {
 
     const db = loadExpDb();
     const byId = new Map(db.families.map((f) => [f.id, f]));
-    const targets = cleanIds.map((id) => byId.get(id)).filter((fam) => fam && !fam.expHydrated);
+    const targets = cleanIds
+        .map((id) => byId.get(id))
+        .filter((fam) => fam && (!fam.expHydrated || (fam.source === "fontshub" && fam.expCategory === "arabic" && !fam.expScriptVerified)));
     const updated = [];
     let securityBlocked = false;
     let blockMessage = "";
@@ -1310,6 +1335,114 @@ async function downloadAndExtractExpFamily(familyId) {
     };
 }
 
+async function applyFoundryCatalogToExpDb() {
+    const db = loadExpDb();
+    const res = enrichFamiliesWithCatalog(db.families);
+    let textFoundryAdded = 0;
+    for (const fam of db.families) {
+        if (fam.source === "fondfont" && !fam.foundry) {
+            const inferred = extractFoundryFromFondFont(fam.fontDescription || "", fam.expExternalDownloadUrl || "", fam.family);
+            if (inferred) {
+                fam.foundry = inferred;
+                textFoundryAdded++;
+            }
+        }
+    }
+    const saved = saveExpDb(db);
+    return {
+        ok: true,
+        ...res,
+        foundryAddedCount: (res.foundryAddedCount || 0) + textFoundryAdded,
+        expFamilies: saved.families,
+        expStats: getExpStats(saved),
+    };
+}
+
+/**
+ * Verifies all unverified Arabic-category FontsHub entries in parallel via catalog + remote .ttf inspection.
+ * Ensures real Arabic fonts reappear cleanly while faux-Arabic display fonts are rejected.
+ */
+async function verifyFontsHubArabicCatalog({ onProgress = null, onChunk = null } = {}) {
+    expSyncCancelled = false;
+    try {
+        const st = getFoundryCatalogStats();
+        if (!st.googleCount && !st.fontsourceCount) {
+            await syncMasterFoundryCatalog({ includeMyFonts: false });
+        }
+    } catch {}
+    const db = loadExpDb();
+    enrichFamiliesWithCatalog(db.families);
+
+    const targets = db.families.filter(
+        (f) =>
+            f.source === "fontshub" &&
+            !f.expScriptVerified &&
+            f.expStatus !== "downloaded" &&
+            (f.expCategory === "arabic" || /\barabic\b/i.test(f.family || ""))
+    );
+
+    if (targets.length === 0) {
+        const saved = saveExpDb(db);
+        return {
+            ok: true,
+            checked: 0,
+            verifiedArabicCount: saved.families.filter((f) => f.source === "fontshub" && f.supports_arabic).length,
+            rejectedCount: saved.families.filter((f) => f.source === "fontshub" && f.fauxArabicRejected).length,
+            expFamilies: saved.families,
+            expStats: getExpStats(saved),
+        };
+    }
+
+    let checked = 0;
+    let securityBlocked = false;
+    const chunkBuf = [];
+
+    for (let i = 0; i < targets.length; i += 8) {
+        if (expSyncCancelled || securityBlocked) break;
+        const slice = targets.slice(i, i + 8);
+        await Promise.all(
+            slice.map(async (fam) => {
+                if (expSyncCancelled || securityBlocked) return;
+                try {
+                    const ttfUrl = fam.faces?.[0]?.ttfUrl;
+                    if (ttfUrl) {
+                        await inspectRemoteTtfIntoFamily(ttfUrl, fam);
+                    } else {
+                        await hydrateFontsHubRecord(fam);
+                    }
+                    chunkBuf.push(fam);
+                } catch (err) {
+                    if (err?.isSecurityBlock) securityBlocked = true;
+                } finally {
+                    checked++;
+                }
+            })
+        );
+        if (onProgress) {
+            onProgress({
+                source: "fontshub",
+                phase: "verifying-arabic",
+                current: `Verifying real Arabic fonts (${checked}/${targets.length})…`,
+                downloaded: checked,
+                total: targets.length,
+            });
+        }
+        if (chunkBuf.length > 0 && onChunk) {
+            onChunk({ source: "fontshub", families: chunkBuf.splice(0, chunkBuf.length), stats: getExpStats(db) });
+        }
+    }
+
+    const saved = saveExpDb(db);
+    return {
+        ok: !securityBlocked,
+        checked,
+        verifiedArabicCount: saved.families.filter((f) => f.source === "fontshub" && f.supports_arabic).length,
+        rejectedCount: saved.families.filter((f) => f.source === "fontshub" && f.fauxArabicRejected).length,
+        expFamilies: saved.families,
+        expStats: getExpStats(saved),
+    };
+}
+
 module.exports = {
     FONTSHUB_CATEGORIES,
     SecurityBlockError,
@@ -1324,4 +1457,6 @@ module.exports = {
     syncFontsHubFullCatalog,
     hydrateExpFamilies,
     downloadAndExtractExpFamily,
+    applyFoundryCatalogToExpDb,
+    verifyFontsHubArabicCatalog,
 };
