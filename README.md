@@ -86,6 +86,13 @@ Run `install.bat` as needed to deploy the CEP panel into Adobe Creative Cloud ex
 
 ---
 
+## Contributors
+
+- **othman7071** — Creator & Lead Designer
+- **Gemini** ([@gemini-code-assist](https://github.com/gemini-code-assist)) — AI Engineering Co-Author
+
+---
+
 ## License
 
 [MIT](LICENSE)
