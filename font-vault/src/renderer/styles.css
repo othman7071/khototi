@@ -3059,32 +3059,53 @@ body.light-theme .cap-check.mf-check input[type="checkbox"]:checked::before,
     border-top: 1px solid var(--border);
 }
 
-/* Experimental Multi-Source Sandbox (v7.0-exp) */
+/* Web Font Catalogs (FondFont.com + FontsHub.pro) */
 .exp-acc-body {
     display: flex;
     flex-direction: column;
     gap: 4px;
+    padding-top: 8px;
 }
 
 .exp-source-row {
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 6px;
+    padding: 3px 4px 3px 10px;
+    border-radius: 6px;
+    color: var(--text-muted);
+    font-size: 12.5px;
 }
 
-.exp-source-row .exp-scope-btn {
-    flex: 1;
-    min-width: 0;
+.exp-source-row:hover {
+    background: var(--bg-subtle);
+    color: var(--text-main);
+}
+
+.exp-source-row.is-active-source {
+    color: var(--text-main);
+}
+
+.exp-source-check {
+    cursor: pointer;
+    padding: 3px 0;
+}
+
+.exp-source-check input[type="checkbox"] {
+    width: 14px;
+    height: 14px;
+    accent-color: var(--accent);
+    cursor: pointer;
 }
 
 .exp-dl-icon-btn {
-    width: 28px;
-    height: 28px;
+    width: 26px;
+    height: 26px;
     flex-shrink: 0;
     border-radius: 6px;
     border: 1px solid transparent;
     background: transparent;
-    color: var(--text-muted);
+    color: var(--text-dim);
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -3092,14 +3113,13 @@ body.light-theme .cap-check.mf-check input[type="checkbox"]:checked::before,
 }
 
 .exp-dl-icon-btn:hover {
-    background: var(--bg-hover, #EEF1F4);
-    color: var(--text);
-    border-color: var(--border);
+    background: var(--bg-hover);
+    color: var(--text-main);
 }
 
 .exp-dl-icon-btn.is-syncing {
-    color: var(--text);
-    background: var(--bg-soft, #F6F8FA);
+    color: var(--text-main);
+    background: var(--bg-hover);
     border-color: var(--border-strong);
     animation: expPulse 1.2s ease-in-out infinite;
 }
@@ -3110,8 +3130,8 @@ body.light-theme .cap-check.mf-check input[type="checkbox"]:checked::before,
 }
 
 .exp-sync-controls {
-    margin-top: 4px;
-    padding-top: 6px;
+    margin-top: 6px;
+    padding-top: 8px;
     border-top: 1px solid var(--border);
     display: flex;
     flex-direction: column;
@@ -3120,23 +3140,48 @@ body.light-theme .cap-check.mf-check input[type="checkbox"]:checked::before,
 
 .exp-sync-controls select {
     width: 100%;
-    height: 28px;
-    padding: 0 8px;
+    height: 30px;
+    padding: 0 10px;
     border-radius: 6px;
-    border: 1px solid var(--border);
-    background: var(--bg-app);
-    color: var(--text);
-    font-size: 11.5px;
+    border: 1px solid transparent;
+    background: var(--bg-subtle);
+    color: var(--text-muted);
+    font-size: 12px;
+    cursor: pointer;
 }
 
-.exp-sync-btn-row {
-    display: flex;
-    gap: 6px;
+.exp-sync-controls select:hover,
+.exp-sync-controls select:focus {
+    background: var(--bg-hover);
+    color: var(--text-main);
+    outline: none;
 }
 
-.exp-sync-btn-row .btn-xs {
-    flex: 1;
+.exp-foundry-db-btn {
+    width: 100%;
+    height: 30px;
+    margin-top: 4px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background: var(--bg-subtle);
+    color: var(--text-muted);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
     justify-content: center;
+}
+
+.exp-foundry-db-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-main);
+}
+
+.exp-foundry-db-btn:disabled {
+    opacity: 0.6;
+    cursor: default;
 }
 
 .exp-source-pill {

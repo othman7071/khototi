@@ -175,7 +175,7 @@
 
                 <!-- Web Font Catalogs (FondFont.com & FontsHub.pro) -->
                 <details id="acc-exp-sources" class="mf-accordion" open>
-                    <summary class="mf-acc-header">
+                    <summary id="exp-acc-summary" class="mf-acc-header">
                         <span class="mf-acc-title-wrap">
                             <span class="mf-acc-title">Web Font Catalogs</span>
                             <span id="exp-total-badge" class="nav-count">0</span>
@@ -183,25 +183,31 @@
                         <span class="mf-chevron" aria-hidden="true">⌄</span>
                     </summary>
                     <div class="mf-acc-body exp-acc-body">
-                        <div class="exp-source-row">
-                            <button class="nav-filter exp-scope-btn" data-scope="exp_fondfont" type="button">
-                                <span>FondFont.com</span>
-                                <span id="count-exp-fondfont" class="nav-count">0</span>
-                            </button>
+                        <button id="btn-scope-exp-web" class="nav-filter exp-scope-btn" data-scope="exp_web" type="button" title="Browse FondFont.com and FontsHub.pro together">
+                            <span>All Web Catalogs</span>
+                            <span id="count-exp-web" class="nav-count">0</span>
+                        </button>
+                        <div class="exp-source-row" data-exp-source-row="fondfont">
+                            <label class="foundry-check-left exp-source-check" title="Include FondFont.com catalog">
+                                <input id="chk-exp-fondfont" type="checkbox" checked />
+                                <span class="foundry-check-name">FondFont.com</span>
+                            </label>
+                            <span id="count-exp-fondfont" class="nav-count">0</span>
                             <button id="btn-exp-dl-fondfont" class="exp-dl-icon-btn" type="button" title="Download / Resume entire FondFont.com catalog">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                     <path d="M12 3v12m0 0l-4-4m4 4l4-4" />
                                     <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
                                 </svg>
                             </button>
                         </div>
-                        <div class="exp-source-row">
-                            <button class="nav-filter exp-scope-btn" data-scope="exp_fontshub" type="button">
-                                <span>FontsHub.pro</span>
-                                <span id="count-exp-fontshub" class="nav-count">0</span>
-                            </button>
+                        <div class="exp-source-row" data-exp-source-row="fontshub">
+                            <label class="foundry-check-left exp-source-check" title="Include FontsHub.pro catalog">
+                                <input id="chk-exp-fontshub" type="checkbox" checked />
+                                <span class="foundry-check-name">FontsHub.pro</span>
+                            </label>
+                            <span id="count-exp-fontshub" class="nav-count">0</span>
                             <button id="btn-exp-dl-fontshub" class="exp-dl-icon-btn" type="button" title="Download / Resume full FontsHub.pro catalog (26k+ searchable fonts)">
-                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                                     <path d="M12 3v12m0 0l-4-4m4 4l4-4" />
                                     <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
                                 </svg>
@@ -219,7 +225,7 @@
                                 <option value="stencil-fonts">Stencil</option>
                             </select>
                         </div>
-                        <button id="btn-exp-sync-foundry-db" class="btn-outline btn-xs" type="button" style="width:100%;justify-content:center;margin-top:4px;" title="Download Google Fonts, Fontsource &amp; MyFonts commercial foundry catalog (~115k fonts) + verify real Arabic fonts">
+                        <button id="btn-exp-sync-foundry-db" class="exp-foundry-db-btn" type="button" title="Download Google Fonts, Fontsource &amp; MyFonts commercial foundry catalog (~115k fonts) + verify real Arabic fonts">
                             Sync Foundry DB (~115k)
                         </button>
                     </div>

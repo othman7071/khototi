@@ -436,6 +436,16 @@ function createWindow(forceShow = null) {
                             const removeBtnHiddenOnDefault = document.getElementById("btn-remove-phrase")?.classList.contains("hidden");
                             const expDlFondFontExists = Boolean(document.getElementById("btn-exp-dl-fondfont"));
                             const expDlFontsHubExists = Boolean(document.getElementById("btn-exp-dl-fontshub"));
+                            const expAccTitleEl = document.querySelector("#exp-acc-summary .mf-acc-title");
+                            if (expAccTitleEl) expAccTitleEl.click();
+                            const webCatalogBothBtnActive = document.getElementById("btn-scope-exp-web")?.classList.contains("active");
+                            const webCatalogBothChecked = Boolean(document.getElementById("chk-exp-fondfont")?.checked && document.getElementById("chk-exp-fontshub")?.checked);
+                            const webCatalogCombinedText = document.getElementById("visible-count-label")?.textContent || "";
+                            const chkFhExp = document.getElementById("chk-exp-fontshub");
+                            if (chkFhExp) chkFhExp.click();
+                            const webCatalogSingleText = document.getElementById("visible-count-label")?.textContent || "";
+                            if (chkFhExp) chkFhExp.click();
+                            document.getElementById("btn-sidebar-reset")?.click();
 
                             const startedLight = document.body.classList.contains("light-theme");
                             if (!startedLight) document.getElementById("btn-surface-toggle").click();
@@ -574,6 +584,10 @@ function createWindow(forceShow = null) {
                                 removeBtnHiddenOnDefault,
                                 expDlFondFontExists,
                                 expDlFontsHubExists,
+                                webCatalogBothBtnActive,
+                                webCatalogBothChecked,
+                                webCatalogCombinedText,
+                                webCatalogSingleText,
                                 uncheckedCbBg,
                                 checkedCbBg,
                                 varAxesVisible,

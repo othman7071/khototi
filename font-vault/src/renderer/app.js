@@ -83,6 +83,7 @@
         drawerOtFeatures: new Set(),
         expFamilies: [],
         expStats: {},
+        expSources: new Set(["fondfont", "fontshub"]),
         expCatFilter: "ALL",
         expHydrationAttempted: new Set(),
         expSecurityCooldownUntil: 0,
@@ -274,7 +275,13 @@
     const btnBatchWebThumbs = $("btn-batch-web-thumbs");
     const btnBatchWebOptions = $("btn-batch-web-options");
     const btnReanalyzeLib = $("btn-reanalyze-lib");
+    const expAccDetails = $("acc-exp-sources");
+    const expAccSummary = $("exp-acc-summary");
     const expTotalBadge = $("exp-total-badge");
+    const btnScopeExpWeb = $("btn-scope-exp-web");
+    const countExpWeb = $("count-exp-web");
+    const chkExpFondFont = $("chk-exp-fondfont");
+    const chkExpFontsHub = $("chk-exp-fontshub");
     const countExpFondFont = $("count-exp-fondfont");
     const countExpFontsHub = $("count-exp-fontshub");
     const expFhFilterWrap = $("exp-fh-filter-wrap");
@@ -870,22 +877,25 @@
 
     function getFilteredFamilies() {
         const q = state.searchQuery.trim().toLowerCase();
-        const isExpFondFont = state.scope === "exp_fondfont";
-        const isExpFontsHub = state.scope === "exp_fontshub";
-        const basePool = isExpFondFont
-            ? (state.expFamilies || []).filter((f) => f.source === "fondfont")
-            : isExpFontsHub
-                ? (state.expFamilies || []).filter((f) => f.source === "fontshub")
-                : state.families;
+        const isExpWeb = state.scope === "exp_web";
+        const activeExpSources = isExpWeb ? state.expSources : null;
+        const includesFontsHub = isExpWeb && activeExpSources.has("fontshub");
+        const basePool = isExpWeb
+            ? (state.expFamilies || []).filter((f) => activeExpSources.has(f.source))
+            : state.families;
 
         const list = basePool.filter((fam) => {
             const isIcon = isIconOrSymbolFont(fam);
-            if (isExpFondFont || isExpFontsHub) {
-                if (isExpFontsHub && state.expCatFilter !== "ALL") {
-                    if (state.expCatFilter === "arabic") {
-                        if (fam.expCategory !== "arabic" && fam.supports_arabic !== true) return false;
-                    } else if (fam.expCategory !== state.expCatFilter) {
-                        return false;
+            if (isExpWeb) {
+                if (includesFontsHub && state.expCatFilter !== "ALL") {
+                    if (fam.source === "fontshub") {
+                        if (state.expCatFilter === "arabic") {
+                            if (fam.expCategory !== "arabic" && fam.supports_arabic !== true) return false;
+                        } else if (fam.expCategory !== state.expCatFilter) {
+                            return false;
+                        }
+                    } else if (fam.source === "fondfont" && state.expCatFilter === "arabic") {
+                        if (fam.supports_arabic !== true) return false;
                     }
                 }
             } else if (state.scope === "icons") {
@@ -914,7 +924,7 @@
             const filteringArabic =
                 state.scriptFilter === "AR" ||
                 state.scriptFilter === "AR/EN" ||
-                (isExpFontsHub && state.expCatFilter === "arabic");
+                (includesFontsHub && state.expCatFilter === "arabic");
             if (filteringArabic) {
                 if (fam.fauxArabicRejected === true || fam.supports_arabic === false) return false;
                 if (fam.source === "fondfont" && fam.expStatus !== "downloaded" && !fam.expScriptVerified) return false;
@@ -989,11 +999,11 @@
             if (state.sortBy === "newest") {
                 return (b.messageId || 0) - (a.messageId || 0) || String(b.addedAt || "").localeCompare(String(a.addedAt || ""));
             }
-            // "recent" / Featured: showcase posters first, then newest messageId
-            const aThumb = getFamilyThumbnails(a).length > 0 ? 1 : 0;
-            const bThumb = getFamilyThumbnails(b).length > 0 ? 1 : 0;
+            // "recent" / Featured: showcase posters first (local cached, then remote poster URL), then newest
+            const aThumb = getFamilyThumbnails(a).length > 0 ? 2 : a.remoteThumbUrl ? 1 : 0;
+            const bThumb = getFamilyThumbnails(b).length > 0 ? 2 : b.remoteThumbUrl ? 1 : 0;
             if (bThumb !== aThumb) return bThumb - aThumb;
-            return (b.messageId || 0) - (a.messageId || 0) || String(b.addedAt || "").localeCompare(String(a.addedAt || ""));
+            return (b.messageId || 0) - (a.messageId || 0) || String(b.syncedAt || b.addedAt || "").localeCompare(String(a.syncedAt || a.addedAt || ""));
         });
 
         return list;
@@ -1226,19 +1236,24 @@
             });
         }
         if (state.scope !== "all") {
-            const scopeLabel =
-                state.scope === "exp_fondfont"
-                    ? "FondFont.com (Exp)"
-                    : state.scope === "exp_fontshub"
-                        ? "FontsHub.pro (Exp)"
-                        : state.scope === "icons"
-                    ? "Icon Fonts"
-                    : state.scope === "activated"
-                        ? "Active in Adobe"
-                        : state.scope === "system"
-                            ? "Installed Fonts"
-                            : "Recently Added";
-            chips.push({ label: scopeLabel, clear: () => { state.scope = "all"; document.querySelectorAll(".nav-filter").forEach((b) => b.classList.toggle("active", b.dataset.scope === "all")); } });
+            let scopeLabel = "Recently Added";
+            if (state.scope === "exp_web") {
+                const hasFf = state.expSources.has("fondfont");
+                const hasFh = state.expSources.has("fontshub");
+                scopeLabel =
+                    hasFf && hasFh
+                        ? "Web Catalogs (FondFont + FontsHub)"
+                        : hasFf
+                          ? "Web Catalog: FondFont.com"
+                          : "Web Catalog: FontsHub.pro";
+            } else if (state.scope === "icons") {
+                scopeLabel = "Icon Fonts";
+            } else if (state.scope === "activated") {
+                scopeLabel = "Active in Adobe";
+            } else if (state.scope === "system") {
+                scopeLabel = "Installed Fonts";
+            }
+            chips.push({ label: scopeLabel, clear: () => { state.scope = "all"; syncExpSourceUI(); } });
         }
         if (state.scriptFilter !== "ALL") {
             chips.push({ label: `Script: ${state.scriptFilter}`, clear: () => { state.scriptFilter = "ALL"; document.querySelectorAll(".chip-filter").forEach((b) => b.classList.toggle("active", b.dataset.script === "ALL")); } });
@@ -1305,8 +1320,10 @@
 
         const expList = state.expFamilies || [];
         if (expTotalBadge) expTotalBadge.textContent = String(expList.length);
+        if (countExpWeb) countExpWeb.textContent = String(expList.length);
         if (countExpFondFont) countExpFondFont.textContent = String(expList.filter((f) => f.source === "fondfont").length);
         if (countExpFontsHub) countExpFontsHub.textContent = String(expList.filter((f) => f.source === "fontshub").length);
+        syncExpSourceUI();
 
         const totalMasterCount = Object.keys(state.activationMap).length;
         adobeActiveCount.textContent = `${totalMasterCount} Active in Adobe`;
@@ -1348,8 +1365,10 @@
         typeTesterListEl.innerHTML = "";
         posterGalleryEl.innerHTML = "";
 
-        const isExpScope = state.scope === "exp_fondfont" || state.scope === "exp_fontshub";
-        if (expFhFilterWrap) expFhFilterWrap.classList.toggle("hidden", state.scope !== "exp_fontshub");
+        const isExpScope = state.scope === "exp_web";
+        if (expFhFilterWrap) {
+            expFhFilterWrap.classList.toggle("hidden", !(isExpScope && state.expSources.has("fontshub")));
+        }
         if (state.families.length === 0 && !isExpScope) {
             emptyStateEl.classList.remove("hidden");
             specimenGridEl.classList.add("hidden");
@@ -3513,7 +3532,7 @@
                     const idx = byId.get(u.id);
                     if (idx !== undefined) state.expFamilies[idx] = u;
                 }
-                if (state.scope === "exp_fondfont" || state.scope === "exp_fontshub") {
+                if (state.scope === "exp_web") {
                     renderMainViewport();
                 }
                 if (state.selectedFamilyId && res.updatedFamilies.some((u) => u.id === state.selectedFamilyId)) {
@@ -3533,10 +3552,34 @@
         }
     }
 
+    function syncExpSourceUI() {
+        const inExp = state.scope === "exp_web";
+        if (chkExpFondFont) chkExpFondFont.checked = state.expSources.has("fondfont");
+        if (chkExpFontsHub) chkExpFontsHub.checked = state.expSources.has("fontshub");
+        document.querySelectorAll(".exp-source-row[data-exp-source-row]").forEach((row) => {
+            const src = row.dataset.expSourceRow;
+            row.classList.toggle("is-active-source", inExp && state.expSources.has(src));
+        });
+        document.querySelectorAll(".nav-filter").forEach((b) => {
+            b.classList.toggle("active", b.dataset.scope === state.scope);
+        });
+    }
+
+    function activateExpWebScope(sources = ["fondfont", "fontshub"]) {
+        state.onlyMissingThumbIds = null;
+        state.scope = "exp_web";
+        state.expSources = new Set(sources);
+        if (expAccDetails) expAccDetails.open = true;
+        syncExpSourceUI();
+        renderLanguagesSidebar();
+        renderFoundriesSidebar();
+        renderMainViewport();
+        if (state.expSources.has("fontshub")) maybeAutoVerifyExpArabic(false);
+    }
+
     async function runExpFullCatalogSync(source) {
         const isFf = source === "fondfont";
         const dlBtn = isFf ? btnExpDlFondFont : btnExpDlFontsHub;
-        const targetScope = isFf ? "exp_fondfont" : "exp_fontshub";
         if (dlBtn) dlBtn.classList.add("is-syncing");
         syncBanner.classList.remove("hidden");
         syncBannerText.textContent = isFf
@@ -3550,8 +3593,11 @@
                 if (Array.isArray(res.expFamilies)) state.expFamilies = res.expFamilies;
                 if (res.expStats) state.expStats = res.expStats;
                 state.expHydrationAttempted.clear();
-                state.scope = targetScope;
-                document.querySelectorAll(".nav-filter").forEach((b) => b.classList.toggle("active", b.dataset.scope === targetScope));
+                state.expSources.add(source);
+                state.scope = "exp_web";
+                syncExpSourceUI();
+                renderLanguagesSidebar();
+                renderFoundriesSidebar();
                 renderMainViewport();
 
                 const label = isFf ? "FondFont" : "FontsHub";
@@ -3576,6 +3622,44 @@
             if (dlBtn) dlBtn.classList.remove("is-syncing");
         }
     }
+
+    if (expAccSummary) {
+        expAccSummary.addEventListener("click", (ev) => {
+            if (ev.target.closest(".mf-chevron")) return;
+            const alreadyShowingBoth =
+                state.scope === "exp_web" && state.expSources.has("fondfont") && state.expSources.has("fontshub");
+            if (!alreadyShowingBoth) {
+                ev.preventDefault();
+                activateExpWebScope(["fondfont", "fontshub"]);
+            }
+        });
+    }
+    [
+        [chkExpFondFont, "fondfont"],
+        [chkExpFontsHub, "fontshub"],
+    ].forEach(([chk, src]) => {
+        if (!chk) return;
+        chk.addEventListener("change", () => {
+            if (state.scope !== "exp_web") {
+                activateExpWebScope([src]);
+                return;
+            }
+            if (chk.checked) {
+                state.expSources.add(src);
+            } else {
+                state.expSources.delete(src);
+            }
+            if (state.expSources.size === 0) {
+                state.expSources = new Set(["fondfont", "fontshub"]);
+                state.scope = "all";
+            }
+            syncExpSourceUI();
+            renderLanguagesSidebar();
+            renderFoundriesSidebar();
+            renderMainViewport();
+            if (state.scope === "exp_web" && state.expSources.has("fontshub")) maybeAutoVerifyExpArabic(false);
+        });
+    });
 
     if (btnExpDlFondFont) {
         btnExpDlFondFont.addEventListener("click", (ev) => {
@@ -3701,9 +3785,9 @@
                 state.expFamilies = [];
                 state.expStats = res.expStats || {};
                 state.expHydrationAttempted.clear();
-                if (state.scope === "exp_fondfont" || state.scope === "exp_fontshub") {
+                if (state.scope === "exp_web") {
                     state.scope = "all";
-                    document.querySelectorAll(".nav-filter").forEach((b) => b.classList.toggle("active", b.dataset.scope === "all"));
+                    syncExpSourceUI();
                 }
                 renderMainViewport();
                 showToast("Cleared cached web font catalogs ✓", "info");
@@ -4392,13 +4476,17 @@
             if (nextScope === "icons") {
                 resetAttributeFilters();
             }
+            if (nextScope === "exp_web") {
+                activateExpWebScope(["fondfont", "fontshub"]);
+                return;
+            }
             document.querySelectorAll(".nav-filter").forEach((b) => b.classList.remove("active"));
             btn.classList.add("active");
             state.scope = nextScope;
+            syncExpSourceUI();
             renderLanguagesSidebar();
             renderFoundriesSidebar();
             renderMainViewport();
-            if (nextScope === "exp_fontshub") maybeAutoVerifyExpArabic(false);
         });
     });
     document.querySelectorAll(".chip-filter").forEach((btn) => {
@@ -4521,6 +4609,9 @@
 
     function clearAllFilters() {
         state.scope = "all";
+        state.expSources = new Set(["fondfont", "fontshub"]);
+        state.expCatFilter = "ALL";
+        if (expFhCatSelect) expFhCatSelect.value = "ALL";
         state.activeCollectionId = null;
         state.onlyMissingThumbIds = null;
         state.activeFoundryPage = null;
@@ -4531,7 +4622,7 @@
         state.searchQuery = "";
         globalSearchEl.value = "";
         btnClearSearch.classList.add("hidden");
-        document.querySelectorAll(".nav-filter").forEach((b) => b.classList.toggle("active", b.dataset.scope === "all"));
+        syncExpSourceUI();
         renderCollectionsSidebar();
         renderLanguagesSidebar();
         renderFoundriesSidebar();
@@ -4556,17 +4647,14 @@
     }
 
     function getLanguageCountsMap() {
-        const isExpFondFont = state.scope === "exp_fondfont";
-        const isExpFontsHub = state.scope === "exp_fontshub";
-        const pool = isExpFondFont
-            ? (state.expFamilies || []).filter((f) => f.source === "fondfont")
-            : isExpFontsHub
-                ? (state.expFamilies || []).filter((f) => f.source === "fontshub")
-                : state.families || [];
+        const isExpWeb = state.scope === "exp_web";
+        const pool = isExpWeb
+            ? (state.expFamilies || []).filter((f) => state.expSources.has(f.source))
+            : state.families || [];
         const map = new Map();
         for (const fam of pool) {
             if (isIconOrSymbolFont(fam)) continue;
-            if (!isExpFondFont && !isExpFontsHub && state.hideSystemDefaultFonts && isSystemDefaultFont(fam)) continue;
+            if (!isExpWeb && state.hideSystemDefaultFonts && isSystemDefaultFont(fam)) continue;
             for (const lg of getFamilyLanguages(fam)) {
                 map.set(lg, (map.get(lg) || 0) + 1);
             }
@@ -4600,7 +4688,7 @@
             chk.addEventListener("change", () => {
                 if (chk.checked) state.selectedLanguages.add(name);
                 else state.selectedLanguages.delete(name);
-                if (name === "Arabic" && chk.checked && state.scope === "exp_fontshub") {
+                if (name === "Arabic" && chk.checked && state.scope === "exp_web" && state.expSources.has("fontshub")) {
                     maybeAutoVerifyExpArabic(false);
                 }
                 renderMainViewport();
@@ -4722,9 +4810,9 @@
         if (!foundryName || !foundryPageBanner) return;
         state.activeFoundryPage = foundryName;
         state.selectedFoundries.clear();
-        if (state.scope !== "all" && state.scope !== "exp_fondfont" && state.scope !== "exp_fontshub") {
+        if (state.scope !== "all" && state.scope !== "exp_web") {
             state.scope = "all";
-            document.querySelectorAll(".nav-filter").forEach((b) => b.classList.toggle("active", b.dataset.scope === "all"));
+            syncExpSourceUI();
         }
 
         const initials = foundryName.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join("") || "F";
@@ -4851,10 +4939,10 @@
         if (chunk.stats) state.expStats = chunk.stats;
         updateCounters();
 
-        const targetScope = chunk.source === "fondfont" ? "exp_fondfont" : "exp_fontshub";
-        if (state.scope !== targetScope) {
-            state.scope = targetScope;
-            document.querySelectorAll(".nav-filter").forEach((b) => b.classList.toggle("active", b.dataset.scope === targetScope));
+        state.expSources.add(chunk.source);
+        if (state.scope !== "exp_web") {
+            state.scope = "exp_web";
+            syncExpSourceUI();
         }
 
         clearTimeout(expChunkRenderTimer);
