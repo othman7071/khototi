@@ -123,6 +123,7 @@ contextBridge.exposeInMainWorld("fontVault", {
             "exp-sync-progress",
             "exp-families-chunk",
             "foundry-catalog-progress",
+            "foundry-catalog-updated",
         ]);
         if (!valid.has(channel)) return () => {};
         const wrapped = (_event, data) => handler(data);

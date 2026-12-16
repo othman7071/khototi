@@ -56,6 +56,7 @@ const {
 const {
     syncMasterFoundryCatalog,
     getFoundryCatalogStats,
+    needsBackgroundFoundryCatalogSync,
     cancelFoundryCatalogSync,
 } = require("./foundryCatalog");
 const {
@@ -196,7 +197,7 @@ function createWindow(forceShow = null) {
         show: false,
         backgroundColor: cfg.lightTheme ? "#FFFFFF" : "#121214",
         icon: iconPath || undefined,
-        title: "Arabic Font Vault v7.0.1 — Adobe Fonts & MyFonts Specimen Browser",
+        title: "Arabic Font Vault v7.0.2 — Adobe Fonts & MyFonts Specimen Browser",
         autoHideMenuBar: true,
         webPreferences: {
             preload: path.join(__dirname, "preload.js"),
@@ -418,7 +419,7 @@ function createWindow(forceShow = null) {
                             const welcomeCardsCount = document.querySelectorAll(".welcome-step-card").length;
                             const drawerMoreBtnExists = Boolean(document.getElementById("btn-drawer-more"));
                             const languagesAccExists = Boolean(document.getElementById("acc-languages"));
-                            const foundryDbBtnExists = Boolean(document.getElementById("btn-exp-sync-foundry-db"));
+                            const foundryDbBtnRemoved = !document.getElementById("btn-exp-sync-foundry-db");
                             const hasDedupPhotosBridge = typeof window.fontVault.deduplicatePhotos === "function";
                             const hasCancelWebFetch = typeof window.fontVault.cancelWebFetch === "function";
                             const hasCustomThumbBridge = typeof window.fontVault.addCustomThumbnail === "function" && typeof window.fontVault.setPrimaryThumbnail === "function";
@@ -566,7 +567,7 @@ function createWindow(forceShow = null) {
                                 welcomeCardsCount,
                                 drawerMoreBtnExists,
                                 languagesAccExists,
-                                foundryDbBtnExists,
+                                foundryDbBtnRemoved,
                                 hasDedupPhotosBridge,
                                 hasCancelWebFetch,
                                 hasCustomThumbBridge,
@@ -694,6 +695,16 @@ app.whenReady().then(async () => {
         };
         stepFoundries();
     }, 2200);
+
+    // Quietly keep Foundry & Multi-Language Catalog fresh in the background (with cooldown/staleness guards)
+    setTimeout(() => {
+        if (isSmokeTest) return;
+        try {
+            if (needsBackgroundFoundryCatalogSync()) {
+                runQuietFoundryCatalogSync().catch(() => {});
+            }
+        } catch {}
+    }, 3800);
 
     // Quietly check GitHub Releases for app updates on startup if enabled
     setTimeout(async () => {
@@ -1227,19 +1238,57 @@ ipcMain.handle("vault:backfill-foundries", async () => {
     return backfillFoundryMetadataInDb(2000);
 });
 
+let quietFoundrySyncPromise = null;
+async function runQuietFoundryCatalogSync() {
+    if (quietFoundrySyncPromise) return quietFoundrySyncPromise;
+    quietFoundrySyncPromise = (async () => {
+        const syncRes = await syncMasterFoundryCatalog({ includeMyFonts: true });
+        const expRes = await applyFoundryCatalogToExpDb();
+        let arabicRes = null;
+        try {
+            arabicRes = await verifyFontsHubArabicCatalog();
+        } catch {}
+        const payload = {
+            ok: syncRes.ok,
+            cancelled: syncRes.cancelled,
+            securityBlocked: syncRes.securityBlocked,
+            myfontsRateLimited: Boolean(syncRes.myfontsRateLimited),
+            error: syncRes.error,
+            stats: syncRes.stats,
+            enriched: expRes,
+            arabicVerified: arabicRes,
+            expFamilies: arabicRes?.expFamilies || expRes.expFamilies,
+            expStats: arabicRes?.expStats || expRes.expStats,
+        };
+        emitToRenderer("foundry-catalog-updated", payload);
+        return payload;
+    })().finally(() => {
+        quietFoundrySyncPromise = null;
+    });
+    return quietFoundrySyncPromise;
+}
+
 // Experimental Multi-Source R&D (v7.0-exp) — Isolated in vault_sources_exp/
 ipcMain.handle("exp:sync-fondfont-full", async () => {
-    return await syncFondFontFullCatalog({
+    const res = await syncFondFontFullCatalog({
         onProgress: (prog) => emitToRenderer("exp-sync-progress", prog),
         onChunk: (chunk) => emitToRenderer("exp-families-chunk", chunk),
     });
+    if (needsBackgroundFoundryCatalogSync()) {
+        runQuietFoundryCatalogSync().catch(() => {});
+    }
+    return res;
 });
 
 ipcMain.handle("exp:sync-fontshub-full", async () => {
-    return await syncFontsHubFullCatalog({
+    const res = await syncFontsHubFullCatalog({
         onProgress: (prog) => emitToRenderer("exp-sync-progress", prog),
         onChunk: (chunk) => emitToRenderer("exp-families-chunk", chunk),
     });
+    if (needsBackgroundFoundryCatalogSync()) {
+        runQuietFoundryCatalogSync().catch(() => {});
+    }
+    return res;
 });
 
 ipcMain.handle("exp:cancel-sync", async () => {

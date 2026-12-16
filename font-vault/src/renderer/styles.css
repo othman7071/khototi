@@ -3157,33 +3157,6 @@ body.light-theme .cap-check.mf-check input[type="checkbox"]:checked::before,
     outline: none;
 }
 
-.exp-foundry-db-btn {
-    width: 100%;
-    height: 30px;
-    margin-top: 4px;
-    padding: 0 10px;
-    border-radius: 6px;
-    border: 1px solid transparent;
-    background: var(--bg-subtle);
-    color: var(--text-muted);
-    font-size: 12px;
-    font-weight: 500;
-    cursor: pointer;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.exp-foundry-db-btn:hover {
-    background: var(--bg-hover);
-    color: var(--text-main);
-}
-
-.exp-foundry-db-btn:disabled {
-    opacity: 0.6;
-    cursor: default;
-}
-
 .exp-source-pill {
     display: inline-flex;
     align-items: center;

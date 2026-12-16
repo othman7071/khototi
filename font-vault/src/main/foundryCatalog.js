@@ -165,6 +165,7 @@ function loadFoundryCatalog() {
         return {
             version: 1,
             builtAt: null,
+            myfontsCooldownUntil: 0,
             completedSitemaps: [],
             totalSitemaps: 0,
             googleCount: 0,
@@ -185,6 +186,7 @@ function loadFoundryCatalog() {
         memoryCatalog = {
             version: 1,
             builtAt: parsed.builtAt || null,
+            myfontsCooldownUntil: Number(parsed.myfontsCooldownUntil || 0),
             completedSitemaps: Array.isArray(parsed.completedSitemaps) ? parsed.completedSitemaps : [],
             totalSitemaps: Number(parsed.totalSitemaps || 0),
             googleCount: Number(parsed.googleCount || Object.keys(parsed.google || {}).length),
@@ -204,6 +206,7 @@ function loadFoundryCatalog() {
         return {
             version: 1,
             builtAt: null,
+            myfontsCooldownUntil: 0,
             completedSitemaps: [],
             totalSitemaps: 0,
             googleCount: 0,
@@ -244,7 +247,25 @@ function getFoundryCatalogStats() {
         foundryCount: (cat.foundryList || []).length,
         completedSitemaps: (cat.completedSitemaps || []).length,
         totalSitemaps: cat.totalSitemaps || 0,
+        myfontsCooldownUntil: Number(cat.myfontsCooldownUntil || 0),
     };
+}
+
+function needsBackgroundFoundryCatalogSync() {
+    const stats = getFoundryCatalogStats();
+    const missingOpenCatalogs =
+        !stats.exists || !stats.googleCount || !stats.fontsourceCount || !stats.fontsquirrelCount;
+    if (missingOpenCatalogs) return true;
+
+    const sevenDaysMs = 7 * 24 * 60 * 60 * 1000;
+    const builtMs = stats.builtAt ? Date.parse(stats.builtAt) : 0;
+    if (!builtMs || Date.now() - builtMs > sevenDaysMs) return true;
+
+    const inCooldown = Date.now() < stats.myfontsCooldownUntil;
+    const myfontsIncomplete = stats.totalSitemaps === 0 || stats.completedSitemaps < stats.totalSitemaps;
+    if (myfontsIncomplete && !inCooldown) return true;
+
+    return false;
 }
 
 const SUBSET_LANGUAGE_MAP = {
@@ -676,7 +697,10 @@ async function syncMasterFoundryCatalog({ onProgress = null, includeMyFonts = tr
 
     // 5. MyFonts Commercial Collections Sitemap (~152 XML files -> ~115k+ font->foundry pairs, rate-limit aware)
     let myfontsRateLimited = false;
-    if (includeMyFonts && !catalogSyncCancelled) {
+    const cooldownActive = Date.now() < Number(cat.myfontsCooldownUntil || 0);
+    if (includeMyFonts && !catalogSyncCancelled && cooldownActive) {
+        myfontsRateLimited = true;
+    } else if (includeMyFonts && !catalogSyncCancelled) {
         try {
             const rootRes = await fetch("https://www.myfonts.com/sitemap.xml", {
                 headers: { "User-Agent": USER_AGENT },
@@ -684,6 +708,7 @@ async function syncMasterFoundryCatalog({ onProgress = null, includeMyFonts = tr
             });
             if (rootRes.status === 429 || rootRes.status === 403 || rootRes.status === 503) {
                 myfontsRateLimited = true;
+                cat.myfontsCooldownUntil = Date.now() + 30 * 60 * 1000;
                 blockMessage = `MyFonts rate-limited (HTTP ${rootRes.status}) — loaded Google Fonts, Fontsource, FontSquirrel & Wikidata.`;
             } else if (rootRes.ok) {
                 const xml = await rootRes.text();
@@ -727,7 +752,9 @@ async function syncMasterFoundryCatalog({ onProgress = null, includeMyFonts = tr
                                             continue;
                                         }
                                         securityBlocked = true;
-                                        blockMessage = `MyFonts rate-limited after ${doneSet.size}/${colUrls.length} sitemaps (progress saved — click again to resume).`;
+                                        myfontsRateLimited = true;
+                                        cat.myfontsCooldownUntil = Date.now() + 30 * 60 * 1000;
+                                        blockMessage = `MyFonts rate-limited after ${doneSet.size}/${colUrls.length} sitemaps (progress saved — resumes automatically later).`;
                                         return;
                                     }
                                     if (!r.ok) return;
@@ -771,6 +798,9 @@ async function syncMasterFoundryCatalog({ onProgress = null, includeMyFonts = tr
                     }
                     await new Promise((res) => setTimeout(res, 160));
                 }
+                if (!securityBlocked && !catalogSyncCancelled && colUrls.length > 0 && doneSet.size >= colUrls.length) {
+                    cat.myfontsCooldownUntil = 0;
+                }
             }
         } catch {}
     }
@@ -794,6 +824,7 @@ module.exports = {
     loadFoundryCatalog,
     saveFoundryCatalog,
     getFoundryCatalogStats,
+    needsBackgroundFoundryCatalogSync,
     cancelFoundryCatalogSync,
     lookupCatalogEntry,
     enrichFamiliesWithCatalog,

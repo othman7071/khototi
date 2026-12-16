@@ -288,7 +288,6 @@
     const expFhCatSelect = $("exp-fh-cat-select");
     const btnExpDlFondFont = $("btn-exp-dl-fondfont");
     const btnExpDlFontsHub = $("btn-exp-dl-fontshub");
-    const btnExpSyncFoundryDb = $("btn-exp-sync-foundry-db");
     const btnExpClear = $("btn-exp-clear");
     const btnOpenCache = $("btn-open-cache");
     const btnGrantCommon = $("btn-grant-common");
@@ -3709,72 +3708,17 @@
         return expArabicVerifyPromise;
     }
 
-    async function refreshFoundryCatalogButtonLabel() {
-        if (!btnExpSyncFoundryDb || !window.fontVault.expGetFoundryCatalogStats) return;
-        try {
-            const st = await window.fontVault.expGetFoundryCatalogStats();
-            const totalEntries =
-                Number(st?.myfontsCount || 0) +
-                Number(st?.googleCount || 0) +
-                Number(st?.fontsquirrelCount || 0) +
-                Number(st?.wikidataCount || 0);
-            if (totalEntries > 2000) {
-                const kLabel = totalEntries >= 10000 ? `${Math.round(totalEntries / 1000)}k` : `${(totalEntries / 1000).toFixed(1)}k`;
-                btnExpSyncFoundryDb.textContent = `Foundry DB (${kLabel}) ✓`;
-            } else {
-                btnExpSyncFoundryDb.textContent = "Sync Foundry DB";
-            }
-        } catch {}
-    }
-
-    if (btnExpSyncFoundryDb) {
-        btnExpSyncFoundryDb.addEventListener("click", async () => {
-            if (!window.fontVault.expSyncFoundryCatalog) return;
-            btnExpSyncFoundryDb.disabled = true;
-            btnExpSyncFoundryDb.textContent = "Downloading DB…";
-            syncBanner.classList.remove("hidden");
-            syncProgressFill.style.width = "10%";
-            syncBannerText.textContent = "Downloading Google Fonts, FontSquirrel, Wikidata & MyFonts foundry catalogs…";
-            try {
-                const res = await window.fontVault.expSyncFoundryCatalog();
-                if (res?.expFamilies) state.expFamilies = res.expFamilies;
-                if (res?.expStats) state.expStats = res.expStats;
-                renderLanguagesSidebar();
-                renderFoundriesSidebar();
-                renderMainViewport();
-                await refreshFoundryCatalogButtonLabel();
-                const attr = res?.enriched?.foundryAddedCount || 0;
-                const st = res?.stats || {};
-                const totalC =
-                    Number(st.myfontsCount || 0) +
-                    Number(st.googleCount || 0) +
-                    Number(st.fontsquirrelCount || 0) +
-                    Number(st.wikidataCount || 0);
-                if (res?.cancelled) {
-                    showToast("Foundry DB download paused — partial index saved", "info");
-                } else if (res?.securityBlocked) {
-                    showToast(res.error || "Foundry DB partially downloaded — click again later to finish", "info");
-                } else if (res?.myfontsRateLimited) {
-                    showToast(`Foundry DB synced (${totalC.toLocaleString()} entries, +${attr.toLocaleString()} foundries; MyFonts rate-limited) ✓`, "success");
-                } else {
-                    showToast(`Foundry DB ready (${totalC.toLocaleString()} indexed, +${attr.toLocaleString()} foundries matched) ✓`, "success");
-                }
-            } catch (err) {
-                showToast(`Foundry DB error: ${err.message}`, "error");
-            } finally {
-                syncBanner.classList.add("hidden");
-                btnExpSyncFoundryDb.disabled = false;
-                await refreshFoundryCatalogButtonLabel();
-            }
-        });
-    }
-
-    window.fontVault.on("foundry-catalog-progress", (p) => {
-        if (!p || !syncBannerText) return;
-        syncBanner.classList.remove("hidden");
-        syncBannerText.textContent = p.current || "Indexing Foundry DB…";
-        if (p.total > 0) {
-            syncProgressFill.style.width = `${Math.max(8, Math.round((p.done / p.total) * 100))}%`;
+    window.fontVault.on("foundry-catalog-updated", (payload) => {
+        if (!payload) return;
+        if (Array.isArray(payload.expFamilies)) state.expFamilies = payload.expFamilies;
+        if (payload.expStats) state.expStats = payload.expStats;
+        updateCounters();
+        renderLanguagesSidebar();
+        renderFoundriesSidebar();
+        if (state.scope === "exp_web") {
+            const prevScroll = vaultViewport ? vaultViewport.scrollTop : 0;
+            renderMainViewport();
+            if (vaultViewport && prevScroll > 0) vaultViewport.scrollTop = prevScroll;
         }
     });
 
@@ -3804,7 +3748,7 @@
     function applyUpdateStatusUI(info) {
         if (!settingsUpdateStatus) return;
         if (!info) {
-            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v7.0.1).";
+            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v7.0.2).";
             if (btnInstallUpdate) btnInstallUpdate.classList.add("hidden");
             return;
         }
@@ -5073,7 +5017,6 @@
                 );
             }
             setTimeout(runBackgroundVisualAnalysis, 1500);
-            refreshFoundryCatalogButtonLabel();
             setTimeout(() => maybeAutoVerifyExpArabic(false), 2600);
         } else if (window.fontVault.signalFirstPaintReady) {
             window.fontVault.signalFirstPaintReady();
