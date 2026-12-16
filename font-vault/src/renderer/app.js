@@ -3804,7 +3804,7 @@
     function applyUpdateStatusUI(info) {
         if (!settingsUpdateStatus) return;
         if (!info) {
-            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v7.0.0).";
+            settingsUpdateStatus.textContent = "Ready to check GitHub Releases (v7.0.1).";
             if (btnInstallUpdate) btnInstallUpdate.classList.add("hidden");
             return;
         }
