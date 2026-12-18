@@ -91,6 +91,7 @@ function buildPendingVkJobs(includeFailed1 = true) {
             url: vk.url,
             bytes,
             ext,
+            failCount,
             sizeBucket,
             priority,
             vkCommentId,
@@ -99,6 +100,7 @@ function buildPendingVkJobs(includeFailed1 = true) {
 
     jobs.sort(
         (a, b) =>
+            a.failCount - b.failCount ||
             a.sizeBucket - b.sizeBucket ||
             b.priority - a.priority ||
             b.vkCommentId - a.vkCommentId ||
