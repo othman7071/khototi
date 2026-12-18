@@ -47,6 +47,8 @@ function parseArgs(argv) {
         thumbConc: 10,
         stateFile: null,
         noSnapshotWrite: argv.includes("--no-snapshot-write"),
+        shardIndex: 0,
+        shardTotal: 1,
     };
     for (const a of argv) {
         if (a.startsWith("--archives-dir=")) args.archivesDir = path.resolve(a.split("=")[1]);
@@ -59,6 +61,13 @@ function parseArgs(argv) {
         else if (a.startsWith("--thumb-hosts=")) args.thumbHosts = a.split("=")[1] || "all";
         else if (a.startsWith("--thumb-conc=")) args.thumbConc = Math.max(1, Number(a.split("=")[1] || 10));
         else if (a.startsWith("--state-file=")) args.stateFile = path.resolve(a.split("=")[1]);
+        else if (a.startsWith("--shard=")) {
+            const [idx, total] = (a.split("=")[1] || "0/1").split("/").map(Number);
+            if (Number.isFinite(idx) && Number.isFinite(total) && total >= 1 && idx >= 0 && idx < total) {
+                args.shardIndex = idx;
+                args.shardTotal = total;
+            }
+        }
     }
     return args;
 }
@@ -320,19 +329,25 @@ async function main() {
             const bytes = Number(mirror.fileBytes || 0);
             const sizeBucket = bytes > 100 * 1048576 ? 2 : bytes > 25 * 1048576 ? 1 : 0;
             const vkCommentId = Number(mirror.vkCommentId || 0);
-            tasks.push({ fam, mirror, archivePath, onDisk, prevDlFail: prevFail, sizeBucket, bytes, vkCommentId });
+            const isArabic = (fam.scripts || []).includes("Arabic") ? 1 : 0;
+            const styles = Number(fam.stylesCount || 1);
+            const hasFoundry = fam.foundry && !/^noname$/i.test(fam.foundry) ? 1 : 0;
+            const priority = isArabic * 4 + (styles >= 4 ? 3 : styles >= 2 ? 1 : 0) + hasFoundry * 2;
+            tasks.push({ fam, mirror, archivePath, onDisk, prevDlFail: prevFail, sizeBucket, priority, bytes, vkCommentId });
         }
-        // Smart ordering: onDisk -> core <=25MB (newest live VK posts first, smaller bytes tie-break) -> 25..100MB -> >100MB
+        // Smart ordering: onDisk -> core <=25MB (Arabic/Multi-style/Named-Foundry first, then newest live VK posts) -> 25..100MB -> >100MB
         tasks.sort(
             (a, b) =>
                 Number(b.onDisk) - Number(a.onDisk) ||
                 a.prevDlFail - b.prevDlFail ||
                 a.sizeBucket - b.sizeBucket ||
+                b.priority - a.priority ||
                 b.vkCommentId - a.vkCommentId ||
                 a.bytes - b.bytes
         );
     }
-    const workList = opts.limit > 0 ? tasks.slice(0, opts.limit) : tasks;
+    const shardedTasks = opts.shardTotal > 1 ? tasks.filter((_, i) => i % opts.shardTotal === opts.shardIndex) : tasks;
+    const workList = opts.limit > 0 ? shardedTasks.slice(0, opts.limit) : shardedTasks;
     if (!opts.onlyThumbs) {
         const readyOnDisk = workList.filter((t) => t.onDisk).length;
         console.log(
@@ -431,10 +446,11 @@ async function main() {
     };
 
     const isVkMode = opts.sources.has("vk_topic");
-    let currentLimit = isVkMode ? Math.min(opts.dlConc, 8) : opts.dlConc;
+    let currentLimit = isVkMode ? Math.min(opts.dlConc, 7) : opts.dlConc;
     let activeDownloads = 0;
     let cleanStreak = 0;
     let throttleUntil = 0;
+    let lastThrottleAt = 0;
     const slotWaiters = [];
 
     const acquireDlSlot = async () => {
@@ -457,7 +473,7 @@ async function main() {
     const reportSuccess = () => {
         if (!isVkMode) return;
         cleanStreak++;
-        if (cleanStreak >= 30 && currentLimit < opts.dlConc) {
+        if (cleanStreak >= 25 && currentLimit < opts.dlConc) {
             cleanStreak = 0;
             currentLimit++;
             console.log(`[aimd] increased concurrency -> ${currentLimit}/${opts.dlConc}`);
@@ -465,32 +481,39 @@ async function main() {
     };
     const reportThrottle = () => {
         if (!isVkMode) return;
+        const now = Date.now();
+        if (now - lastThrottleAt < 3500) return;
+        lastThrottleAt = now;
         cleanStreak = 0;
-        const nextLimit = Math.max(4, Math.floor(currentLimit * 0.7));
+        const nextLimit = Math.max(4, Math.floor(currentLimit * 0.75));
         if (nextLimit < currentLimit) {
             currentLimit = nextLimit;
             console.log(`[aimd] throttle backoff -> concurrency=${currentLimit}`);
         }
-        throttleUntil = Math.max(throttleUntil, Date.now() + 1800);
+        throttleUntil = Math.max(throttleUntil, now + 1500);
     };
 
-    // Rolling VK redirect pre-resolver lookahead (separates vk.com/doc 302 lookup from psv4.userapi.com streaming)
+    // Lightweight rolling VK redirect pre-resolver (2-3 gentle lookahead workers respecting backoff)
     const preResolvedMap = new Map();
     let dlCursor = 0;
     let preCursor = 0;
     const runPreResolver = async () => {
         if (!isVkMode) return;
-        const lookahead = Math.min(10, Math.max(4, opts.dlConc));
+        const lookahead = 2;
         await Promise.all(
             Array.from({ length: lookahead }, async () => {
-                while (true) {
-                    const idx = Math.max(preCursor, dlCursor + 6);
+                while (dlCursor < workList.length) {
+                    if (Date.now() < throttleUntil) {
+                        await new Promise((r) => setTimeout(r, 300));
+                        continue;
+                    }
+                    const idx = Math.max(preCursor, dlCursor + 4);
                     if (idx >= workList.length) break;
                     preCursor = idx + 1;
                     const job = workList[idx];
                     if (job.onDisk || !job.mirror.url.includes("vk.com/")) continue;
-                    while (idx - dlCursor > 40 && dlCursor < workList.length) {
-                        await new Promise((r) => setTimeout(r, 120));
+                    while (idx - dlCursor > 25 && dlCursor < workList.length) {
+                        await new Promise((r) => setTimeout(r, 150));
                     }
                     try {
                         const cdnUrl = await resolveVkCdnUrl(job.mirror.url);
