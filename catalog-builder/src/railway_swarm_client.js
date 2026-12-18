@@ -194,22 +194,17 @@ async function main() {
     ensureDir(PREVIEWS_DIR);
     ensureDir(VK_ARCHIVES_DIR);
 
-    // 1. Check health & distinct outbound IPs of all Railway workers
-    const healthyWorkers = [];
+    // 1. Check initial health & distinct outbound IPs of all Railway workers (keep all configured URLs even if restarting)
+    const healthyWorkers = [...args.workers];
     const workerHealthMap = new Map();
     for (const w of args.workers) {
         try {
-            const h = await fetchJson(`${w}/health`, { timeout: 15000 });
+            const h = await fetchJson(`${w}/health`, { timeout: 10000 });
             console.log(`[swarm] worker healthy: ${w} -> id=${h.workerId}, ip=${h.outboundIp}, curJobs=${h.totalJobs}`);
-            healthyWorkers.push(w);
             workerHealthMap.set(w, h);
         } catch (err) {
-            console.error(`[swarm] worker unreachable ${w}: ${err.message}`);
+            console.warn(`[swarm] worker warming up ${w}: ${err.message}`);
         }
-    }
-    if (healthyWorkers.length === 0) {
-        console.error("[swarm] No healthy Railway workers reachable.");
-        process.exit(1);
     }
 
     // 2. Build & shard remaining VK queue deterministically by canonicalId across Railway workers (+ optional local reserve)
@@ -230,11 +225,13 @@ async function main() {
     const assignedTotal = shards.reduce((acc, s) => acc + s.length, 0);
     console.log(`[swarm] Total pending VK jobs: ${jobs.length.toLocaleString()} -> assigning ${assignedTotal.toLocaleString()} across ${healthyWorkers.length} Railway workers (totalWays=${totalWays})`);
 
-    // Seed helper for initial run AND automatic self-healing if a container OOM-restarts
+    // Seed helper for initial run AND automatic self-healing if a container OOM-restarts (skip >80MB giant packs on cloud containers)
+    const MAX_CLOUD_BYTES = 80 * 1048576;
     const seedWorkerShard = async (w, wIdx) => {
         const { jobs: curJobs } = buildPendingVkJobs(args.includeFailed1);
         const shardJobs = [];
         for (const j of curJobs) {
+            if (j.bytes > MAX_CLOUD_BYTES) continue;
             if (shardBucket(j.canonicalId, totalWays) === wIdx) {
                 shardJobs.push({
                     canonicalId: j.canonicalId,
@@ -337,16 +334,27 @@ async function main() {
                         continue;
                     }
 
+                    const safeFile = (fn, fallbackExt) => {
+                        const ext = path.extname(fn) || fallbackExt;
+                        const base = fn.slice(0, fn.length - ext.length);
+                        return (base.length > 110 ? base.slice(0, 110) : base) + ext;
+                    };
                     for (const wf of it.woff2s || []) {
                         if (wf.file && wf.b64) {
-                            const wp = path.join(PREVIEWS_DIR, wf.file);
+                            const sName = safeFile(wf.file, ".woff2");
+                            const wp = path.join(PREVIEWS_DIR, sName);
                             fs.writeFileSync(wp + ".part", Buffer.from(wf.b64, "base64"));
                             fs.renameSync(wp + ".part", wp);
+                            if (sName !== wf.file && Array.isArray(it.weightManifest)) {
+                                for (const wm of it.weightManifest) {
+                                    if (wm.previewWoff2 === `previews/${wf.file}`) wm.previewWoff2 = `previews/${sName}`;
+                                }
+                            }
                             woff2Saved++;
                         }
                     }
                     if (it.archiveName && it.archiveB64) {
-                        const ap = path.join(VK_ARCHIVES_DIR, it.archiveName);
+                        const ap = path.join(VK_ARCHIVES_DIR, safeFile(it.archiveName, ".zip"));
                         fs.writeFileSync(ap + ".part", Buffer.from(it.archiveB64, "base64"));
                         fs.renameSync(ap + ".part", ap);
                         archivesSaved++;
