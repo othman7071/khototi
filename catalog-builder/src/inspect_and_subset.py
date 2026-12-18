@@ -112,12 +112,7 @@ def subset_to_woff2(src_path, dest_path):
     return os.path.getsize(dest_path)
 
 
-def main():
-    if len(sys.argv) < 4:
-        print(json.dumps({"ok": False, "error": "missing args"}))
-        return 1
-
-    unpacked_dir, out_dir, canonical_id = sys.argv[1], sys.argv[2], sys.argv[3]
+def process_dir(unpacked_dir, out_dir, canonical_id):
     font_files = []
     for root, dirs, files in os.walk(unpacked_dir):
         dirs[:] = [d for d in dirs if d.lower() != "__macosx"]
@@ -135,8 +130,7 @@ def main():
             pass
 
     if not faces:
-        print(json.dumps({"ok": False, "error": "no valid fonts in archive", "filesFound": len(font_files)}))
-        return 0
+        return {"ok": False, "error": "no valid fonts in archive", "filesFound": len(font_files)}
 
     picked = pick_core_three(faces)
     preview_map = {}
@@ -164,7 +158,7 @@ def main():
             "previewBytes": pv["bytes"] if pv else 0,
         })
 
-    print(json.dumps({
+    return {
         "ok": True,
         "stylesCount": len(weight_manifest),
         "isVariable": any(f["isVariable"] for f in faces),
@@ -172,7 +166,29 @@ def main():
         "detectedFamilies": sorted(set(f["family"] for f in faces if f["family"]))[:8],
         "previewsGenerated": len(preview_map),
         "weightManifest": weight_manifest,
-    }))
+    }
+
+
+def main():
+    if "--worker" in sys.argv:
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                job = json.loads(line)
+                res = process_dir(job["unpackedDir"], job["outDir"], job["canonicalId"])
+            except Exception as exc:
+                res = {"ok": False, "error": str(exc)}
+            sys.stdout.write(json.dumps(res) + "\n")
+            sys.stdout.flush()
+        return 0
+
+    if len(sys.argv) < 4:
+        print(json.dumps({"ok": False, "error": "missing args"}))
+        return 1
+
+    print(json.dumps(process_dir(sys.argv[1], sys.argv[2], sys.argv[3])))
     return 0
 
 

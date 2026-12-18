@@ -77,6 +77,7 @@ async function processThumbnails({
     builderState,
     thumbsLimit = 0,
     skipDownload = false,
+    onProgress = null,
 } = {}) {
     ensureDir(thumbsDir);
     if (!builderState.posters) builderState.posters = {};
@@ -179,11 +180,17 @@ async function processThumbnails({
                 fam.thumbHash = hash;
                 stats.newlyEncoded++;
                 fetchedCount++;
+                if (onProgress && (stats.newlyEncoded + stats.perceptualDeduped + stats.failed) % 250 === 0) {
+                    onProgress({ ...stats, totalTargets: targets.length });
+                }
                 return;
             } catch {
                 builderState.posters[cand] = { status: "failed" };
                 stats.failed++;
             }
+        }
+        if (onProgress && (stats.newlyEncoded + stats.perceptualDeduped + stats.failed) % 250 === 0) {
+            onProgress({ ...stats, totalTargets: targets.length });
         }
     });
 
