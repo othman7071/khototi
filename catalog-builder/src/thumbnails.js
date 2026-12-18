@@ -138,6 +138,15 @@ async function processThumbnails({
         });
 
     let fetchedCount = 0;
+    let lastProgressSent = 0;
+    const maybeEmitProgress = () => {
+        if (!onProgress) return;
+        const totalDone = stats.newlyEncoded + stats.perceptualDeduped + stats.failed;
+        if (totalDone - lastProgressSent >= 100) {
+            lastProgressSent = totalDone;
+            onProgress({ ...stats, totalTargets: targets.length });
+        }
+    };
 
     // Step A: Immediately assign any already-cached poster from incremental state
     const remaining = [];
@@ -233,18 +242,14 @@ async function processThumbnails({
                 fam.thumbHash = hash;
                 stats.newlyEncoded++;
                 fetchedCount++;
-                if (onProgress && (stats.newlyEncoded + stats.perceptualDeduped + stats.failed) % 250 === 0) {
-                    onProgress({ ...stats, totalTargets: targets.length });
-                }
+                maybeEmitProgress();
                 return;
             } catch {
                 builderState.posters[cand] = { status: "failed" };
                 stats.failed++;
             }
         }
-        if (onProgress && (stats.newlyEncoded + stats.perceptualDeduped + stats.failed) % 250 === 0) {
-            onProgress({ ...stats, totalTargets: targets.length });
-        }
+        maybeEmitProgress();
     });
 
     return stats;

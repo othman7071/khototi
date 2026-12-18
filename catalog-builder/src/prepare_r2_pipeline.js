@@ -66,19 +66,19 @@ function parseArgs(argv) {
 async function downloadArchiveToDisk(url, destPath, source) {
     ensureDir(path.dirname(destPath));
     const tmp = `${destPath}.part`;
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt = 0; attempt < 2; attempt++) {
         try {
             if (source === "dafontfile") {
                 await execFileAsync(
                     "curl.exe",
-                    ["-sSL", "-f", "-m", "60", "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "-o", tmp, url],
+                    ["-sSL", "-f", "-m", "30", "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "-o", tmp, url],
                     { maxBuffer: 5 * 1024 * 1024 }
                 );
             } else {
                 const res = await fetch(url, {
                     headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
                     redirect: "follow",
-                    signal: AbortSignal.timeout(45000),
+                    signal: AbortSignal.timeout(16000),
                 });
                 if (!res.ok) {
                     const err = new Error(`HTTP ${res.status}`);
@@ -86,7 +86,11 @@ async function downloadArchiveToDisk(url, destPath, source) {
                     throw err;
                 }
                 const ct = res.headers.get("content-type") || "";
-                if (/text\/html/i.test(ct)) throw new Error("Received HTML instead of archive");
+                if (/text\/html/i.test(ct)) {
+                    const err = new Error("Received HTML instead of archive");
+                    err.permanent = true;
+                    throw err;
+                }
                 const buf = Buffer.from(await res.arrayBuffer());
                 fs.writeFileSync(tmp, buf);
             }
@@ -99,9 +103,9 @@ async function downloadArchiveToDisk(url, destPath, source) {
             return st.size;
         } catch (err) {
             try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
-            if (err.status === 404 || err.status === 410) throw err;
-            if (attempt === 2) throw err;
-            const backoff = err.status === 429 || err.status === 504 || err.status === 502 ? 2500 * (attempt + 1) : 900;
+            if (err.status === 404 || err.status === 410 || err.permanent) throw err;
+            if (attempt === 1) throw err;
+            const backoff = err.status === 429 || err.status === 504 || err.status === 502 ? 2200 : 700;
             await new Promise((r) => setTimeout(r, backoff));
         }
     }
@@ -178,9 +182,19 @@ async function unpackAndExtractPreview({ fam, archivePath, passwordHint, archive
     const tmpDir = path.join(archivesDir, "_tmp", fam.canonicalId);
     try {
         ensureDir(tmpDir);
+        // Inspect magic bytes so raw .ttf/.otf files saved with .zip extension are handled directly
+        const fd = fs.openSync(archivePath, "r");
+        const hdr = Buffer.alloc(4);
+        fs.readSync(fd, hdr, 0, 4, 0);
+        fs.closeSync(fd);
+        const hHex = hdr.toString("hex");
+        const isRawOtf = hHex === "4f54544f"; // OTTO
+        const isRawTtf = hHex === "00010000" || hHex === "74727565"; // TTF / true
+
         const ext = path.extname(archivePath).toLowerCase();
-        if (ext === ".ttf" || ext === ".otf") {
-            fs.copyFileSync(archivePath, path.join(tmpDir, path.basename(archivePath)));
+        if (ext === ".ttf" || ext === ".otf" || isRawOtf || isRawTtf) {
+            const targetExt = isRawOtf ? ".otf" : isRawTtf ? ".ttf" : ext;
+            fs.copyFileSync(archivePath, path.join(tmpDir, `${fam.canonicalId}${targetExt}`));
         } else {
             const args = ["x", archivePath, `-o${tmpDir}`, "-y"];
             args.push(passwordHint ? `-p${passwordHint}` : "-p");
@@ -233,6 +247,7 @@ async function main() {
     );
 
     // 2. Build deduplicated download + preview queue (unless --only-thumbs)
+    // Put already-downloaded files on disk FIRST so they extract immediately, then fresh untried entries
     const tasks = [];
     if (!opts.onlyThumbs) {
         for (const fam of canonicalFonts) {
@@ -242,13 +257,21 @@ async function main() {
             if (!mirror) continue;
             const alreadyPv = builderState.previews?.[fam.canonicalId];
             if (alreadyPv && alreadyPv.done) continue;
-            tasks.push({ fam, mirror });
+            const rawExt = path.extname(mirror.url.split("?")[0]) || ".zip";
+            const ext = /\.(zip|rar|7z|otf|ttf|woff2?)$/i.test(rawExt) ? rawExt.toLowerCase() : ".zip";
+            const archivePath = path.join(opts.archivesDir, mirror.source, `${fam.canonicalId}${ext}`);
+            const onDisk = fs.existsSync(archivePath) && fs.statSync(archivePath).size > 256;
+            const prevDlFail = Number(alreadyPv?.dlFailCount || 0);
+            if (prevDlFail >= 2 && !onDisk) continue;
+            tasks.push({ fam, mirror, archivePath, onDisk, prevDlFail });
         }
+        tasks.sort((a, b) => Number(b.onDisk) - Number(a.onDisk) || a.prevDlFail - b.prevDlFail);
     }
     const workList = opts.limit > 0 ? tasks.slice(0, opts.limit) : tasks;
     if (!opts.onlyThumbs) {
+        const readyOnDisk = workList.filter((t) => t.onDisk).length;
         console.log(
-            `[pipeline:${Array.from(opts.sources).join("+")}] Queued ${workList.length.toLocaleString()} unique packs (dl=${opts.dlConc}, proc=${opts.procConc})`
+            `[pipeline:${Array.from(opts.sources).join("+")}] Queued ${workList.length.toLocaleString()} unique packs (${readyOnDisk.toLocaleString()} already on disk, dl=${opts.dlConc}, proc=${opts.procConc})`
         );
     }
 
@@ -303,7 +326,7 @@ async function main() {
               hostFilter: opts.thumbHosts,
               onProgress: (st) => {
                   const done = st.newlyEncoded + st.perceptualDeduped + st.failed;
-                  if (done - lastThumbLog >= 500) {
+                  if (done - lastThumbLog >= 200) {
                       lastThumbLog = done;
                       console.log(`[thumbs:${opts.thumbHosts}] ${done}/${st.totalTargets} (new=${st.newlyEncoded}, dedup=${st.perceptualDeduped}, fail=${st.failed})`);
                       saveStateSafe();
@@ -345,12 +368,9 @@ async function main() {
     let dlCursor = 0;
     const dlWorkers = Array.from({ length: opts.dlConc }, async () => {
         while (dlCursor < workList.length) {
-            const { fam, mirror } = workList[dlCursor++];
-            const rawExt = path.extname(mirror.url.split("?")[0]) || ".zip";
-            const ext = /\.(zip|rar|7z|otf|ttf|woff2?)$/i.test(rawExt) ? rawExt.toLowerCase() : ".zip";
-            const archivePath = path.join(opts.archivesDir, mirror.source, `${fam.canonicalId}${ext}`);
+            const { fam, mirror, archivePath, onDisk } = workList[dlCursor++];
             try {
-                if (fs.existsSync(archivePath) && fs.statSync(archivePath).size > 256) {
+                if (onDisk || (fs.existsSync(archivePath) && fs.statSync(archivePath).size > 256)) {
                     metrics.dlSkippedExisting++;
                 } else {
                     const bytes = await downloadArchiveToDisk(mirror.url, archivePath, mirror.source);
@@ -358,8 +378,16 @@ async function main() {
                     metrics.dlMB += bytes / 1048576;
                 }
                 pushToProcessQueue({ fam, mirror, archivePath });
-            } catch {
+            } catch (err) {
                 metrics.dlFailed++;
+                const prevFail = Number(builderState.previews?.[fam.canonicalId]?.dlFailCount || 0);
+                const failRec = {
+                    done: Boolean(err?.status === 404 || err?.status === 410 || err?.permanent || prevFail + 1 >= 2),
+                    dlFailed: true,
+                    dlFailCount: prevFail + 1,
+                };
+                builderState.previews[fam.canonicalId] = failRec;
+                if (trackDeltaMode) deltaState.previews[fam.canonicalId] = failRec;
             }
         }
     });
@@ -405,7 +433,7 @@ async function main() {
                     metrics.procFailed++;
                 }
                 const totalProc = metrics.procOk + metrics.procFailed;
-                if (totalProc - lastCheckpointCount >= 100) {
+                if (totalProc - lastCheckpointCount >= 50) {
                     lastCheckpointCount = totalProc;
                     saveStateSafe();
                     const pct = workList.length
