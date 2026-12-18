@@ -264,113 +264,121 @@ async function main() {
         if (fs.existsSync(railwayFoundryPath)) enrichedMap = JSON.parse(fs.readFileSync(railwayFoundryPath, "utf8"));
     } catch {}
 
-    let pulledTotal = 0, woff2Saved = 0, archivesSaved = 0, dlFailed = 0, logSeq = 0;
+    let pulledTotal = 0, woff2Saved = 0, archivesSaved = 0, dlFailed = 0, dirty = false;
 
-    // 3. Continuous pull & ACK loop across all Railway workers
-    while (true) {
-        let anyActive = false;
-        let pulledThisTick = 0;
-
-        await Promise.all(healthyWorkers.map(async (w) => {
-            try {
-                const h = await fetchJson(`${w}/health`, { timeout: 10000 });
-                if (h.running || h.remaining > 0 || h.readyCount > 0) anyActive = true;
-                if (h.readyCount <= 0) return;
-
-                for (let b = 0; b < 6; b++) {
-                    const pack = await fetchJson(`${w}/pull?max=12&maxBytes=4500000`, {
-                        headers: authHeaders,
-                        timeout: 120000,
-                    });
-                    if (!pack.items || pack.items.length === 0) break;
-                    pulledThisTick += pack.items.length;
-
-                    for (const it of pack.items) {
-                        pulledTotal++;
-                        if (it.dlFailed) {
-                            dlFailed++;
-                            const prevFail = Number(shardState.previews[it.canonicalId]?.dlFailCount || 0);
-                            shardState.previews[it.canonicalId] = {
-                                done: Boolean(it.permanent || prevFail + 1 >= 2),
-                                dlFailed: true,
-                                dlFailCount: prevFail + 1,
-                            };
-                            continue;
-                        }
-
-                        for (const wf of it.woff2s || []) {
-                            if (wf.file && wf.b64) {
-                                const wp = path.join(PREVIEWS_DIR, wf.file);
-                                fs.writeFileSync(wp + ".part", Buffer.from(wf.b64, "base64"));
-                                fs.renameSync(wp + ".part", wp);
-                                woff2Saved++;
-                            }
-                        }
-                        if (it.archiveName && it.archiveB64) {
-                            const ap = path.join(VK_ARCHIVES_DIR, it.archiveName);
-                            fs.writeFileSync(ap + ".part", Buffer.from(it.archiveB64, "base64"));
-                            fs.renameSync(ap + ".part", ap);
-                            archivesSaved++;
-                        }
-
-                        shardState.previews[it.canonicalId] = it.previewOk
-                            ? {
-                                  done: true,
-                                  stylesCount: it.stylesCount,
-                                  isVariable: it.isVariable,
-                                  supportsArabic: it.supportsArabic,
-                                  weightManifest: it.weightManifest,
-                              }
-                            : { done: true, failed: true };
-
-                        if (it.meta) {
-                            const fam = fontsById.get(it.canonicalId);
-                            const enr = enrichFromRemoteMeta(fam, it.meta, masterCat, verifiedIndex);
-                            if (enr) {
-                                const prev = enrichedMap[it.canonicalId] || {};
-                                enrichedMap[it.canonicalId] = {
-                                    ...prev,
-                                    ...enr,
-                                    foundry: enr.foundry || prev.foundry || "",
-                                    foundryTier: Math.max(enr.foundryTier || 0, prev.foundryTier || 0),
-                                    verifiedFoundry: Boolean(enr.verifiedFoundry || prev.verifiedFoundry),
-                                    behanceUrl: enr.behanceUrl || prev.behanceUrl || "",
-                                    foundryUrl: enr.foundryUrl || prev.foundryUrl || "",
-                                };
-                            }
-                        }
-                    }
-
-                    await fetchJson(`${w}/ack`, {
-                        method: "POST",
-                        headers: authHeaders,
-                        body: JSON.stringify({ batchId: pack.batchId }),
-                        timeout: 15000,
-                    });
-                }
-            } catch (err) {
-                anyActive = true; // retry next tick on transient pull/network blip
-                console.warn(`[swarm] pull warning (${w}): ${err.message}`);
-            }
-        }));
-
-        if (pulledThisTick > 0) {
+    const saveDirtyTimer = setInterval(() => {
+        if (!dirty) return;
+        dirty = false;
+        try {
             writeFileAtomic(railwayShardPath, JSON.stringify(shardState));
             writeFileAtomic(railwayFoundryPath, JSON.stringify(enrichedMap));
-        }
-
-        if (++logSeq % 3 === 0 || pulledThisTick > 0) {
             console.log(
                 `[swarm] pulled=${pulledTotal.toLocaleString()} (archives=${archivesSaved.toLocaleString()}, woff2=${woff2Saved.toLocaleString()}, dlFail=${dlFailed.toLocaleString()})`
             );
-        }
+        } catch {}
+    }, 5000);
 
-        if (!anyActive && pulledThisTick === 0) {
-            console.log("[swarm] All Railway workers finished and all batches ACK'd!");
-            break;
+    const runWorkerPuller = async (w) => {
+        while (true) {
+            try {
+                const h = await fetchJson(`${w}/health`, { timeout: 10000 });
+                if (!h.running && h.remaining === 0 && h.readyCount === 0) {
+                    break;
+                }
+                if (h.readyCount <= 0) {
+                    await new Promise((r) => setTimeout(r, args.pollMs));
+                    continue;
+                }
+
+                const pack = await fetchJson(`${w}/pull?max=6&maxBytes=3000000`, {
+                    headers: authHeaders,
+                    timeout: 120000,
+                });
+                if (!pack.items || pack.items.length === 0) {
+                    await new Promise((r) => setTimeout(r, args.pollMs));
+                    continue;
+                }
+
+                for (const it of pack.items) {
+                    pulledTotal++;
+                    if (it.dlFailed) {
+                        dlFailed++;
+                        const prevFail = Number(shardState.previews[it.canonicalId]?.dlFailCount || 0);
+                        shardState.previews[it.canonicalId] = {
+                            done: Boolean(it.permanent || prevFail + 1 >= 2),
+                            dlFailed: true,
+                            dlFailCount: prevFail + 1,
+                        };
+                        continue;
+                    }
+
+                    for (const wf of it.woff2s || []) {
+                        if (wf.file && wf.b64) {
+                            const wp = path.join(PREVIEWS_DIR, wf.file);
+                            fs.writeFileSync(wp + ".part", Buffer.from(wf.b64, "base64"));
+                            fs.renameSync(wp + ".part", wp);
+                            woff2Saved++;
+                        }
+                    }
+                    if (it.archiveName && it.archiveB64) {
+                        const ap = path.join(VK_ARCHIVES_DIR, it.archiveName);
+                        fs.writeFileSync(ap + ".part", Buffer.from(it.archiveB64, "base64"));
+                        fs.renameSync(ap + ".part", ap);
+                        archivesSaved++;
+                    }
+
+                    shardState.previews[it.canonicalId] = it.previewOk
+                        ? {
+                              done: true,
+                              stylesCount: it.stylesCount,
+                              isVariable: it.isVariable,
+                              supportsArabic: it.supportsArabic,
+                              weightManifest: it.weightManifest,
+                          }
+                        : { done: true, failed: true };
+
+                    if (it.meta) {
+                        const fam = fontsById.get(it.canonicalId);
+                        const enr = enrichFromRemoteMeta(fam, it.meta, masterCat, verifiedIndex);
+                        if (enr) {
+                            const prev = enrichedMap[it.canonicalId] || {};
+                            enrichedMap[it.canonicalId] = {
+                                ...prev,
+                                ...enr,
+                                foundry: enr.foundry || prev.foundry || "",
+                                foundryTier: Math.max(enr.foundryTier || 0, prev.foundryTier || 0),
+                                verifiedFoundry: Boolean(enr.verifiedFoundry || prev.verifiedFoundry),
+                                behanceUrl: enr.behanceUrl || prev.behanceUrl || "",
+                                foundryUrl: enr.foundryUrl || prev.foundryUrl || "",
+                            };
+                        }
+                    }
+                }
+                dirty = true;
+
+                await fetchJson(`${w}/ack`, {
+                    method: "POST",
+                    headers: authHeaders,
+                    body: JSON.stringify({ batchId: pack.batchId }),
+                    timeout: 20000,
+                });
+            } catch (err) {
+                console.warn(`[swarm] pull warning (${w}): ${err.message}`);
+                await new Promise((r) => setTimeout(r, 3000));
+            }
         }
-        await new Promise((r) => setTimeout(r, args.pollMs));
+    };
+
+    // 3. Independent parallel pull & ACK loops (zero barrier blocking across workers)
+    await Promise.all(healthyWorkers.map((w) => runWorkerPuller(w)));
+    clearInterval(saveDirtyTimer);
+    if (dirty) {
+        writeFileAtomic(railwayShardPath, JSON.stringify(shardState));
+        writeFileAtomic(railwayFoundryPath, JSON.stringify(enrichedMap));
     }
+    console.log(
+        `[swarm] ALL DONE! pulled=${pulledTotal.toLocaleString()} (archives=${archivesSaved.toLocaleString()}, woff2=${woff2Saved.toLocaleString()}, dlFail=${dlFailed.toLocaleString()})`
+    );
 }
 
 main().catch((err) => {
