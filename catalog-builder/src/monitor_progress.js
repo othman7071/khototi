@@ -229,7 +229,7 @@ async function snapshotOnce(prevSample, renderOpts = {}) {
     const rwFailTotal = workers.reduce((s, w) => s + (w.ok ? (w.dlFail || 0) : 0), 0);
     const rwMBTotal = workers.reduce((s, w) => s + (w.ok ? (w.dlMB || 0) : 0), 0);
     const pctRw = rwJobsTotal ? (rwCursorTotal / rwJobsTotal) * 100 : 0;
-    const isChunkMode = rwJobsTotal === 0 && heavyChunkLive && heavyChunkLive.active;
+    const isChunkMode = Boolean(heavyChunkLive && heavyChunkLive.active && rwRunning === 0 && rwRemTotal === 0 && rwBuffered === 0);
     const chunkDone = isChunkMode ? (heavyChunkLive.ok || 0) + (heavyChunkLive.fail || 0) : 0;
     const chunkPct = isChunkMode && heavyChunkLive.totalJobs ? (chunkDone / heavyChunkLive.totalJobs) * 100 : 0;
     const chunkMbps = isChunkMode && heavyChunkLive.elapsedSec > 5 ? (heavyChunkLive.doneMB / heavyChunkLive.elapsedSec).toFixed(2) : "...";
