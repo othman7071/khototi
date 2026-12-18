@@ -32,11 +32,26 @@ fetch("https://api.ipify.org?format=json")
 
 class PythonWorker {
     constructor() {
-        this.proc = spawn("python3", [path.join(__dirname, "extract_worker.py")], { stdio: ["pipe", "pipe", "pipe"] });
         this.pending = new Map();
         this.seq = 0;
         this.buf = "";
-        this.proc.stdout.on("data", (chunk) => {
+        this.jobsDone = 0;
+        this.alive = false;
+        this.proc = null;
+        this._spawn();
+    }
+    _spawn() {
+        if (this.proc) {
+            try { this.proc.kill("SIGKILL"); } catch {}
+        }
+        this.buf = "";
+        this.jobsDone = 0;
+        this.alive = true;
+        const p = spawn("python3", [path.join(__dirname, "extract_worker.py")], { stdio: ["pipe", "pipe", "pipe"] });
+        this.proc = p;
+        p.stdin.on("error", () => {});
+        p.stdout.on("data", (chunk) => {
+            if (this.proc !== p) return;
             this.buf += chunk.toString("utf8");
             let idx;
             while ((idx = this.buf.indexOf("\n")) >= 0) {
@@ -53,20 +68,35 @@ class PythonWorker {
                 } catch {}
             }
         });
-        this.proc.on("exit", () => {
+        p.on("exit", () => {
+            if (this.proc !== p) return;
+            this.alive = false;
             for (const cb of this.pending.values()) cb({ ok: false, error: "py_exit" });
             this.pending.clear();
         });
     }
-    run(archivePath, outDir, canonicalId) {
+    async run(archivePath, outDir, canonicalId) {
+        if (!this.alive || (this.jobsDone >= 250 && this.pending.size === 0)) {
+            this._spawn();
+        }
         const id = ++this.seq;
+        this.jobsDone++;
         return new Promise((resolve) => {
             const t = setTimeout(() => {
                 this.pending.delete(id);
+                // Kill and respawn hung Python worker immediately instead of blocking future jobs
+                this._spawn();
                 resolve({ ok: false, error: "py_timeout" });
-            }, 60000);
+            }, 25000);
             this.pending.set(id, (val) => { clearTimeout(t); resolve(val); });
-            this.proc.stdin.write(JSON.stringify({ id, archivePath, outDir, canonicalId }) + "\n");
+            try {
+                this.proc.stdin.write(JSON.stringify({ id, archivePath, outDir, canonicalId }) + "\n");
+            } catch {
+                clearTimeout(t);
+                this.pending.delete(id);
+                this._spawn();
+                resolve({ ok: false, error: "py_write_err" });
+            }
         });
     }
 }
@@ -556,6 +586,50 @@ const server = http.createServer(async (req, res) => {
         thumbState.inFlightBatches.delete(batchId);
         res.writeHead(200, { "Content-Type": "application/json" });
         return res.end(JSON.stringify({ ok: true, acked: cnt }));
+    }
+
+    if (u.pathname === "/fetch-chunk" && req.method === "POST") {
+        const raw = await readBody(req);
+        const { url, start, end } = JSON.parse(raw.toString("utf8") || "{}");
+        if (!url || !Number.isFinite(start) || !Number.isFinite(end) || end < start) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            return res.end(JSON.stringify({ ok: false, error: "bad_range" }));
+        }
+        let lastErr = "chunk_failed";
+        for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+                let targetUrl = url;
+                if (targetUrl.includes("vk.com/")) targetUrl = await resolveVkCdnUrl(targetUrl);
+                const r = await fetch(targetUrl, {
+                    headers: {
+                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+                        "Range": `bytes=${start}-${end}`,
+                    },
+                    redirect: "follow",
+                    signal: AbortSignal.timeout(45000),
+                });
+                if (!r.ok && r.status !== 206) {
+                    const err = new Error(`HTTP ${r.status}`);
+                    if (r.status === 404 || r.status === 410) {
+                        res.writeHead(410, { "Content-Type": "application/json" });
+                        return res.end(JSON.stringify({ ok: false, permanent: true, error: err.message }));
+                    }
+                    throw err;
+                }
+                const buf = Buffer.from(await r.arrayBuffer());
+                res.writeHead(200, {
+                    "Content-Type": "application/octet-stream",
+                    "Content-Length": String(buf.length),
+                    "X-Resolved-Url": targetUrl,
+                });
+                return res.end(buf);
+            } catch (e) {
+                lastErr = e.message;
+                await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
+            }
+        }
+        res.writeHead(502, { "Content-Type": "application/json" });
+        return res.end(JSON.stringify({ ok: false, error: lastErr }));
     }
 
     res.writeHead(404);
