@@ -7,9 +7,10 @@
   "scripts": {
     "build": "node src/cli.js",
     "build:fast": "node src/cli.js --skip-web-scrape --thumbs-limit=250",
-    "ingest": "node src/localIngest.js",
-    "download-fonts": "node src/archiveDownloader.js",
-    "assist": "node src/externalAssist.js",
+    "fetch:psdly": "node src/fetchers/fetch_psdly.js",
+    "fetch:dafontfile": "node src/fetchers/fetch_dafontfile.js",
+    "fetch:vk": "node src/fetchers/fetch_vk_topic.js",
+    "download:archives": "node src/download_archives.js",
     "upload:r2": "node src/upload_to_r2.js"
   },
   "dependencies": {

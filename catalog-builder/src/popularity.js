@@ -2,7 +2,21 @@ const fs = require("fs");
 const path = require("path");
 const { slugifyFamilyKey } = require("./utils");
 
-const FILE_ONLY_MIRROR_SOURCES = new Set(["fontshub", "fondfont", "vault_archive"]);
+const FILE_ONLY_MIRROR_SOURCES = new Set([
+    "fontshub",
+    "fondfont",
+    "vault_archive",
+    "dafontfile",
+    "psdly",
+    "vk_topic",
+    "softarchive",
+    "gfxhub",
+    "gfxtra",
+    "photoshablon",
+    "freepsdvn",
+    "photoshopvip",
+    "desirefx",
+]);
 
 function computeCompositePopularity(canonicalFonts = [], signals = {}) {
     const googleSignals = signals.googleSignals instanceof Map ? signals.googleSignals : new Map();
