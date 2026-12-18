@@ -9,12 +9,16 @@ const PREVIEWS_DIR = path.join(SNAPSHOT_DIR, "previews");
 const THUMBS_DIR = path.join(SNAPSHOT_DIR, "thumbs");
 const ARCHIVES_ROOT = process.env.KHOTOTI_ARCHIVES_DIR || "E:\\Othman\\khototi_archives";
 
-const WORKERS = [
-    "https://vk-worker-0-production.up.railway.app",
-    "https://vk-worker-1-production.up.railway.app",
-    "https://vk-worker-2-production.up.railway.app",
-    "https://vk-worker-3-production.up.railway.app",
-];
+const WORKERS = (() => {
+    const arg = (process.argv.find((a) => a.startsWith("--workers=")) || "").slice("--workers=".length);
+    if (arg) return arg.split(",").map((s) => s.trim().replace(/\/+$/, "")).filter(Boolean);
+    return [
+        "https://fh-worker-0-production.up.railway.app",
+        "https://fh-worker-1-production.up.railway.app",
+        "https://fh-worker-2-production.up.railway.app",
+        "https://fh-worker-3-production.up.railway.app",
+    ];
+})();
 
 function renderBar(pct, width = 28) {
     const clamped = Math.max(0, Math.min(100, pct));
@@ -102,7 +106,7 @@ async function fetchWorkers() {
                 const j = await r.json();
                 return { idx, ok: true, ...j };
             } catch (e) {
-                return { idx, ok: false, workerId: `vk-worker-${idx}`, err: e.message };
+                return { idx, ok: false, workerId: `worker-${idx}`, err: e.message };
             }
         })
     );
@@ -145,9 +149,45 @@ async function snapshotOnce(prevSample, renderOpts = {}) {
 
     const woff2Files = countFiles(PREVIEWS_DIR, ".woff2");
     const webpFiles = countFiles(THUMBS_DIR, ".webp");
-    const vkDiskFiles = countFiles(path.join(ARCHIVES_ROOT, "vk_topic"), "");
+    const vkDir = path.join(ARCHIVES_ROOT, "vk_topic");
+    const vkDiskFiles = countFiles(vkDir, "");
     const dfDiskFiles = countFiles(path.join(ARCHIVES_ROOT, "dafontfile"), "");
+    const fhDiskFiles = countFiles(path.join(ARCHIVES_ROOT, "fontshub"), "");
     const foundry = loadFoundryStats();
+
+    // Exact >25MB heavy VK stats + active .part files on local PC
+    let heavyTotal = 0, heavyDone = 0, heavyFailed = 0, heavyTotalBytes = 0, heavyDoneBytes = 0;
+    const vkById = new Map();
+    for (const f of cat) {
+        const vk = (f.mirrors || []).find((m) => m.source === "vk_topic" && m.downloadType === "direct_archive");
+        if (!vk) continue;
+        const b = Number(vk.fileBytes || 0);
+        if (b > 25 * 1048576) {
+            heavyTotal++;
+            heavyTotalBytes += b;
+            vkById.set(f.canonicalId, b);
+            const pv = previews[f.canonicalId];
+            if (pv && pv.done) {
+                if (pv.dlFailed) heavyFailed++;
+                else {
+                    heavyDone++;
+                    heavyDoneBytes += b;
+                }
+            }
+        }
+    }
+    const activeParts = [];
+    try {
+        for (const fn of fs.readdirSync(vkDir)) {
+            if (!fn.endsWith(".part")) continue;
+            const stem = fn.replace(/\.[^.]+\.part$/, "");
+            const targetB = vkById.get(stem) || 0;
+            activeParts.push({
+                name: fn.replace(/\.part$/, ""),
+                targetMB: targetB ? (targetB / 1048576).toFixed(1) : "?",
+            });
+        }
+    } catch {}
 
     const now = Date.now();
     let ratePerMin = prevSample?.lastRate || 0;
@@ -164,12 +204,71 @@ async function snapshotOnce(prevSample, renderOpts = {}) {
     const etaStr = fmtEta(totalArchiveFonts - totalProcessed, ratePerMin);
     const oneLine = `VK+R2 ${bar} ${totalProcessed.toLocaleString()}/${totalArchiveFonts.toLocaleString()} | ${speedStr} ETA ${etaStr} | Thumbs ${postersOk.toLocaleString()}/${totalWithPoster.toLocaleString()} | Tier3 ${foundry.tier3.toLocaleString()} | RW ${rwRunning}/${workers.length} (${rwCursorTotal.toLocaleString()})`;
 
+    let rwRatePerMin = prevSample?.lastRwRate || 0;
+    let heavyRatePerMin = prevSample?.lastHeavyRate || 0;
+    if (prevSample && now > prevSample.ts + 10000) {
+        const deltaMins = (now - prevSample.ts) / 60000;
+        if (deltaMins > 0) {
+            const deltaRw = rwCursorTotal - (prevSample.rwCursorTotal || 0);
+            if (deltaRw >= 0) rwRatePerMin = deltaRw / deltaMins;
+            const deltaHeavy = (heavyDone + heavyFailed) - (prevSample.heavyHandled || 0);
+            if (deltaHeavy >= 0) heavyRatePerMin = deltaHeavy / deltaMins;
+        }
+    }
+
+    const freeE = getFreeGB("E");
+    const freeC = getFreeGB("C");
+
+    // 1) RAILWAY_PROGRESS.txt
+    const rwOkTotal = workers.reduce((s, w) => s + (w.ok ? (w.dlOk || 0) : 0), 0);
+    const rwFailTotal = workers.reduce((s, w) => s + (w.ok ? (w.dlFail || 0) : 0), 0);
+    const rwMBTotal = workers.reduce((s, w) => s + (w.ok ? (w.dlMB || 0) : 0), 0);
+    const pctRw = rwJobsTotal ? (rwCursorTotal / rwJobsTotal) * 100 : 0;
+    const rwLines = [
+        `KHOTOTI V8 — RAILWAY SWARM PROGRESS  [${new Date().toLocaleTimeString()}]`,
+        `============================================================================`,
+        `Overall Swarm  : ${renderBar(pctRw, 28)} (${rwCursorTotal.toLocaleString()}/${rwJobsTotal.toLocaleString()})`,
+        `Stats          : ok=${rwOkTotal.toLocaleString()} | fail=${rwFailTotal.toLocaleString()} | buffered=${rwBuffered} | dl=${rwMBTotal.toFixed(1)} MB | speed=${rwRatePerMin ? Math.round(rwRatePerMin) + "/m" : "..."} | ETA ${fmtEta(rwRemTotal, rwRatePerMin)}`,
+        `Saved on Disk  : E:\\ fontshub=${fhDiskFiles.toLocaleString()} archives | C:\\ ${woff2Files.toLocaleString()} .woff2 | T3 Foundries=${foundry.tier3.toLocaleString()}`,
+        ``,
+        `Workers (${rwRunning}/${workers.length} active):`,
+    ];
+    for (const w of workers) {
+        if (!w.ok) {
+            rwLines.push(`  ${w.workerId}: UNREACHABLE (${w.err})`);
+            continue;
+        }
+        const pctW = w.totalJobs ? (w.cursor / w.totalJobs) * 100 : 0;
+        rwLines.push(
+            `  ${w.workerId.padEnd(11)} [${(w.outboundIp || "?").padEnd(15)}] ${renderBar(pctW, 20)} ${String(w.cursor).padStart(4)}/${w.totalJobs} | ok=${w.dlOk} fail=${w.dlFail} | ${w.dlMB}MB | q=${w.readyCount}(${w.readyMB}MB) lim=${w.currentLimit}`
+        );
+    }
+
+    // 2) LOCAL_HEAVY_PROGRESS.txt
+    const heavyHandled = heavyDone + heavyFailed;
+    const heavyRem = Math.max(0, heavyTotal - heavyHandled);
+    const pctHeavyCount = heavyTotal ? (heavyHandled / heavyTotal) * 100 : 100;
+    const pctHeavySize = heavyTotalBytes ? (heavyDoneBytes / heavyTotalBytes) * 100 : 100;
+    const localLines = [
+        `KHOTOTI V8 — LOCAL PC HEAVY FILES (>25 MB VK PACKS)  [${new Date().toLocaleTimeString()}]`,
+        `============================================================================`,
+        `Packs (>25 MB) : ${renderBar(pctHeavyCount, 28)} (${heavyHandled}/${heavyTotal}) | ok=${heavyDone} fail=${heavyFailed} rem=${heavyRem}`,
+        `Data Volume    : ${renderBar(pctHeavySize, 28)} (${(heavyDoneBytes / 1073741824).toFixed(2)}/${(heavyTotalBytes / 1073741824).toFixed(2)} GB)`,
+        `Throughput     : ${heavyRatePerMin ? heavyRatePerMin.toFixed(1) + " packs/m" : "..."} | ETA ${fmtEta(heavyRem, heavyRatePerMin)} | Free Space: E=${freeE}GB C=${freeC}GB`,
+        `Foundry Enrich : insp=${foundry.inspected.toLocaleString()} | Tier3=${foundry.tier3.toLocaleString()} | Tier2=${foundry.tier2.toLocaleString()} | FIU=${foundry.fiu.toLocaleString()} | Behance=${foundry.behance.toLocaleString()}`,
+        ``,
+        `Currently Downloading (${activeParts.length} active streams):`,
+        ...(activeParts.length
+            ? activeParts.map((p) => `  - ${p.name} (target: ${p.targetMB} MB)`)
+            : [`  (none currently writing .part — waiting for next batch or finished)`]),
+    ];
+
     const lines = [];
     lines.push(`KHOTOTI V8 LIVE MONITOR  [${new Date().toLocaleTimeString()}]  (updates in-place)`);
     lines.push(`Archives+WOFF2 : ${bar} (${totalProcessed.toLocaleString()}/${totalArchiveFonts.toLocaleString()}) | ok=${pvDoneOk.toLocaleString()} fail=${pvDlFail.toLocaleString()} buf=${rwBuffered} | ${speedStr} | ETA ${etaStr}`);
     lines.push(`Thumbnails WebP: ${renderBar(pctThumbs, 26)} (${postersOk.toLocaleString()}/${totalWithPoster.toLocaleString()} posters, ${webpFiles.toLocaleString()} .webp)`);
     lines.push(`Foundry Tiering: ${renderBar(((foundry.tier3 + foundry.tier2) / Math.max(1, cat.length)) * 100, 26)} (insp=${foundry.inspected.toLocaleString()} | T3=${foundry.tier3.toLocaleString()} | T2=${foundry.tier2.toLocaleString()} | FIU=${foundry.fiu.toLocaleString()} | Be=${foundry.behance.toLocaleString()})`);
-    lines.push(`Disk Assets    : E:\\ vk=${vkDiskFiles.toLocaleString()} df=${dfDiskFiles.toLocaleString()} | C:\\ ${woff2Files.toLocaleString()} .woff2 | Free: E=${getFreeGB("E")}GB C=${getFreeGB("C")}GB`);
+    lines.push(`Disk Assets    : E:\\ vk=${vkDiskFiles.toLocaleString()} fh=${fhDiskFiles.toLocaleString()} df=${dfDiskFiles.toLocaleString()} | C:\\ ${woff2Files.toLocaleString()} .woff2 | Free: E=${freeE}GB C=${freeC}GB`);
     for (const w of workers) {
         if (!w.ok) {
             lines.push(`  ${w.workerId}: UNREACHABLE (${w.err})`);
@@ -188,11 +287,9 @@ async function snapshotOnce(prevSample, renderOpts = {}) {
     }
 
     const panel = lines.join("\n");
-    try {
-        const tmp = path.join(SNAPSHOT_DIR, "LIVE_STATUS.txt.tmp");
-        fs.writeFileSync(tmp, panel + "\n");
-        fs.renameSync(tmp, path.join(SNAPSHOT_DIR, "LIVE_STATUS.txt"));
-    } catch {}
+    try { fs.writeFileSync(path.join(SNAPSHOT_DIR, "RAILWAY_PROGRESS.txt"), rwLines.join("\n") + "\n"); } catch {}
+    try { fs.writeFileSync(path.join(SNAPSHOT_DIR, "LOCAL_HEAVY_PROGRESS.txt"), localLines.join("\n") + "\n"); } catch {}
+    try { fs.writeFileSync(path.join(SNAPSHOT_DIR, "LIVE_STATUS.txt"), panel + "\n"); } catch {}
 
     if (renderOpts.oneLine) {
         if (renderOpts.watch && process.stdout.isTTY) {
@@ -215,8 +312,12 @@ async function snapshotOnce(prevSample, renderOpts = {}) {
     return {
         ts: now,
         totalProcessed,
+        rwCursorTotal,
+        heavyHandled,
         lastRate: ratePerMin,
-        allDone: rwRunning === 0 && rwRemTotal === 0 && rwBuffered === 0 && totalProcessed >= totalArchiveFonts,
+        lastRwRate: rwRatePerMin,
+        lastHeavyRate: heavyRatePerMin,
+        allDone: rwRunning === 0 && rwRemTotal === 0 && rwBuffered === 0 && heavyRem === 0,
     };
 }
 
@@ -235,7 +336,7 @@ async function main() {
     while (true) {
         try {
             const cur = await snapshotOnce(prev, { watch, oneLine, tick: tick++ });
-            if (!prev || cur.totalProcessed > prev.totalProcessed) {
+            if (!prev || cur.totalProcessed > prev.totalProcessed || cur.rwCursorTotal > prev.rwCursorTotal || cur.heavyHandled > prev.heavyHandled) {
                 prev = prev || cur;
                 if (cur.ts - prev.ts > 60000) prev = cur; // rolling 1-min window
             }
