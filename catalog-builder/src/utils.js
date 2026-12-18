@@ -160,6 +160,17 @@ async function runWithConcurrency(items, concurrency, worker) {
     await Promise.all(workers);
 }
 
+function shardBucket(key, total) {
+    if (!total || total <= 1) return 0;
+    let h = 2166136261;
+    const s = String(key || "");
+    for (let i = 0; i < s.length; i++) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0) % total;
+}
+
 module.exports = {
     USER_AGENT,
     BLOCKED_SHA1S,
@@ -171,6 +182,7 @@ module.exports = {
     slugifyFamilyKey,
     normalizeFamilyDisplayName,
     normalizeCanonicalKey,
+    shardBucket,
     isBlockedPromoUrl,
     isSecurityBlockHtml,
     fetchJsonSafe,

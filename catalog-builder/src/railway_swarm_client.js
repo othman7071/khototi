@@ -1,7 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const zlib = require("zlib");
-const { ensureDir, writeFileAtomic } = require("./utils");
+const { ensureDir, writeFileAtomic, shardBucket } = require("./utils");
 const { loadMasterFoundryCatalog, resolveFoundryAndCatalogMeta } = require("./foundryResolver");
 const {
     VEND_ID_MAP,
@@ -208,20 +208,23 @@ async function main() {
         process.exit(1);
     }
 
-    // 2. Build & shard remaining VK queue
+    // 2. Build & shard remaining VK queue deterministically by canonicalId across Railway workers (+ optional local reserve)
     const { fontsById, jobs } = buildPendingVkJobs(args.includeFailed1);
-    const railwayJobs = args.localReserveMod > 1
-        ? jobs.filter((_, i) => i % args.localReserveMod !== args.localReserveMod - 1)
-        : jobs;
-    console.log(`[swarm] Total pending VK jobs: ${jobs.length.toLocaleString()} -> assigning ${railwayJobs.length.toLocaleString()} across ${healthyWorkers.length} Railway workers`);
-
+    const totalWays = args.localReserveMod > 1 ? healthyWorkers.length + 1 : healthyWorkers.length;
     const shards = Array.from({ length: healthyWorkers.length }, () => []);
-    railwayJobs.forEach((j, i) => shards[i % healthyWorkers.length].push({
-        canonicalId: j.canonicalId,
-        url: j.url,
-        bytes: j.bytes,
-        ext: j.ext,
-    }));
+    for (const j of jobs) {
+        const b = shardBucket(j.canonicalId, totalWays);
+        if (b < healthyWorkers.length) {
+            shards[b].push({
+                canonicalId: j.canonicalId,
+                url: j.url,
+                bytes: j.bytes,
+                ext: j.ext,
+            });
+        }
+    }
+    const assignedTotal = shards.reduce((acc, s) => acc + s.length, 0);
+    console.log(`[swarm] Total pending VK jobs: ${jobs.length.toLocaleString()} -> assigning ${assignedTotal.toLocaleString()} across ${healthyWorkers.length} Railway workers (totalWays=${totalWays})`);
 
     await Promise.all(healthyWorkers.map(async (w, idx) => {
         const chunk = shards[idx];

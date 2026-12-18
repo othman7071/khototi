@@ -22,7 +22,7 @@ const { promisify } = require("util");
 const path7za = require("7zip-bin").path7za;
 const FULL_7Z = "C:\\Program Files\\7-Zip\\7z.exe";
 const EXTRACTOR_BIN = fs.existsSync(FULL_7Z) ? FULL_7Z : path7za;
-const { ensureDir, writeFileAtomic } = require("./utils");
+const { ensureDir, writeFileAtomic, shardBucket } = require("./utils");
 const { runAllAdapters } = require("./adapters");
 const { deduplicateToCanonical } = require("./dedup");
 const { buildPopularityAndPacks } = require("./popularity");
@@ -346,7 +346,10 @@ async function main() {
                 a.bytes - b.bytes
         );
     }
-    const shardedTasks = opts.shardTotal > 1 ? tasks.filter((_, i) => i % opts.shardTotal === opts.shardIndex) : tasks;
+    const shardedTasks =
+        opts.shardTotal > 1
+            ? tasks.filter((t) => shardBucket(t.fam.canonicalId, opts.shardTotal) === opts.shardIndex)
+            : tasks;
     const workList = opts.limit > 0 ? shardedTasks.slice(0, opts.limit) : shardedTasks;
     if (!opts.onlyThumbs) {
         const readyOnDisk = workList.filter((t) => t.onDisk).length;
