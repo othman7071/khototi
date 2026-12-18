@@ -51,22 +51,31 @@ async function loadImageBufferFromCandidate(candidate) {
             const res = await fetch(candidate, {
                 headers: { "User-Agent": USER_AGENT },
                 redirect: "follow",
-                signal: AbortSignal.timeout(12000),
+                signal: AbortSignal.timeout(18000),
             });
             if (res.ok) {
                 const ct = res.headers.get("content-type") || "";
                 // Accept image/* as well as application/octet-stream (used by FontsHub .jfif files); reject HTML/JSON
                 if (ct && !/image\/|octet-stream/i.test(ct)) {
-                    return { blockedOrRateLimited: false, buf: null };
+                    return { transient: false, buf: null };
                 }
                 const buf = Buffer.from(await res.arrayBuffer());
-                if (buf.length >= 256) return { blockedOrRateLimited: false, buf };
-                return { blockedOrRateLimited: false, buf: null };
+                if (buf.length >= 256) return { transient: false, buf };
+                return { transient: false, buf: null };
             }
-            if (res.status < 500 && res.status !== 429) {
-                return { blockedOrRateLimited: res.status === 403, buf: null };
+            if (res.status === 404 || res.status === 410) {
+                return { transient: false, buf: null };
             }
-        } catch {}
+            if (res.status < 500 && res.status !== 429 && res.status !== 403) {
+                return { transient: false, buf: null };
+            }
+            return { transient: true, buf: null };
+        } catch {
+            // Transient timeout or socket reset: do NOT permanently blacklist
+            if (!/dafontfile\.org/i.test(candidate)) {
+                return { transient: true, buf: null };
+            }
+        }
 
         // Fallback via Schannel curl.exe for Cloudflare TLS-sensitive hosts (e.g., dafontfile.org)
         if (/dafontfile\.org/i.test(candidate)) {
@@ -77,11 +86,11 @@ async function loadImageBufferFromCandidate(candidate) {
                     { encoding: "buffer", maxBuffer: 15 * 1024 * 1024 }
                 );
                 if (stdout && stdout.length >= 256 && !/^</.test(stdout.slice(0, 10).toString("utf8").trim())) {
-                    return { blockedOrRateLimited: false, buf: stdout };
+                    return { transient: false, buf: stdout };
                 }
             } catch {}
         }
-        return { blockedOrRateLimited: false, buf: null };
+        return { transient: true, buf: null };
     }
     if (fs.existsSync(candidate)) {
         const buf = fs.readFileSync(candidate);
@@ -116,10 +125,15 @@ async function processThumbnails({
         skippedCap: 0,
     };
 
-    // Prioritize high-popularity fonts first when a cap (--thumbs-limit) is used
+    // Prioritize fast CDNs (VK, Psdly, DafontFile, local) before throttled FontsHub URLs
+    const isSlowFontsHubOnly = (f) => f.posterCandidates.every((u) => /fontshub\.pro/i.test(String(u)));
     const workQueue = [...canonicalFonts]
         .filter((f) => Array.isArray(f.posterCandidates) && f.posterCandidates.length > 0)
-        .sort((a, b) => (b.popularity?.score || 0) - (a.popularity?.score || 0));
+        .sort((a, b) => {
+            const slowDiff = Number(isSlowFontsHubOnly(a)) - Number(isSlowFontsHubOnly(b));
+            if (slowDiff !== 0) return slowDiff;
+            return (b.popularity?.score || 0) - (a.popularity?.score || 0);
+        });
 
     let fetchedCount = 0;
 
@@ -149,7 +163,7 @@ async function processThumbnails({
         stats.skippedCap = remaining.length - thumbsLimit;
     }
 
-    await runWithConcurrency(targets, 8, async (fam) => {
+    await runWithConcurrency(targets, 12, async (fam) => {
         for (const cand of fam.posterCandidates) {
             const existing = builderState.posters[cand];
             if (existing && (existing.status === "blocked" || existing.status === "failed")) {
@@ -157,7 +171,7 @@ async function processThumbnails({
             }
             const loaded = await loadImageBufferFromCandidate(cand);
             if (!loaded || !loaded.buf) {
-                if (!loaded?.blockedOrRateLimited) {
+                if (loaded && !loaded.transient) {
                     builderState.posters[cand] = { status: "failed" };
                 }
                 stats.failed++;
