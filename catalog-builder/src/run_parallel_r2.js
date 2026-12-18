@@ -73,11 +73,12 @@ async function main() {
     }
 
     const t0 = Date.now();
-    console.log("[orchestrator] Launching 4 parallel host-isolated worker processes:");
-    console.log("  1) vk_archives    : --sources=vk_topic --dl-conc=6 --proc-conc=4 --skip-thumbs");
+    console.log("[orchestrator] Wave 1 (Dedicated VK archives + non-VK workers):");
+    console.log("  1) vk_archives    : --sources=vk_topic --dl-conc=14 --proc-conc=6 --skip-thumbs (AIMD + pre-resolver)");
     console.log("  2) df_archives    : --sources=dafontfile --dl-conc=4 --proc-conc=2 --skip-thumbs");
-    console.log("  3) thumbs_nonvk   : --only-thumbs --thumb-hosts=nonvk --thumb-conc=10");
-    console.log("  4) thumbs_vk      : --only-thumbs --thumb-hosts=vk --thumb-conc=3");
+    console.log("  3) thumbs_nonvk   : --only-thumbs --thumb-hosts=nonvk --thumb-conc=16");
+    console.log("[orchestrator] Wave 2 (after vk_archives completes):");
+    console.log("  4) thumbs_vk      : --only-thumbs --thumb-hosts=vk --thumb-conc=8");
 
     const mergeTimer = setInterval(() => {
         try {
@@ -88,11 +89,11 @@ async function main() {
         } catch {}
     }, 120000);
 
-    const workers = [
+    const wave1 = [
         spawnWorker("vk_archives", [
             "--sources=vk_topic",
-            "--dl-conc=6",
-            "--proc-conc=4",
+            "--dl-conc=14",
+            "--proc-conc=6",
             "--skip-thumbs",
             `--state-file=${path.join(SHARDS_DIR, "vk_archives.json")}`,
         ]),
@@ -106,18 +107,21 @@ async function main() {
         spawnWorker("thumbs_nonvk", [
             "--only-thumbs",
             "--thumb-hosts=nonvk",
-            "--thumb-conc=10",
+            "--thumb-conc=16",
             `--state-file=${path.join(SHARDS_DIR, "thumbs_nonvk.json")}`,
-        ]),
-        spawnWorker("thumbs_vk", [
-            "--only-thumbs",
-            "--thumb-hosts=vk",
-            "--thumb-conc=3",
-            `--state-file=${path.join(SHARDS_DIR, "thumbs_vk.json")}`,
         ]),
     ];
 
-    const results = await Promise.all(workers);
+    const wave1Results = await Promise.all(wave1);
+    console.log("[orchestrator] Wave 1 complete -> starting Wave 2 (thumbs_vk):", wave1Results);
+
+    const wave2Result = await spawnWorker("thumbs_vk", [
+        "--only-thumbs",
+        "--thumb-hosts=vk",
+        "--thumb-conc=8",
+        `--state-file=${path.join(SHARDS_DIR, "thumbs_vk.json")}`,
+    ]);
+    const results = [...wave1Results, wave2Result];
     clearInterval(mergeTimer);
 
     console.log("[orchestrator] All workers finished:", results);

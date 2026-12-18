@@ -63,26 +63,72 @@ function parseArgs(argv) {
     return args;
 }
 
-async function downloadArchiveToDisk(url, destPath, source) {
+function computeTimeoutMs(fileBytes) {
+    const mb = Number(fileBytes || 0) / 1048576;
+    if (mb > 100) return 180000;
+    if (mb > 25) return 60000;
+    if (mb > 5) return 28000;
+    return 12000;
+}
+
+async function resolveVkCdnUrl(url) {
+    const res = await fetch(url, {
+        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
+        redirect: "manual",
+        signal: AbortSignal.timeout(7000),
+    });
+    if (res.status >= 300 && res.status < 400) {
+        const loc = res.headers.get("location");
+        if (loc) return loc.startsWith("http") ? loc : new URL(loc, url).href;
+    }
+    const ct = res.headers.get("content-type") || "";
+    if (res.status === 200 && /text\/html/i.test(ct)) {
+        const err = new Error("VK doc deleted/HTML");
+        err.permanent = true;
+        throw err;
+    }
+    if (res.status === 404 || res.status === 410) {
+        const err = new Error(`HTTP ${res.status}`);
+        err.status = res.status;
+        err.permanent = true;
+        throw err;
+    }
+    if (!res.ok) {
+        const err = new Error(`Redirect HTTP ${res.status}`);
+        err.status = res.status;
+        throw err;
+    }
+    return url;
+}
+
+async function downloadArchiveToDisk(url, destPath, source, opts = {}) {
     ensureDir(path.dirname(destPath));
     const tmp = `${destPath}.part`;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    const timeoutMs = computeTimeoutMs(opts.fileBytes);
+    const maxAttempts = source === "vk_topic" ? 3 : 2;
+    let targetUrl = opts.preResolvedUrl || url;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
         try {
             if (source === "dafontfile") {
                 await execFileAsync(
                     "curl.exe",
-                    ["-sSL", "-f", "-m", "30", "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "-o", tmp, url],
+                    ["-sSL", "-f", "-m", "30", "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)", "-o", tmp, targetUrl],
                     { maxBuffer: 5 * 1024 * 1024 }
                 );
             } else {
-                const res = await fetch(url, {
+                if (source === "vk_topic" && !opts.preResolvedUrl && targetUrl.includes("vk.com/")) {
+                    targetUrl = await resolveVkCdnUrl(targetUrl);
+                }
+                const res = await fetch(targetUrl, {
                     headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
                     redirect: "follow",
-                    signal: AbortSignal.timeout(16000),
+                    signal: AbortSignal.timeout(timeoutMs),
                 });
                 if (!res.ok) {
                     const err = new Error(`HTTP ${res.status}`);
                     err.status = res.status;
+                    if (res.status === 404 || res.status === 410) err.permanent = true;
                     throw err;
                 }
                 const ct = res.headers.get("content-type") || "";
@@ -97,15 +143,23 @@ async function downloadArchiveToDisk(url, destPath, source) {
             const st = fs.statSync(tmp);
             if (st.size < 256) {
                 try { fs.unlinkSync(tmp); } catch {}
-                throw new Error("Corrupt small file");
+                const err = new Error("Corrupt small file");
+                err.permanent = true;
+                throw err;
             }
             fs.renameSync(tmp, destPath);
             return st.size;
         } catch (err) {
             try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
-            if (err.status === 404 || err.status === 410 || err.permanent) throw err;
-            if (attempt === 1) throw err;
-            const backoff = err.status === 429 || err.status === 504 || err.status === 502 ? 2200 : 700;
+            if (err.permanent || err.status === 404 || err.status === 410) throw err;
+            if (err.status === 504 || err.status === 429 || err.name === "TimeoutError") {
+                if (typeof opts.onThrottle === "function") opts.onThrottle(err);
+            }
+            if (attempt + 1 >= maxAttempts) throw err;
+            // Re-resolve vk.com URL cleanly if CDN URL failed mid-flight
+            targetUrl = url;
+            opts.preResolvedUrl = null;
+            const backoff = err.status === 429 || err.status === 504 || err.status === 502 ? 2000 : 500;
             await new Promise((r) => setTimeout(r, backoff));
         }
     }
@@ -261,11 +315,22 @@ async function main() {
             const ext = /\.(zip|rar|7z|otf|ttf|woff2?)$/i.test(rawExt) ? rawExt.toLowerCase() : ".zip";
             const archivePath = path.join(opts.archivesDir, mirror.source, `${fam.canonicalId}${ext}`);
             const onDisk = fs.existsSync(archivePath) && fs.statSync(archivePath).size > 256;
-            const prevDlFail = Number(alreadyPv?.dlFailCount || 0);
-            if (prevDlFail >= 2 && !onDisk) continue;
-            tasks.push({ fam, mirror, archivePath, onDisk, prevDlFail });
+            const prevFail = Number(alreadyPv?.dlFailCount || 0);
+            if (prevFail >= 2 && !onDisk) continue;
+            const bytes = Number(mirror.fileBytes || 0);
+            const sizeBucket = bytes > 100 * 1048576 ? 2 : bytes > 25 * 1048576 ? 1 : 0;
+            const vkCommentId = Number(mirror.vkCommentId || 0);
+            tasks.push({ fam, mirror, archivePath, onDisk, prevDlFail: prevFail, sizeBucket, bytes, vkCommentId });
         }
-        tasks.sort((a, b) => Number(b.onDisk) - Number(a.onDisk) || a.prevDlFail - b.prevDlFail);
+        // Smart ordering: onDisk -> core <=25MB (newest live VK posts first, smaller bytes tie-break) -> 25..100MB -> >100MB
+        tasks.sort(
+            (a, b) =>
+                Number(b.onDisk) - Number(a.onDisk) ||
+                a.prevDlFail - b.prevDlFail ||
+                a.sizeBucket - b.sizeBucket ||
+                b.vkCommentId - a.vkCommentId ||
+                a.bytes - b.bytes
+        );
     }
     const workList = opts.limit > 0 ? tasks.slice(0, opts.limit) : tasks;
     if (!opts.onlyThumbs) {
@@ -365,17 +430,109 @@ async function main() {
         woff2Created: 0,
     };
 
+    const isVkMode = opts.sources.has("vk_topic");
+    let currentLimit = isVkMode ? Math.min(opts.dlConc, 8) : opts.dlConc;
+    let activeDownloads = 0;
+    let cleanStreak = 0;
+    let throttleUntil = 0;
+    const slotWaiters = [];
+
+    const acquireDlSlot = async () => {
+        while (activeDownloads >= currentLimit || Date.now() < throttleUntil) {
+            if (Date.now() < throttleUntil) {
+                await new Promise((r) => setTimeout(r, Math.max(100, throttleUntil - Date.now())));
+            } else {
+                await new Promise((r) => slotWaiters.push(r));
+            }
+        }
+        activeDownloads++;
+    };
+    const releaseDlSlot = () => {
+        activeDownloads = Math.max(0, activeDownloads - 1);
+        while (activeDownloads < currentLimit && slotWaiters.length > 0) {
+            const w = slotWaiters.shift();
+            if (w) w();
+        }
+    };
+    const reportSuccess = () => {
+        if (!isVkMode) return;
+        cleanStreak++;
+        if (cleanStreak >= 30 && currentLimit < opts.dlConc) {
+            cleanStreak = 0;
+            currentLimit++;
+            console.log(`[aimd] increased concurrency -> ${currentLimit}/${opts.dlConc}`);
+        }
+    };
+    const reportThrottle = () => {
+        if (!isVkMode) return;
+        cleanStreak = 0;
+        const nextLimit = Math.max(4, Math.floor(currentLimit * 0.7));
+        if (nextLimit < currentLimit) {
+            currentLimit = nextLimit;
+            console.log(`[aimd] throttle backoff -> concurrency=${currentLimit}`);
+        }
+        throttleUntil = Math.max(throttleUntil, Date.now() + 1800);
+    };
+
+    // Rolling VK redirect pre-resolver lookahead (separates vk.com/doc 302 lookup from psv4.userapi.com streaming)
+    const preResolvedMap = new Map();
     let dlCursor = 0;
+    let preCursor = 0;
+    const runPreResolver = async () => {
+        if (!isVkMode) return;
+        const lookahead = Math.min(10, Math.max(4, opts.dlConc));
+        await Promise.all(
+            Array.from({ length: lookahead }, async () => {
+                while (true) {
+                    const idx = Math.max(preCursor, dlCursor + 6);
+                    if (idx >= workList.length) break;
+                    preCursor = idx + 1;
+                    const job = workList[idx];
+                    if (job.onDisk || !job.mirror.url.includes("vk.com/")) continue;
+                    while (idx - dlCursor > 40 && dlCursor < workList.length) {
+                        await new Promise((r) => setTimeout(r, 120));
+                    }
+                    try {
+                        const cdnUrl = await resolveVkCdnUrl(job.mirror.url);
+                        preResolvedMap.set(job.fam.canonicalId, { ok: true, url: cdnUrl });
+                    } catch (err) {
+                        if (err.permanent) {
+                            preResolvedMap.set(job.fam.canonicalId, { ok: false, permanent: true, err });
+                        }
+                    }
+                }
+            })
+        );
+    };
+    const preResolverPromise = runPreResolver();
+
     const dlWorkers = Array.from({ length: opts.dlConc }, async () => {
-        while (dlCursor < workList.length) {
-            const { fam, mirror, archivePath, onDisk } = workList[dlCursor++];
+        while (true) {
+            const myIdx = dlCursor++;
+            if (myIdx >= workList.length) break;
+            const { fam, mirror, archivePath, onDisk, bytes } = workList[myIdx];
             try {
                 if (onDisk || (fs.existsSync(archivePath) && fs.statSync(archivePath).size > 256)) {
                     metrics.dlSkippedExisting++;
                 } else {
-                    const bytes = await downloadArchiveToDisk(mirror.url, archivePath, mirror.source);
-                    metrics.dlOk++;
-                    metrics.dlMB += bytes / 1048576;
+                    const pre = preResolvedMap.get(fam.canonicalId);
+                    preResolvedMap.delete(fam.canonicalId);
+                    if (pre && !pre.ok && pre.permanent) {
+                        throw pre.err;
+                    }
+                    await acquireDlSlot();
+                    try {
+                        const dlBytes = await downloadArchiveToDisk(mirror.url, archivePath, mirror.source, {
+                            fileBytes: bytes,
+                            preResolvedUrl: pre?.ok ? pre.url : null,
+                            onThrottle: reportThrottle,
+                        });
+                        reportSuccess();
+                        metrics.dlOk++;
+                        metrics.dlMB += dlBytes / 1048576;
+                    } finally {
+                        releaseDlSlot();
+                    }
                 }
                 pushToProcessQueue({ fam, mirror, archivePath });
             } catch (err) {
@@ -450,6 +607,7 @@ async function main() {
     });
 
     await Promise.all(dlWorkers);
+    await preResolverPromise;
     downloadsFinished = true;
     while (waiters.length > 0) {
         const w = waiters.shift();
