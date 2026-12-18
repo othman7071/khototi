@@ -21,7 +21,9 @@ function parseVkFontPost(comment) {
     const rawText = String(comment.text || "").trim();
     const firstLine = rawText.split(/\r?\n/)[0] || "";
     const foundryMatch = rawText.match(/(?:\(c\)|©|by)\s*([^\n(·|—-]+)/i);
-    const foundry = foundryMatch ? foundryMatch[1].replace(/\s*[-—].*$/, "").trim().slice(0, 48) : "";
+    let foundry = foundryMatch ? foundryMatch[1].replace(/\s*[-—].*$/, "").trim().slice(0, 48) : "";
+    const byMatch = !foundry ? firstLine.match(/\s+by\s+(.+)$/i) : null;
+    if (byMatch) foundry = byMatch[1].replace(/\.$/, "").trim().slice(0, 48);
     const stylesMatch = rawText.match(/(\d+)\s*x\s*(?:OTF|TTF|WOFF)/i);
     const stylesCount = stylesMatch ? Number(stylesMatch[1]) : 1;
 
@@ -30,6 +32,7 @@ function parseVkFontPost(comment) {
         const doc = d.doc;
         let family = firstLine
             .replace(/(?:\(c\)|©|\(o\)).*$/i, "")
+            .replace(/\s+by\s+.+$/i, "")
             .replace(/\s*(?:Font\s+Family|Typeface|Font\s+Set|Font\s+Pair)$/i, "")
             .trim();
         if (!family || family.length < 2) {
@@ -130,7 +133,7 @@ async function fetchVkTopic({ maxPages = 150, direction = "newest" } = {}) {
     let done = 0;
     let consecutiveErrors = 0;
 
-    await runWithConcurrency(batchOffsets, 6, async (off) => {
+    await runWithConcurrency(batchOffsets, 8, async (off) => {
         if (consecutiveErrors >= 12) return;
         for (let attempt = 0; attempt < 2; attempt++) {
             try {

@@ -6,12 +6,16 @@ const { buildFoundryDbPayload } = require("./foundryResolver");
 function loadBuilderState(snapshotDir) {
     const file = path.join(snapshotDir, "builder_state.json");
     if (!fs.existsSync(file)) {
-        return { version: 1, updatedAt: null, posters: {}, pHashToFile: {} };
+        return { version: 1, updatedAt: null, posters: {}, pHashToFile: {}, previews: {} };
     }
     try {
-        return JSON.parse(fs.readFileSync(file, "utf8"));
+        const parsed = JSON.parse(fs.readFileSync(file, "utf8"));
+        if (!parsed.posters) parsed.posters = {};
+        if (!parsed.pHashToFile) parsed.pHashToFile = {};
+        if (!parsed.previews) parsed.previews = {};
+        return parsed;
     } catch {
-        return { version: 1, updatedAt: null, posters: {}, pHashToFile: {} };
+        return { version: 1, updatedAt: null, posters: {}, pHashToFile: {}, previews: {} };
     }
 }
 
@@ -24,37 +28,39 @@ function writeSnapshotArtifacts({
     thumbStats,
 }) {
     ensureDir(snapshotDir);
+    const previewState = builderState?.previews || {};
 
-    // Strip internal temporary fields and link any pre-downloaded archives in vault_snapshots/archives/
-    const archivesDir = path.join(snapshotDir, "archives");
-    let localArchiveCount = 0;
+    // Strip internal temporary fields and attach extracted 3-weight WOFF2 previews + weightManifest[]
     const cleanFonts = canonicalFonts.map((f) => {
-        let localArchive = null;
-        const zipCand = path.join(archivesDir, `${f.canonicalId}.zip`);
-        const rarCand = path.join(archivesDir, `${f.canonicalId}.rar`);
-        if (fs.existsSync(zipCand)) {
-            localArchive = `archives/${f.canonicalId}.zip`;
-            localArchiveCount++;
-        } else if (fs.existsSync(rarCand)) {
-            localArchive = `archives/${f.canonicalId}.rar`;
-            localArchiveCount++;
+        const pv = previewState[f.canonicalId];
+        const scripts = Array.isArray(f.scripts) ? [...f.scripts] : ["Latin"];
+        const languages = Array.isArray(f.languages) ? [...f.languages] : [...scripts];
+        if (pv?.supportsArabic) {
+            if (!scripts.includes("Arabic")) scripts.push("Arabic");
+            if (!languages.includes("Arabic")) languages.push("Arabic");
         }
+        const weightManifest = Array.isArray(pv?.weightManifest) ? pv.weightManifest : null;
+        const regPreview =
+            weightManifest?.find((w) => w.previewWoff2 && /regular/i.test(w.style))?.previewWoff2 ||
+            weightManifest?.find((w) => w.previewWoff2)?.previewWoff2 ||
+            "";
+
         return {
             canonicalId: f.canonicalId,
             family: f.family,
             slug: f.slug,
             foundry: f.foundry || "",
-            scripts: f.scripts,
-            languages: f.languages,
+            scripts,
+            languages,
             categories: f.categories,
             arabicStyles: f.arabicStyles,
-            stylesCount: f.stylesCount,
-            isVariable: f.isVariable,
+            stylesCount: pv?.stylesCount ? Math.max(f.stylesCount, pv.stylesCount) : f.stylesCount,
+            isVariable: Boolean(f.isVariable || pv?.isVariable),
             popularity: f.popularity,
             thumbHash: f.thumbHash || null,
             posterUrlFallback: !f.thumbHash && f.posterCandidates?.[0] ? f.posterCandidates[0] : null,
-            localArchive,
-            previewWoff2: f.previewWoff2 || "",
+            previewWoff2: regPreview || f.previewWoff2 || "",
+            ...(weightManifest ? { weightManifest } : {}),
             mirrors: f.mirrors,
         };
     });
@@ -85,6 +91,9 @@ function writeSnapshotArtifacts({
     const thumbsCount = fs.existsSync(path.join(snapshotDir, "thumbs"))
         ? fs.readdirSync(path.join(snapshotDir, "thumbs")).filter((n) => n.endsWith(".webp")).length
         : 0;
+    const woff2PreviewsCount = fs.existsSync(path.join(snapshotDir, "previews"))
+        ? fs.readdirSync(path.join(snapshotDir, "previews")).filter((n) => n.endsWith(".woff2")).length
+        : 0;
 
     const manifest = {
         schemaVersion: 1,
@@ -96,7 +105,7 @@ function writeSnapshotArtifacts({
             foundries: foundryDb.totalFoundries,
             packs: (popularityAndPacks.packs || []).length,
             webpThumbs: thumbsCount,
-            localArchives: localArchiveCount,
+            woff2Previews: woff2PreviewsCount,
         },
         statsBySource,
         thumbStats,

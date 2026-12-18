@@ -55,7 +55,10 @@ async function collectExternalTier2({ builderDir, probeExternal = false } = {}) 
         if (!item?.family || !item?.url) continue;
         const srcKey = String(item.source || "external_mirror").toLowerCase();
         const meta = sourceMeta[srcKey] || {};
-        const family = cleanTitleFromPost(item.family);
+        let family = cleanTitleFromPost(item.family);
+        if (srcKey === "vk_topic") {
+            family = family.replace(/\s+by\s+[^.]{2,45}\.?$/i, "").trim();
+        }
         if (!family) continue;
 
         const isArabic = /arabic|عرب|كوفي|نسخ|رقعة|ديواني|ثلث/i.test(
@@ -82,6 +85,8 @@ async function collectExternalTier2({ builderDir, probeExternal = false } = {}) 
                 url: item.url,
                 pageUrl: item.pageUrl || item.url,
                 passwordHint: item.passwordHint !== undefined ? item.passwordHint : meta.defaultPasswordHint || null,
+                stylesCount: Number(item.stylesCount || 1),
+                fileBytes: Number(item.fileBytes || 0),
             },
         });
         counts.manifest_entries++;

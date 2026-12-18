@@ -22,9 +22,9 @@ function decodeHtml(str = "") {
 function cleanFamilyName(rawTitle = "") {
     let s = decodeHtml(rawTitle);
     s = s.replace(/\s+(?:free\s+download|font\s+download|font\s+family|typeface|font\s+duo|font\s+bundle)$/i, "").trim();
-    if (s.includes(" - ")) {
-        const left = s.split(" - ")[0].trim();
-        if (left.length >= 2 && left.length <= 45) return left;
+    const parts = s.split(/\s+[-\u2013\u2014]\s+/);
+    if (parts.length > 1 && parts[0].trim().length >= 2 && parts[0].trim().length <= 45) {
+        return parts[0].trim();
     }
     return s;
 }

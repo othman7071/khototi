@@ -87,19 +87,18 @@ async function uploadSnapshotDirToR2(snapshotDir) {
         }
     }
 
-    const uploadArchives = process.env.R2_UPLOAD_ARCHIVES === "1" || process.argv.includes("--with-archives");
-    const archivesDir = path.join(snapshotDir, "archives");
-    if (uploadArchives && fs.existsSync(archivesDir)) {
-        for (const fn of fs.readdirSync(archivesDir)) {
-            if (!/\.(zip|rar)$/i.test(fn)) continue;
+    const previewsDir = path.join(snapshotDir, "previews");
+    if (fs.existsSync(previewsDir)) {
+        for (const fn of fs.readdirSync(previewsDir)) {
+            if (!fn.endsWith(".woff2")) continue;
             await putObjectR2({
                 accountId,
                 accessKeyId,
                 secretAccessKey,
                 bucket,
-                key: `${prefix}/archives/${fn}`,
-                body: fs.readFileSync(path.join(archivesDir, fn)),
-                contentType: fn.endsWith(".rar") ? "application/vnd.rar" : "application/zip",
+                key: `${prefix}/previews/${fn}`,
+                body: fs.readFileSync(path.join(previewsDir, fn)),
+                contentType: "font/woff2",
             });
         }
     }

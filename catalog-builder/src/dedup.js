@@ -40,6 +40,28 @@ function chooseBetterFamilyName(existing, candidate) {
 
 function mergeMirror(mirrors, newMirror) {
     if (!newMirror || !newMirror.url) return;
+    if (newMirror.source === "vk_topic") {
+        const existingIdx = mirrors.findIndex((m) => m.source === "vk_topic");
+        if (existingIdx !== -1) {
+            const cur = mirrors[existingIdx];
+            const curScore = (Number(cur.stylesCount || 1) * 1000) + Math.min(999, Number(cur.fileBytes || 0) / 10000);
+            const newScore = (Number(newMirror.stylesCount || 1) * 1000) + Math.min(999, Number(newMirror.fileBytes || 0) / 10000);
+            if (newScore > curScore) {
+                mirrors[existingIdx] = {
+                    source: newMirror.source,
+                    label: newMirror.label || newMirror.source,
+                    priority: Number(newMirror.priority || 2),
+                    downloadType: newMirror.downloadType || "direct_archive",
+                    url: newMirror.url,
+                    pageUrl: newMirror.pageUrl || newMirror.url,
+                    passwordHint: newMirror.passwordHint || null,
+                    stylesCount: Number(newMirror.stylesCount || 1),
+                    fileBytes: Number(newMirror.fileBytes || 0),
+                };
+            }
+            return;
+        }
+    }
     const key = `${newMirror.source}::${newMirror.url}`;
     if (!mirrors.some((m) => `${m.source}::${m.url}` === key)) {
         mirrors.push({
@@ -50,6 +72,8 @@ function mergeMirror(mirrors, newMirror) {
             url: newMirror.url,
             pageUrl: newMirror.pageUrl || newMirror.url,
             passwordHint: newMirror.passwordHint || null,
+            ...(newMirror.stylesCount ? { stylesCount: Number(newMirror.stylesCount) } : {}),
+            ...(newMirror.fileBytes ? { fileBytes: Number(newMirror.fileBytes) } : {}),
         });
     }
 }
