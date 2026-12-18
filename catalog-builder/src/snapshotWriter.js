@@ -1,7 +1,8 @@
 const fs = require("fs");
 const path = require("path");
 const { ensureDir, writeFileAtomic, writeJsonGzAtomic } = require("./utils");
-const { buildFoundryDbPayload } = require("./foundryResolver");
+const { buildFoundryDbPayload, mergeFoundryEnrichment } = require("./foundryResolver");
+const { isGarbageFoundry } = require("./verified_foundries");
 
 function loadBuilderState(snapshotDir) {
     const file = path.join(snapshotDir, "builder_state.json");
@@ -29,6 +30,21 @@ function writeSnapshotArtifacts({
 }) {
     ensureDir(snapshotDir);
     const previewState = builderState?.previews || {};
+    const posterState = builderState?.posters || {};
+
+    let enrichedMap = null;
+    try {
+        const ep = path.join(snapshotDir, "foundry_enriched.json");
+        if (fs.existsSync(ep)) enrichedMap = JSON.parse(fs.readFileSync(ep, "utf8"));
+    } catch {}
+    let verifiedIndex = null;
+    try {
+        const vp = path.join(snapshotDir, "verified_foundries_index.json");
+        if (fs.existsSync(vp)) verifiedIndex = JSON.parse(fs.readFileSync(vp, "utf8"));
+    } catch {}
+    if (enrichedMap) {
+        mergeFoundryEnrichment(canonicalFonts, enrichedMap, verifiedIndex);
+    }
 
     // Strip internal temporary fields and attach extracted 3-weight WOFF2 previews + weightManifest[]
     const cleanFonts = canonicalFonts.map((f) => {
@@ -45,11 +61,37 @@ function writeSnapshotArtifacts({
             weightManifest?.find((w) => w.previewWoff2)?.previewWoff2 ||
             "";
 
+        let resolvedThumbHash = f.thumbHash || null;
+        if (!resolvedThumbHash) {
+            const cands = [
+                ...(Array.isArray(f.posterCandidates) ? f.posterCandidates : []),
+                f.posterUrlFallback,
+                ...((f.mirrors || []).map((m) => m.posterUrl).filter(Boolean)),
+            ].filter(Boolean);
+            for (const c of cands) {
+                const pRec = posterState[c];
+                if (pRec && pRec.status === "ok" && pRec.hash) {
+                    resolvedThumbHash = pRec.hash;
+                    break;
+                }
+            }
+        }
+
+        const cleanFoundry = isGarbageFoundry(f.foundry) ? "" : String(f.foundry || "").trim();
+
         return {
             canonicalId: f.canonicalId,
             family: f.family,
             slug: f.slug,
-            foundry: f.foundry || "",
+            foundry: cleanFoundry,
+            foundryTier: Number(f.foundryTier || (f.verifiedFoundry ? 3 : cleanFoundry ? 2 : 0)),
+            verifiedFoundry: Boolean(f.verifiedFoundry),
+            ...(f.foundrySource ? { foundrySource: f.foundrySource } : {}),
+            ...(f.designer ? { designer: f.designer } : {}),
+            ...(f.foundryUrl ? { foundryUrl: f.foundryUrl } : {}),
+            ...(f.behanceUrl ? { behanceUrl: f.behanceUrl } : {}),
+            ...(f.fontsInUseCount ? { fontsInUseCount: Number(f.fontsInUseCount) } : {}),
+            ...(f.fontsInUseUrl ? { fontsInUseUrl: f.fontsInUseUrl } : {}),
             scripts,
             languages,
             categories: f.categories,
@@ -57,15 +99,19 @@ function writeSnapshotArtifacts({
             stylesCount: pv?.stylesCount ? Math.max(f.stylesCount, pv.stylesCount) : f.stylesCount,
             isVariable: Boolean(f.isVariable || pv?.isVariable),
             popularity: f.popularity,
-            thumbHash: f.thumbHash || null,
-            posterUrlFallback: !f.thumbHash && f.posterCandidates?.[0] ? f.posterCandidates[0] : null,
+            thumbHash: resolvedThumbHash,
+            posterUrlFallback: !resolvedThumbHash && f.posterCandidates?.[0]
+                ? f.posterCandidates[0]
+                : !resolvedThumbHash
+                ? f.posterUrlFallback || null
+                : null,
             previewWoff2: regPreview || f.previewWoff2 || "",
             ...(weightManifest ? { weightManifest } : {}),
             mirrors: f.mirrors,
         };
     });
 
-    const foundryDb = buildFoundryDbPayload(cleanFonts);
+    const foundryDb = buildFoundryDbPayload(cleanFonts, verifiedIndex);
 
     const catalogInfo = writeJsonGzAtomic(path.join(snapshotDir, "catalog_master.json.gz"), {
         version: 1,

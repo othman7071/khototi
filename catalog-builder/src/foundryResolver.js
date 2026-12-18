@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const { slugifyFamilyKey } = require("./utils");
+const { isGarbageFoundry, matchVerifiedFoundry } = require("./verified_foundries");
 
 const PREFIX_FOUNDRY_RULES = [
     [/^itc\b|\bitc$/i, "ITC"],
@@ -170,15 +171,44 @@ function resolveFoundryAndCatalogMeta(familyName, masterCat) {
     return out;
 }
 
-function buildFoundryDbPayload(canonicalFonts = []) {
+function mergeFoundryEnrichment(canonicalFonts = [], enrichedMap = {}, verifiedIndex = null) {
+    for (const f of canonicalFonts) {
+        const rec = enrichedMap[f.canonicalId];
+        if (rec) {
+            f.foundry = rec.foundry && !isGarbageFoundry(rec.foundry) ? rec.foundry : "";
+            f.foundryTier = Number(rec.foundryTier || 0);
+            f.verifiedFoundry = Boolean(rec.verifiedFoundry);
+            if (rec.foundrySource) f.foundrySource = rec.foundrySource;
+            if (rec.designer) f.designer = rec.designer;
+            if (rec.foundryUrl) f.foundryUrl = rec.foundryUrl;
+            if (rec.behanceUrl) f.behanceUrl = rec.behanceUrl;
+            if (rec.fontsInUseCount) f.fontsInUseCount = Number(rec.fontsInUseCount);
+            if (rec.fontsInUseUrl) f.fontsInUseUrl = rec.fontsInUseUrl;
+        } else {
+            if (isGarbageFoundry(f.foundry)) f.foundry = "";
+            const vf = f.foundry ? matchVerifiedFoundry(f.foundry, verifiedIndex) : null;
+            f.foundryTier = vf ? 3 : f.foundry ? 2 : 0;
+            f.verifiedFoundry = Boolean(vf);
+            if (vf && !f.foundryUrl && vf.url) f.foundryUrl = vf.url;
+        }
+    }
+    return canonicalFonts;
+}
+
+function buildFoundryDbPayload(canonicalFonts = [], verifiedIndex = null) {
     const map = new Map();
     for (const f of canonicalFonts) {
         const name = (f.foundry || "").trim();
-        if (!name || /^unknown/i.test(name)) continue;
+        if (!name || isGarbageFoundry(name)) continue;
         if (!map.has(name)) {
+            const vf = matchVerifiedFoundry(name, verifiedIndex);
             map.set(name, {
                 name,
                 slug: slugifyFamilyKey(name),
+                verifiedFoundry: Boolean(f.verifiedFoundry || vf),
+                foundryTier: Math.max(Number(f.foundryTier || 0), vf ? 3 : 2),
+                fontsInUseUses: vf?.uses || 0,
+                url: vf?.url || f.foundryUrl || "",
                 fontCount: 0,
                 arabicCount: 0,
                 topScore: 0,
@@ -186,6 +216,12 @@ function buildFoundryDbPayload(canonicalFonts = []) {
             });
         }
         const entry = map.get(name);
+        if (f.verifiedFoundry) entry.verifiedFoundry = true;
+        if ((f.foundryTier || 0) > entry.foundryTier) entry.foundryTier = Number(f.foundryTier);
+        if (!entry.url && f.foundryUrl) entry.url = f.foundryUrl;
+        if ((f.fontsInUseCount || 0) > entry.fontsInUseUses) {
+            entry.fontsInUseUses = Number(f.fontsInUseCount);
+        }
         entry.fontCount++;
         if ((f.scripts || []).includes("Arabic")) entry.arabicCount++;
         const score = Number(f.popularity?.score || 0);
@@ -194,10 +230,16 @@ function buildFoundryDbPayload(canonicalFonts = []) {
     }
 
     return {
-        version: 1,
+        version: 2,
         generatedAt: new Date().toISOString(),
         totalFoundries: map.size,
-        foundries: Array.from(map.values()).sort((a, b) => b.fontCount - a.fontCount),
+        foundries: Array.from(map.values()).sort(
+            (a, b) =>
+                Number(b.verifiedFoundry) - Number(a.verifiedFoundry) ||
+                b.foundryTier - a.foundryTier ||
+                b.fontsInUseUses - a.fontsInUseUses ||
+                b.fontCount - a.fontCount
+        ),
     };
 }
 
@@ -205,5 +247,6 @@ module.exports = {
     mapSubsetsToLanguages,
     loadMasterFoundryCatalog,
     resolveFoundryAndCatalogMeta,
+    mergeFoundryEnrichment,
     buildFoundryDbPayload,
 };
