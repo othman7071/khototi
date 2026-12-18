@@ -20,6 +20,8 @@ const readline = require("readline");
 const { execFile, spawn } = require("child_process");
 const { promisify } = require("util");
 const path7za = require("7zip-bin").path7za;
+const FULL_7Z = "C:\\Program Files\\7-Zip\\7z.exe";
+const EXTRACTOR_BIN = fs.existsSync(FULL_7Z) ? FULL_7Z : path7za;
 const { ensureDir, writeFileAtomic } = require("./utils");
 const { runAllAdapters } = require("./adapters");
 const { deduplicateToCanonical } = require("./dedup");
@@ -40,6 +42,11 @@ function parseArgs(argv) {
         procConc: 4,
         includeVault: true,
         skipThumbs: argv.includes("--skip-thumbs"),
+        onlyThumbs: argv.includes("--only-thumbs"),
+        thumbHosts: "all",
+        thumbConc: 10,
+        stateFile: null,
+        noSnapshotWrite: argv.includes("--no-snapshot-write"),
     };
     for (const a of argv) {
         if (a.startsWith("--archives-dir=")) args.archivesDir = path.resolve(a.split("=")[1]);
@@ -49,6 +56,9 @@ function parseArgs(argv) {
         else if (a.startsWith("--thumbs-limit=")) args.thumbsLimit = Math.max(0, Number(a.split("=")[1] || 0));
         else if (a.startsWith("--dl-conc=")) args.dlConc = Math.max(1, Number(a.split("=")[1] || 8));
         else if (a.startsWith("--proc-conc=")) args.procConc = Math.max(1, Number(a.split("=")[1] || 4));
+        else if (a.startsWith("--thumb-hosts=")) args.thumbHosts = a.split("=")[1] || "all";
+        else if (a.startsWith("--thumb-conc=")) args.thumbConc = Math.max(1, Number(a.split("=")[1] || 10));
+        else if (a.startsWith("--state-file=")) args.stateFile = path.resolve(a.split("=")[1]);
     }
     return args;
 }
@@ -56,7 +66,7 @@ function parseArgs(argv) {
 async function downloadArchiveToDisk(url, destPath, source) {
     ensureDir(path.dirname(destPath));
     const tmp = `${destPath}.part`;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt < 3; attempt++) {
         try {
             if (source === "dafontfile") {
                 await execFileAsync(
@@ -68,9 +78,13 @@ async function downloadArchiveToDisk(url, destPath, source) {
                 const res = await fetch(url, {
                     headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
                     redirect: "follow",
-                    signal: AbortSignal.timeout(60000),
+                    signal: AbortSignal.timeout(45000),
                 });
-                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                if (!res.ok) {
+                    const err = new Error(`HTTP ${res.status}`);
+                    err.status = res.status;
+                    throw err;
+                }
                 const ct = res.headers.get("content-type") || "";
                 if (/text\/html/i.test(ct)) throw new Error("Received HTML instead of archive");
                 const buf = Buffer.from(await res.arrayBuffer());
@@ -85,8 +99,10 @@ async function downloadArchiveToDisk(url, destPath, source) {
             return st.size;
         } catch (err) {
             try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
-            if (attempt === 1) throw err;
-            await new Promise((r) => setTimeout(r, 900));
+            if (err.status === 404 || err.status === 410) throw err;
+            if (attempt === 2) throw err;
+            const backoff = err.status === 429 || err.status === 504 || err.status === 502 ? 2500 * (attempt + 1) : 900;
+            await new Promise((r) => setTimeout(r, backoff));
         }
     }
 }
@@ -168,7 +184,7 @@ async function unpackAndExtractPreview({ fam, archivePath, passwordHint, archive
         } else {
             const args = ["x", archivePath, `-o${tmpDir}`, "-y"];
             args.push(passwordHint ? `-p${passwordHint}` : "-p");
-            await execFileAsync(path7za, args, { maxBuffer: 5 * 1024 * 1024, timeout: 45000 });
+            await execFileAsync(EXTRACTOR_BIN, args, { maxBuffer: 5 * 1024 * 1024, timeout: 45000 });
         }
         return await pyWorker.runJob(tmpDir, previewsDir, fam.canonicalId);
     } finally {
@@ -196,28 +212,45 @@ async function main() {
     const canonicalFonts = deduplicateToCanonical(rawEntries);
     const popularityAndPacks = buildPopularityAndPacks({ canonicalFonts, signals, builderDir });
     const builderState = loadBuilderState(opts.snapshotDir);
+    const deltaState = { posters: {}, pHashToFile: {}, previews: {} };
+    const trackDeltaMode = Boolean(opts.stateFile);
+
+    // Load prior delta if restarting same shard
+    if (trackDeltaMode && fs.existsSync(opts.stateFile)) {
+        try {
+            const prevDelta = JSON.parse(fs.readFileSync(opts.stateFile, "utf8"));
+            Object.assign(builderState.posters, prevDelta.posters || {});
+            Object.assign(builderState.pHashToFile, prevDelta.pHashToFile || {});
+            Object.assign(builderState.previews, prevDelta.previews || {});
+            Object.assign(deltaState.posters, prevDelta.posters || {});
+            Object.assign(deltaState.pHashToFile, prevDelta.pHashToFile || {});
+            Object.assign(deltaState.previews, prevDelta.previews || {});
+        } catch {}
+    }
 
     console.log(
-        `[pipeline]     Canonical unique fonts: ${canonicalFonts.length.toLocaleString()} (dups merged: ${(
-            rawEntries.length - canonicalFonts.length
-        ).toLocaleString()})`
+        `[pipeline:${Array.from(opts.sources).join("+") || opts.thumbHosts}] Canonical: ${canonicalFonts.length.toLocaleString()}`
     );
 
-    // 2. Build deduplicated download + preview queue (1 per unique canonicalId; skips duplicates within VK & cross-site)
+    // 2. Build deduplicated download + preview queue (unless --only-thumbs)
     const tasks = [];
-    for (const fam of canonicalFonts) {
-        const mirror = (fam.mirrors || []).find(
-            (m) => opts.sources.has(m.source) && m.downloadType === "direct_archive" && m.url
-        );
-        if (!mirror) continue;
-        const alreadyPv = builderState.previews?.[fam.canonicalId];
-        if (alreadyPv && alreadyPv.done) continue;
-        tasks.push({ fam, mirror });
+    if (!opts.onlyThumbs) {
+        for (const fam of canonicalFonts) {
+            const mirror = (fam.mirrors || []).find(
+                (m) => opts.sources.has(m.source) && m.downloadType === "direct_archive" && m.url
+            );
+            if (!mirror) continue;
+            const alreadyPv = builderState.previews?.[fam.canonicalId];
+            if (alreadyPv && alreadyPv.done) continue;
+            tasks.push({ fam, mirror });
+        }
     }
     const workList = opts.limit > 0 ? tasks.slice(0, opts.limit) : tasks;
-    console.log(
-        `[pipeline] 2/3 Streaming downloads & parallel preview processing: ${workList.length.toLocaleString()} unique packs (of ${tasks.length.toLocaleString()} pending) -> ${opts.archivesDir}`
-    );
+    if (!opts.onlyThumbs) {
+        console.log(
+            `[pipeline:${Array.from(opts.sources).join("+")}] Queued ${workList.length.toLocaleString()} unique packs (dl=${opts.dlConc}, proc=${opts.procConc})`
+        );
+    }
 
     let lastThumbLog = 0;
     const stateSaveLock = { busy: false };
@@ -225,33 +258,62 @@ async function main() {
         if (stateSaveLock.busy) return;
         stateSaveLock.busy = true;
         try {
-            builderState.updatedAt = new Date().toISOString();
-            writeFileAtomic(path.join(opts.snapshotDir, "builder_state.json"), JSON.stringify(builderState));
+            if (trackDeltaMode) {
+                deltaState.updatedAt = new Date().toISOString();
+                writeFileAtomic(opts.stateFile, JSON.stringify(deltaState));
+            } else {
+                builderState.updatedAt = new Date().toISOString();
+                writeFileAtomic(path.join(opts.snapshotDir, "builder_state.json"), JSON.stringify(builderState));
+            }
         } finally {
             stateSaveLock.busy = false;
         }
     };
 
-    // Start WebP thumbnail compression concurrently alongside archive downloads + processing!
-    const thumbPromise = processThumbnails({
-        canonicalFonts,
-        thumbsDir,
-        builderState,
-        thumbsLimit: opts.thumbsLimit,
-        skipDownload: opts.skipThumbs,
-        onProgress: (st) => {
-            const done = st.newlyEncoded + st.perceptualDeduped + st.failed;
-            if (done - lastThumbLog >= 500) {
-                lastThumbLog = done;
-                console.log(`[thumbs]       ${done}/${st.totalTargets} (new=${st.newlyEncoded}, dedup=${st.perceptualDeduped}, fail=${st.failed})`);
-                saveStateSafe();
-            }
-        },
-    }).then((st) => {
-        saveStateSafe();
-        console.log("[pipeline]     WebP thumbnails completed:", st);
-        return st;
-    });
+    // Track thumbnail additions cleanly into deltaState when in shard mode
+    const origPosters = builderState.posters;
+    const thumbStateProxy = trackDeltaMode
+        ? {
+              posters: new Proxy(origPosters, {
+                  set(t, prop, val) {
+                      t[prop] = val;
+                      deltaState.posters[prop] = val;
+                      return true;
+                  },
+              }),
+              pHashToFile: new Proxy(builderState.pHashToFile, {
+                  set(t, prop, val) {
+                      t[prop] = val;
+                      deltaState.pHashToFile[prop] = val;
+                      return true;
+                  },
+              }),
+          }
+        : builderState;
+
+    const thumbPromise = opts.skipThumbs
+        ? Promise.resolve({ skipped: true })
+        : processThumbnails({
+              canonicalFonts,
+              thumbsDir,
+              builderState: thumbStateProxy,
+              thumbsLimit: opts.thumbsLimit,
+              skipDownload: opts.skipThumbs,
+              concurrency: opts.thumbConc,
+              hostFilter: opts.thumbHosts,
+              onProgress: (st) => {
+                  const done = st.newlyEncoded + st.perceptualDeduped + st.failed;
+                  if (done - lastThumbLog >= 500) {
+                      lastThumbLog = done;
+                      console.log(`[thumbs:${opts.thumbHosts}] ${done}/${st.totalTargets} (new=${st.newlyEncoded}, dedup=${st.perceptualDeduped}, fail=${st.failed})`);
+                      saveStateSafe();
+                  }
+              },
+          }).then((st) => {
+              saveStateSafe();
+              console.log(`[thumbs:${opts.thumbHosts}] completed:`, st);
+              return st;
+          });
 
     // Producer-Consumer Queue between Download Workers -> Persistent Python Preview Workers
     const processQueue = [];
@@ -322,17 +384,21 @@ async function main() {
                         pyWorker,
                     });
                     if (res && res.ok) {
-                        builderState.previews[fam.canonicalId] = {
+                        const pvRec = {
                             done: true,
                             stylesCount: res.stylesCount,
                             isVariable: res.isVariable,
                             supportsArabic: res.supportsArabic,
                             weightManifest: res.weightManifest,
                         };
+                        builderState.previews[fam.canonicalId] = pvRec;
+                        if (trackDeltaMode) deltaState.previews[fam.canonicalId] = pvRec;
                         metrics.procOk++;
                         metrics.woff2Created += Number(res.previewsGenerated || 0);
                     } else {
-                        builderState.previews[fam.canonicalId] = { done: true, failed: true };
+                        const failRec = { done: true, failed: true };
+                        builderState.previews[fam.canonicalId] = failRec;
+                        if (trackDeltaMode) deltaState.previews[fam.canonicalId] = failRec;
                         metrics.procFailed++;
                     }
                 } catch {
@@ -363,7 +429,14 @@ async function main() {
     }
     await Promise.all(procWorkers);
 
+    saveStateSafe();
     const thumbStats = await thumbPromise;
+
+    if (opts.noSnapshotWrite) {
+        const elapsed = ((Date.now() - t0) / 1000).toFixed(1);
+        console.log(`[worker] DONE in ${elapsed}s`, { metrics, thumbStats });
+        return;
+    }
 
     console.log("[pipeline] 3/3 Writing final R2-ready snapshot artifacts...");
     const manifest = writeSnapshotArtifacts({

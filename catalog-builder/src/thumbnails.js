@@ -110,6 +110,8 @@ async function processThumbnails({
     builderState,
     thumbsLimit = 0,
     skipDownload = false,
+    concurrency = 12,
+    hostFilter = "all",
     onProgress = null,
 } = {}) {
     ensureDir(thumbsDir);
@@ -154,7 +156,15 @@ async function processThumbnails({
             }
         }
         if (!assigned && !skipDownload) {
-            remaining.push(fam);
+            if (hostFilter === "vk") {
+                const hasVk = fam.posterCandidates.some((u) => /userapi\.com|vk\.com|vk\.ru/i.test(String(u)));
+                if (hasVk) remaining.push(fam);
+            } else if (hostFilter === "nonvk") {
+                const hasNonVk = fam.posterCandidates.some((u) => !/userapi\.com|vk\.com|vk\.ru/i.test(String(u)));
+                if (hasNonVk) remaining.push(fam);
+            } else {
+                remaining.push(fam);
+            }
         }
     }
 
@@ -163,8 +173,13 @@ async function processThumbnails({
         stats.skippedCap = remaining.length - thumbsLimit;
     }
 
-    await runWithConcurrency(targets, 12, async (fam) => {
-        for (const cand of fam.posterCandidates) {
+    await runWithConcurrency(targets, Math.max(1, Number(concurrency) || 12), async (fam) => {
+        const candidates = fam.posterCandidates.filter((u) => {
+            if (hostFilter === "vk") return /userapi\.com|vk\.com|vk\.ru/i.test(String(u));
+            if (hostFilter === "nonvk") return !/userapi\.com|vk\.com|vk\.ru/i.test(String(u));
+            return true;
+        });
+        for (const cand of candidates) {
             const existing = builderState.posters[cand];
             if (existing && (existing.status === "blocked" || existing.status === "failed")) {
                 continue;
