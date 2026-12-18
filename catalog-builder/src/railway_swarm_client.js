@@ -18,11 +18,14 @@ const SHARDS_DIR = path.join(SNAPSHOT_DIR, "_shards");
 const PREVIEWS_DIR = path.join(SNAPSHOT_DIR, "previews");
 const ARCHIVES_ROOT = process.env.KHOTOTI_ARCHIVES_DIR || "E:\\Othman\\khototi_archives";
 const VK_ARCHIVES_DIR = path.join(ARCHIVES_ROOT, "vk_topic");
+const DF_ARCHIVES_DIR = path.join(ARCHIVES_ROOT, "dafontfile");
+const FH_ARCHIVES_DIR = path.join(ARCHIVES_ROOT, "fontshub");
 const TOKEN_PATH = path.join(SNAPSHOT_DIR, ".railway_swarm_token");
 
 function parseArgs(argv) {
     const args = {
         workers: [],
+        source: "vk_topic", // "vk_topic" or "fontshub"
         localReserveMod: 0, // if >0, skip i % localReserveMod === (localReserveMod - 1) for local PC
         includeFailed1: true,
         pollMs: 3000,
@@ -32,6 +35,8 @@ function parseArgs(argv) {
     for (const a of argv) {
         if (a.startsWith("--workers=")) {
             args.workers = a.slice("--workers=".length).split(",").map((s) => s.trim().replace(/\/+$/, "")).filter(Boolean);
+        } else if (a.startsWith("--source=")) {
+            args.source = a.split("=")[1] || "vk_topic";
         } else if (a.startsWith("--local-reserve=")) {
             args.localReserveMod = Math.max(0, Number(a.split("=")[1] || 0));
         } else if (a.startsWith("--poll-ms=")) {
@@ -61,28 +66,36 @@ function loadCombinedPreviewState() {
     return previews;
 }
 
-function buildPendingVkJobs(includeFailed1 = true) {
+function findArchiveOnDisk(canonicalId) {
+    for (const dir of [VK_ARCHIVES_DIR, DF_ARCHIVES_DIR, FH_ARCHIVES_DIR]) {
+        for (const ext of [".zip", ".rar", ".7z", ".ttf", ".otf"]) {
+            const p = path.join(dir, `${canonicalId}${ext}`);
+            if (fs.existsSync(p) && fs.statSync(p).size > 256) return true;
+        }
+    }
+    return false;
+}
+
+function buildPendingJobs(source = "vk_topic", includeFailed1 = true) {
     const cat = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(SNAPSHOT_DIR, "catalog_master.json.gz"))));
     const fonts = cat.fonts || [];
     const previews = loadCombinedPreviewState();
 
     const jobs = [];
     for (const f of fonts) {
-        const vk = (f.mirrors || []).find((m) => m.source === "vk_topic" && m.downloadType === "direct_archive" && m.url);
-        if (!vk) continue;
+        const m = (f.mirrors || []).find((x) => x.source === source && x.downloadType === "direct_archive" && x.url);
+        if (!m) continue;
         const pv = previews[f.canonicalId];
         if (pv && pv.done) continue;
         const failCount = Number(pv?.dlFailCount || 0);
         if (failCount >= (includeFailed1 ? 2 : 1)) continue;
+        if (findArchiveOnDisk(f.canonicalId)) continue;
 
-        const rawExt = path.extname(vk.url.split("?")[0]) || ".zip";
+        const rawExt = path.extname(m.url.split("?")[0]) || ".zip";
         const ext = /\.(zip|rar|7z|otf|ttf|woff2?)$/i.test(rawExt) ? rawExt.toLowerCase() : ".zip";
-        const archivePath = path.join(VK_ARCHIVES_DIR, `${f.canonicalId}${ext}`);
-        if (fs.existsSync(archivePath) && fs.statSync(archivePath).size > 256) continue;
-
-        const bytes = Number(vk.fileBytes || 0);
+        const bytes = Number(m.fileBytes || 0);
         const sizeBucket = bytes > 100 * 1048576 ? 2 : bytes > 25 * 1048576 ? 1 : 0;
-        const vkCommentId = Number(vk.vkCommentId || 0);
+        const vkCommentId = Number(m.vkCommentId || 0);
         const isArabic = (f.scripts || []).includes("Arabic") ? 1 : 0;
         const styles = Number(f.stylesCount || 1);
         const hasFoundry = f.foundry && !isGarbageFoundry(f.foundry) ? 1 : 0;
@@ -92,7 +105,7 @@ function buildPendingVkJobs(includeFailed1 = true) {
             canonicalId: f.canonicalId,
             family: f.family,
             foundry: f.foundry || "",
-            url: vk.url,
+            url: m.url,
             bytes,
             ext,
             failCount,
@@ -194,9 +207,10 @@ async function main() {
     const token = fs.readFileSync(TOKEN_PATH, "utf8").trim();
     const authHeaders = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
 
+    const targetArchivesDir = args.source === "fontshub" ? FH_ARCHIVES_DIR : VK_ARCHIVES_DIR;
     ensureDir(SHARDS_DIR);
     ensureDir(PREVIEWS_DIR);
-    ensureDir(VK_ARCHIVES_DIR);
+    ensureDir(targetArchivesDir);
 
     // 1. Check initial health & distinct outbound IPs of all Railway workers (keep all configured URLs even if restarting)
     const healthyWorkers = [...args.workers];
@@ -211,8 +225,8 @@ async function main() {
         }
     }
 
-    // 2. Build & shard remaining VK queue (cloud workers handle <=25MB evenly; local PC handles >25MB)
-    const { fontsById, jobs } = buildPendingVkJobs(args.includeFailed1);
+    // 2. Build & shard remaining queue (cloud workers handle <=25MB evenly; local PC handles >25MB)
+    const { fontsById, jobs } = buildPendingJobs(args.source, args.includeFailed1);
     const MAX_CLOUD_BYTES = args.maxCloudMb * 1048576;
     const totalWays = args.rebalance ? healthyWorkers.length : (args.localReserveMod > 1 ? healthyWorkers.length + 1 : healthyWorkers.length);
     const shards = Array.from({ length: healthyWorkers.length }, () => []);
@@ -229,11 +243,11 @@ async function main() {
         }
     });
     const assignedTotal = shards.reduce((acc, s) => acc + s.length, 0);
-    console.log(`[swarm] Total pending VK jobs: ${jobs.length.toLocaleString()} (<=${args.maxCloudMb}MB: ${cloudEligible.length.toLocaleString()}) -> assigning ${assignedTotal.toLocaleString()} evenly across ${healthyWorkers.length} Railway workers`);
+    console.log(`[swarm:${args.source}] Total pending jobs: ${jobs.length.toLocaleString()} (<=${args.maxCloudMb}MB: ${cloudEligible.length.toLocaleString()}) -> assigning ${assignedTotal.toLocaleString()} evenly across ${healthyWorkers.length} Railway workers`);
 
     const masterCat = loadMasterFoundryCatalog();
     const verifiedIndex = await loadOrBuildVerifiedFoundries(path.join(SNAPSHOT_DIR, "verified_foundries_index.json"), masterCat);
-    const railwayShardPath = path.join(SHARDS_DIR, "railway_swarm.json");
+    const railwayShardPath = path.join(SHARDS_DIR, args.source === "fontshub" ? "railway_fontshub.json" : "railway_swarm.json");
     const railwayFoundryPath = path.join(SHARDS_DIR, "railway_foundry.json");
     let shardState = { posters: {}, pHashToFile: {}, previews: {} };
     try {
@@ -252,7 +266,7 @@ async function main() {
             shardJobs = shards[wIdx].filter((j) => !shardState?.previews?.[j.canonicalId]?.done);
         } else {
             shardJobs = [];
-            const { jobs: curJobs } = buildPendingVkJobs(args.includeFailed1);
+            const { jobs: curJobs } = buildPendingJobs(args.source, args.includeFailed1);
             for (const j of curJobs) {
                 if (j.bytes > MAX_CLOUD_BYTES) continue;
                 if (shardBucket(j.canonicalId, totalWays) === wIdx) {
@@ -322,7 +336,9 @@ async function main() {
                     continue;
                 }
 
-                const pack = await fetchJson(`${w}/pull?max=4&maxBytes=2500000`, {
+                const pullMax = args.source === "fontshub" ? 16 : 4;
+                const pullBytes = args.source === "fontshub" ? 8000000 : 2500000;
+                const pack = await fetchJson(`${w}/pull?max=${pullMax}&maxBytes=${pullBytes}`, {
                     headers: authHeaders,
                     timeout: 120000,
                 });
@@ -364,7 +380,7 @@ async function main() {
                         }
                     }
                     if (it.archiveName && it.archiveB64) {
-                        const ap = path.join(VK_ARCHIVES_DIR, safeFile(it.archiveName, ".zip"));
+                        const ap = path.join(targetArchivesDir, safeFile(it.archiveName, ".zip"));
                         fs.writeFileSync(ap + ".part", Buffer.from(it.archiveB64, "base64"));
                         fs.renameSync(ap + ".part", ap);
                         archivesSaved++;

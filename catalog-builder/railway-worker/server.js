@@ -86,7 +86,7 @@ const state = {
     readyItems: [], // completed items waiting to be pulled & ACK'd
     readyBytes: 0,
     inFlightBatches: new Map(),
-    currentLimit: 6,
+    currentLimit: Math.min(MAX_CONC, Number(process.env.INIT_CONC || 8)),
     activeDl: 0,
     cleanStreak: 0,
     throttleUntil: 0,
@@ -223,9 +223,9 @@ async function runThumbLoop() {
 function computeTimeoutMs(bytes) {
     const mb = Number(bytes || 0) / 1048576;
     if (mb > 100) return 180000;
-    if (mb > 25) return 60000;
-    if (mb > 5) return 28000;
-    return 12000;
+    if (mb > 25) return 75000;
+    if (mb > 5) return 55000;
+    return 40000;
 }
 
 async function resolveVkCdnUrl(url) {
@@ -264,7 +264,10 @@ async function downloadOne(job) {
             let targetUrl = job.url;
             if (targetUrl.includes("vk.com/")) targetUrl = await resolveVkCdnUrl(targetUrl);
             const res = await fetch(targetUrl, {
-                headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" },
+                headers: {
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+                    ...(targetUrl.includes("fontshub.pro") ? { Referer: "https://fontshub.pro/" } : {}),
+                },
                 redirect: "follow",
                 signal: AbortSignal.timeout(timeoutMs),
             });
