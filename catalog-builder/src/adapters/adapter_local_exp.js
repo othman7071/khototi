@@ -17,9 +17,9 @@ function mapStylesToCategories(styles = []) {
     return Array.from(cats);
 }
 
-function collectLocalCaches({ includeLocalVault = false } = {}) {
+function collectLocalCaches({ builderDir = "", includeLocalVault = false } = {}) {
     const rawEntries = [];
-    const counts = { fondfont: 0, fontshub: 0, local_vault: 0 };
+    const counts = { fondfont: 0, fontshub: 0, local_vault: 0, local_ingested: 0 };
     const appData = process.env.APPDATA || "";
     const expDbPath =
         process.env.KHOTOTI_EXP_DB ||
@@ -131,6 +131,43 @@ function collectLocalCaches({ includeLocalVault = false } = {}) {
                             : null,
                     });
                     counts.local_vault++;
+                }
+            } catch {}
+        }
+    }
+
+    if (builderDir) {
+        const ingestedPath = path.join(builderDir, "raw_cache", "local_ingested.json");
+        if (fs.existsSync(ingestedPath)) {
+            try {
+                const items = JSON.parse(fs.readFileSync(ingestedPath, "utf8")) || [];
+                for (const it of items) {
+                    if (!it?.family) continue;
+                    rawEntries.push({
+                        family: it.family,
+                        foundry: it.foundry || "",
+                        scripts: it.scripts || ["Latin"],
+                        languages: it.languages || ["Latin"],
+                        categories: it.categories || [],
+                        arabicStyles: it.arabicStyles || [],
+                        stylesCount: Number(it.stylesCount || 1),
+                        isVariable: Boolean(it.isVariable),
+                        posterUrls: (it.posterUrls || []).filter((p) => p && fs.existsSync(p)),
+                        previewWoff2: "",
+                        source: "local_ingested",
+                        mirror: it.localArchive
+                            ? {
+                                  source: "local_archive",
+                                  label: "Local Snapshot Archive",
+                                  priority: 1,
+                                  downloadType: "direct_archive",
+                                  url: it.localArchive,
+                                  pageUrl: it.localArchive,
+                                  passwordHint: null,
+                              }
+                            : null,
+                    });
+                    counts.local_ingested++;
                 }
             } catch {}
         }

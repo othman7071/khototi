@@ -87,6 +87,23 @@ async function uploadSnapshotDirToR2(snapshotDir) {
         }
     }
 
+    const uploadArchives = process.env.R2_UPLOAD_ARCHIVES === "1" || process.argv.includes("--with-archives");
+    const archivesDir = path.join(snapshotDir, "archives");
+    if (uploadArchives && fs.existsSync(archivesDir)) {
+        for (const fn of fs.readdirSync(archivesDir)) {
+            if (!/\.(zip|rar)$/i.test(fn)) continue;
+            await putObjectR2({
+                accountId,
+                accessKeyId,
+                secretAccessKey,
+                bucket,
+                key: `${prefix}/archives/${fn}`,
+                body: fs.readFileSync(path.join(archivesDir, fn)),
+                contentType: fn.endsWith(".rar") ? "application/vnd.rar" : "application/zip",
+            });
+        }
+    }
+
     for (const gzName of ["catalog_master.json.gz", "popularity_and_packs.json.gz", "foundry_db.json.gz"]) {
         const p = path.join(snapshotDir, gzName);
         if (!fs.existsSync(p)) continue;

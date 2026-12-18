@@ -14,7 +14,7 @@ async function runAllAdapters({
 
     const [openRes, localRes, tier2Res] = await Promise.all([
         skipOpenFetch ? Promise.resolve(null) : collectOpenCatalogs(),
-        Promise.resolve(collectLocalCaches({ includeLocalVault })),
+        Promise.resolve(collectLocalCaches({ builderDir, includeLocalVault })),
         collectExternalTier2({ builderDir, probeExternal }),
     ]);
 

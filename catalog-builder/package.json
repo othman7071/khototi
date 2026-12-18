@@ -7,9 +7,15 @@
   "scripts": {
     "build": "node src/cli.js",
     "build:fast": "node src/cli.js --skip-web-scrape --thumbs-limit=250",
+    "ingest": "node src/localIngest.js",
+    "download-fonts": "node src/archiveDownloader.js",
+    "assist": "node src/externalAssist.js",
     "upload:r2": "node src/upload_to_r2.js"
   },
   "dependencies": {
+    "adm-zip": "^0.6.1",
+    "node-unrar-js": "^2.0.2",
+    "opentype.js": "^2.0.2",
     "sharp": "^0.35.6"
   }
 }

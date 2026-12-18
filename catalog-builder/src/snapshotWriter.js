@@ -25,24 +25,39 @@ function writeSnapshotArtifacts({
 }) {
     ensureDir(snapshotDir);
 
-    // Strip internal temporary fields before shipping snapshot JSON
-    const cleanFonts = canonicalFonts.map((f) => ({
-        canonicalId: f.canonicalId,
-        family: f.family,
-        slug: f.slug,
-        foundry: f.foundry || "",
-        scripts: f.scripts,
-        languages: f.languages,
-        categories: f.categories,
-        arabicStyles: f.arabicStyles,
-        stylesCount: f.stylesCount,
-        isVariable: f.isVariable,
-        popularity: f.popularity,
-        thumbHash: f.thumbHash || null,
-        posterUrlFallback: !f.thumbHash && f.posterCandidates?.[0] ? f.posterCandidates[0] : null,
-        previewWoff2: f.previewWoff2 || "",
-        mirrors: f.mirrors,
-    }));
+    // Strip internal temporary fields and link any pre-downloaded archives in vault_snapshots/archives/
+    const archivesDir = path.join(snapshotDir, "archives");
+    let localArchiveCount = 0;
+    const cleanFonts = canonicalFonts.map((f) => {
+        let localArchive = null;
+        const zipCand = path.join(archivesDir, `${f.canonicalId}.zip`);
+        const rarCand = path.join(archivesDir, `${f.canonicalId}.rar`);
+        if (fs.existsSync(zipCand)) {
+            localArchive = `archives/${f.canonicalId}.zip`;
+            localArchiveCount++;
+        } else if (fs.existsSync(rarCand)) {
+            localArchive = `archives/${f.canonicalId}.rar`;
+            localArchiveCount++;
+        }
+        return {
+            canonicalId: f.canonicalId,
+            family: f.family,
+            slug: f.slug,
+            foundry: f.foundry || "",
+            scripts: f.scripts,
+            languages: f.languages,
+            categories: f.categories,
+            arabicStyles: f.arabicStyles,
+            stylesCount: f.stylesCount,
+            isVariable: f.isVariable,
+            popularity: f.popularity,
+            thumbHash: f.thumbHash || null,
+            posterUrlFallback: !f.thumbHash && f.posterCandidates?.[0] ? f.posterCandidates[0] : null,
+            localArchive,
+            previewWoff2: f.previewWoff2 || "",
+            mirrors: f.mirrors,
+        };
+    });
 
     const foundryDb = buildFoundryDbPayload(cleanFonts);
 
@@ -81,6 +96,7 @@ function writeSnapshotArtifacts({
             foundries: foundryDb.totalFoundries,
             packs: (popularityAndPacks.packs || []).length,
             webpThumbs: thumbsCount,
+            localArchives: localArchiveCount,
         },
         statsBySource,
         thumbStats,
