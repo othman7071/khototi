@@ -25,7 +25,7 @@ function parseArgs(argv) {
         workers: [],
         localReserveMod: 0, // if >0, skip i % localReserveMod === (localReserveMod - 1) for local PC
         includeFailed1: true,
-        pollMs: 6000,
+        pollMs: 3000,
     };
     for (const a of argv) {
         if (a.startsWith("--workers=")) {
@@ -194,11 +194,13 @@ async function main() {
 
     // 1. Check health & distinct outbound IPs of all Railway workers
     const healthyWorkers = [];
+    const workerHealthMap = new Map();
     for (const w of args.workers) {
         try {
             const h = await fetchJson(`${w}/health`, { timeout: 15000 });
             console.log(`[swarm] worker healthy: ${w} -> id=${h.workerId}, ip=${h.outboundIp}, curJobs=${h.totalJobs}`);
             healthyWorkers.push(w);
+            workerHealthMap.set(w, h);
         } catch (err) {
             console.error(`[swarm] worker unreachable ${w}: ${err.message}`);
         }
@@ -227,6 +229,11 @@ async function main() {
     console.log(`[swarm] Total pending VK jobs: ${jobs.length.toLocaleString()} -> assigning ${assignedTotal.toLocaleString()} across ${healthyWorkers.length} Railway workers (totalWays=${totalWays})`);
 
     await Promise.all(healthyWorkers.map(async (w, idx) => {
+        const h = workerHealthMap.get(w);
+        if (h && h.totalJobs > 0) {
+            console.log(`[swarm] Worker ${w} already has ${h.totalJobs.toLocaleString()} jobs queued — skipping re-seed.`);
+            return;
+        }
         const chunk = shards[idx];
         // Seed in chunks of 4000 so payloads stay tiny (~400 KB gzip)
         for (let off = 0; off < chunk.length; off += 4000) {
@@ -270,10 +277,10 @@ async function main() {
                 if (h.running || h.remaining > 0 || h.readyCount > 0) anyActive = true;
                 if (h.readyCount <= 0) return;
 
-                while (true) {
-                    const pack = await fetchJson(`${w}/pull?max=40&maxBytes=16000000`, {
+                for (let b = 0; b < 6; b++) {
+                    const pack = await fetchJson(`${w}/pull?max=12&maxBytes=4500000`, {
                         headers: authHeaders,
-                        timeout: 60000,
+                        timeout: 120000,
                     });
                     if (!pack.items || pack.items.length === 0) break;
                     pulledThisTick += pack.items.length;
