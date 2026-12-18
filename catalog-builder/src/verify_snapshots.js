@@ -52,7 +52,12 @@ function main() {
         withPreview = 0,
         withThumb = 0,
         behanceLinks = 0,
-        fiuHits = 0;
+        fiuHits = 0,
+        withXHeight = 0,
+        withFeatures = 0,
+        withTags = 0,
+        capsOnlyCount = 0,
+        isColorCount = 0;
 
     for (const f of fonts) {
         if (seenIds.has(f.canonicalId)) dupes++;
@@ -66,6 +71,11 @@ function main() {
         if (f.thumbHash) withThumb++;
         if (f.behanceUrl) behanceLinks++;
         if (f.fontsInUseUrl) fiuHits++;
+        if (f.xHeight) withXHeight++;
+        if (Array.isArray(f.features) && f.features.length) withFeatures++;
+        if (Array.isArray(f.tags) && f.tags.length) withTags++;
+        if (f.capsOnly) capsOnlyCount++;
+        if (f.isColor) isColorCount++;
     }
 
     const fdb = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(SNAPSHOTS_DIR, "foundry_db.json.gz"))));
@@ -93,6 +103,7 @@ function main() {
         withThumb,
         behanceLinks,
         fiuHits,
+        filterMetrics: { withXHeight, withFeatures, withTags, capsOnlyCount, isColorCount },
         filesOnDisk: { webpCount, woff2Count },
     };
 
