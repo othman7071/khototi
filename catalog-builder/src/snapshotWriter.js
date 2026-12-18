@@ -51,9 +51,16 @@ function writeSnapshotArtifacts({
         mergeFoundryEnrichment(canonicalFonts, enrichedMap, verifiedIndex);
     }
 
-    // Strip internal temporary fields and attach extracted 3-weight WOFF2 previews + weightManifest[]
+    let metricsMap = null;
+    try {
+        const mp = path.join(snapshotDir, "font_metrics_enriched.json");
+        if (fs.existsSync(mp)) metricsMap = JSON.parse(fs.readFileSync(mp, "utf8"));
+    } catch {}
+
+    // Strip internal temporary fields and attach extracted 3-weight WOFF2 previews + weightManifest[] + filter metrics
     const cleanFonts = canonicalFonts.map((f) => {
         const pv = previewState[f.canonicalId];
+        const mt = metricsMap?.[f.canonicalId] || null;
         const scripts = Array.isArray(f.scripts) ? [...f.scripts] : ["Latin"];
         const languages = Array.isArray(f.languages) ? [...f.languages] : [...scripts];
         if (pv?.supportsArabic) {
@@ -101,8 +108,20 @@ function writeSnapshotArtifacts({
             languages,
             categories: f.categories,
             arabicStyles: f.arabicStyles,
-            stylesCount: pv?.stylesCount ? Math.max(f.stylesCount, pv.stylesCount) : f.stylesCount,
-            isVariable: Boolean(f.isVariable || pv?.isVariable),
+            stylesCount: pv?.stylesCount ? Math.max(f.stylesCount, pv.stylesCount) : (mt?.stylesCount ? Math.max(f.stylesCount, mt.stylesCount) : f.stylesCount),
+            isVariable: Boolean(f.isVariable || pv?.isVariable || mt?.isVariable),
+            ...(mt?.weightMin ? { weightMin: mt.weightMin, weightMax: mt.weightMax } : {}),
+            ...(mt?.widthMin ? { widthMin: mt.widthMin, widthMax: mt.widthMax } : {}),
+            ...(mt?.xHeight ? { xHeight: mt.xHeight } : {}),
+            ...(mt?.contrast ? { contrast: mt.contrast } : {}),
+            ...(mt?.hasItalic ? { hasItalic: true } : {}),
+            ...(mt?.hasBackslant ? { hasBackslant: true } : {}),
+            ...(mt?.isColor ? { isColor: true } : {}),
+            ...(mt?.capsOnly ? { capsOnly: true } : {}),
+            ...(mt?.hasTashkeel ? { hasTashkeel: true } : {}),
+            ...(mt?.hasArabicNumerals ? { hasArabicNumerals: true } : {}),
+            ...(Array.isArray(mt?.features) && mt.features.length ? { features: mt.features } : {}),
+            ...(Array.isArray(mt?.tags) && mt.tags.length ? { tags: mt.tags } : {}),
             popularity: f.popularity,
             thumbHash: resolvedThumbHash,
             posterUrlFallback: !resolvedThumbHash && f.posterCandidates?.[0]
