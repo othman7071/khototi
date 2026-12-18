@@ -231,6 +231,20 @@ async function main() {
     const assignedTotal = shards.reduce((acc, s) => acc + s.length, 0);
     console.log(`[swarm] Total pending VK jobs: ${jobs.length.toLocaleString()} (<=${args.maxCloudMb}MB: ${cloudEligible.length.toLocaleString()}) -> assigning ${assignedTotal.toLocaleString()} evenly across ${healthyWorkers.length} Railway workers`);
 
+    const masterCat = loadMasterFoundryCatalog();
+    const verifiedIndex = await loadOrBuildVerifiedFoundries(path.join(SNAPSHOT_DIR, "verified_foundries_index.json"), masterCat);
+    const railwayShardPath = path.join(SHARDS_DIR, "railway_swarm.json");
+    const railwayFoundryPath = path.join(SHARDS_DIR, "railway_foundry.json");
+    let shardState = { posters: {}, pHashToFile: {}, previews: {} };
+    try {
+        if (fs.existsSync(railwayShardPath)) shardState = JSON.parse(fs.readFileSync(railwayShardPath, "utf8"));
+    } catch {}
+
+    let enrichedMap = {};
+    try {
+        if (fs.existsSync(railwayFoundryPath)) enrichedMap = JSON.parse(fs.readFileSync(railwayFoundryPath, "utf8"));
+    } catch {}
+
     // Seed helper for initial run AND automatic self-healing
     const seedWorkerShard = async (w, wIdx) => {
         let shardJobs;
@@ -275,20 +289,6 @@ async function main() {
         }
         await seedWorkerShard(w, idx);
     }));
-
-    const masterCat = loadMasterFoundryCatalog();
-    const verifiedIndex = await loadOrBuildVerifiedFoundries(path.join(SNAPSHOT_DIR, "verified_foundries_index.json"), masterCat);
-    const railwayShardPath = path.join(SHARDS_DIR, "railway_swarm.json");
-    const railwayFoundryPath = path.join(SHARDS_DIR, "railway_foundry.json");
-    let shardState = { posters: {}, pHashToFile: {}, previews: {} };
-    try {
-        if (fs.existsSync(railwayShardPath)) shardState = JSON.parse(fs.readFileSync(railwayShardPath, "utf8"));
-    } catch {}
-
-    let enrichedMap = {};
-    try {
-        if (fs.existsSync(railwayFoundryPath)) enrichedMap = JSON.parse(fs.readFileSync(railwayFoundryPath, "utf8"));
-    } catch {}
 
     let pulledTotal = 0, woff2Saved = 0, archivesSaved = 0, dlFailed = 0, dirty = false;
 
