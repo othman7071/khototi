@@ -5,6 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+RUN npm init -y && npm install --no-audit --no-fund sharp
 COPY extract_worker.py server.js ./
 
 ENV NODE_ENV=production

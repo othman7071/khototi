@@ -68,8 +68,11 @@ async function main() {
 
     // Pre-clean stale _shards before fresh merge, first merging any previous interrupted shards!
     mergeShardsIntoBuilderState();
+    const localShardFiles = new Set(["vk_archives.json", "df_archives.json", "thumbs_nonvk.json", "thumbs_vk.json"]);
     for (const fn of fs.readdirSync(SHARDS_DIR)) {
-        try { fs.unlinkSync(path.join(SHARDS_DIR, fn)); } catch {}
+        if (localShardFiles.has(fn)) {
+            try { fs.unlinkSync(path.join(SHARDS_DIR, fn)); } catch {}
+        }
     }
 
     const t0 = Date.now();
@@ -120,16 +123,20 @@ async function main() {
         ]),
     ];
 
+    const skipThumbsVk = process.argv.includes("--skip-thumbs-vk");
     const wave1Results = await Promise.all(wave1);
-    console.log("[orchestrator] Wave 1 complete -> starting Wave 2 (thumbs_vk):", wave1Results);
+    console.log("[orchestrator] Wave 1 complete ->", skipThumbsVk ? "skipping Wave 2 (thumbs_vk offloaded to Railway)" : "starting Wave 2 (thumbs_vk):", wave1Results);
 
-    const wave2Result = await spawnWorker("thumbs_vk", [
-        "--only-thumbs",
-        "--thumb-hosts=vk",
-        "--thumb-conc=8",
-        `--state-file=${path.join(SHARDS_DIR, "thumbs_vk.json")}`,
-    ]);
-    const results = [...wave1Results, wave2Result];
+    let results = [...wave1Results];
+    if (!skipThumbsVk) {
+        const wave2Result = await spawnWorker("thumbs_vk", [
+            "--only-thumbs",
+            "--thumb-hosts=vk",
+            "--thumb-conc=8",
+            `--state-file=${path.join(SHARDS_DIR, "thumbs_vk.json")}`,
+        ]);
+        results.push(wave2Result);
+    }
     clearInterval(mergeTimer);
 
     console.log("[orchestrator] All workers finished:", results);

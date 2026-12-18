@@ -175,9 +175,15 @@ async function snapshotOnce(prevSample, renderOpts = {}) {
             lines.push(`  ${w.workerId}: UNREACHABLE (${w.err})`);
             continue;
         }
-        const pct = w.totalJobs ? (w.cursor / w.totalJobs) * 100 : 0;
+        const useThumbs = (w.thumbTotalJobs || 0) > 0 && w.totalJobs === 0;
+        const pct = useThumbs
+            ? (w.thumbCursor / w.thumbTotalJobs) * 100
+            : (w.totalJobs ? (w.cursor / w.totalJobs) * 100 : 0);
+        const detail = useThumbs
+            ? `thumbs ${w.thumbCursor}/${w.thumbTotalJobs} | ok=${w.thumbOk} fail=${w.thumbFail} | q=${w.thumbReadyCount}(${w.thumbReadyMB}MB)`
+            : `${w.cursor}/${w.totalJobs} | ok=${w.dlOk} fail=${w.dlFail} | ${w.dlMB}MB | q=${w.readyCount}(${w.readyMB}MB) lim=${w.currentLimit}`;
         lines.push(
-            `  ${w.workerId} [${w.outboundIp}] ${renderBar(pct, 18)} ${w.cursor}/${w.totalJobs} | ok=${w.dlOk} fail=${w.dlFail} | ${w.dlMB}MB | q=${w.readyCount}(${w.readyMB}MB) lim=${w.currentLimit}`
+            `  ${w.workerId} [${w.outboundIp}] ${renderBar(pct, 18)} ${detail}`
         );
     }
 
