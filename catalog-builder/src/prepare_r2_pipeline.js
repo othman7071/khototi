@@ -17,6 +17,8 @@
 const fs = require("fs");
 const path = require("path");
 const readline = require("readline");
+const { Readable } = require("stream");
+const { pipeline } = require("stream/promises");
 const { execFile, spawn } = require("child_process");
 const { promisify } = require("util");
 const path7za = require("7zip-bin").path7za;
@@ -49,6 +51,8 @@ function parseArgs(argv) {
         noSnapshotWrite: argv.includes("--no-snapshot-write"),
         shardIndex: 0,
         shardTotal: 1,
+        minBytes: 0,
+        maxBytes: 0,
     };
     for (const a of argv) {
         if (a.startsWith("--archives-dir=")) args.archivesDir = path.resolve(a.split("=")[1]);
@@ -61,6 +65,8 @@ function parseArgs(argv) {
         else if (a.startsWith("--thumb-hosts=")) args.thumbHosts = a.split("=")[1] || "all";
         else if (a.startsWith("--thumb-conc=")) args.thumbConc = Math.max(1, Number(a.split("=")[1] || 10));
         else if (a.startsWith("--state-file=")) args.stateFile = path.resolve(a.split("=")[1]);
+        else if (a.startsWith("--min-mb=")) args.minBytes = Math.max(0, Number(a.split("=")[1] || 0) * 1048576);
+        else if (a.startsWith("--max-mb=")) args.maxBytes = Math.max(0, Number(a.split("=")[1] || 0) * 1048576);
         else if (a.startsWith("--shard=")) {
             const [idx, total] = (a.split("=")[1] || "0/1").split("/").map(Number);
             if (Number.isFinite(idx) && Number.isFinite(total) && total >= 1 && idx >= 0 && idx < total) {
@@ -146,8 +152,12 @@ async function downloadArchiveToDisk(url, destPath, source, opts = {}) {
                     err.permanent = true;
                     throw err;
                 }
-                const buf = Buffer.from(await res.arrayBuffer());
-                fs.writeFileSync(tmp, buf);
+                if (res.body && typeof res.body.getReader === "function") {
+                    await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(tmp));
+                } else {
+                    const buf = Buffer.from(await res.arrayBuffer());
+                    fs.writeFileSync(tmp, buf);
+                }
             }
             const st = fs.statSync(tmp);
             if (st.size < 256) {
@@ -327,6 +337,8 @@ async function main() {
             const prevFail = Number(alreadyPv?.dlFailCount || 0);
             if (prevFail >= 2 && !onDisk) continue;
             const bytes = Number(mirror.fileBytes || 0);
+            if (opts.minBytes > 0 && bytes <= opts.minBytes && !onDisk) continue;
+            if (opts.maxBytes > 0 && bytes > opts.maxBytes && !onDisk) continue;
             const sizeBucket = bytes > 100 * 1048576 ? 2 : bytes > 25 * 1048576 ? 1 : 0;
             const vkCommentId = Number(mirror.vkCommentId || 0);
             const isArabic = (fam.scripts || []).includes("Arabic") ? 1 : 0;

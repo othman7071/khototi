@@ -90,12 +90,16 @@ async function main() {
     }, 120000);
 
     const vkShardArg = process.argv.find((a) => a.startsWith("--vk-shard="));
+    const vkMinMbArg = process.argv.find((a) => a.startsWith("--vk-min-mb="));
+    const vkMaxMbArg = process.argv.find((a) => a.startsWith("--vk-max-mb="));
     const vkArgs = [
         "--sources=vk_topic",
-        "--dl-conc=14",
+        "--dl-conc=8",
         "--proc-conc=6",
         "--skip-thumbs",
         ...(vkShardArg ? [`--shard=${vkShardArg.split("=")[1]}`] : []),
+        ...(vkMinMbArg ? [`--min-mb=${vkMinMbArg.split("=")[1]}`] : []),
+        ...(vkMaxMbArg ? [`--max-mb=${vkMaxMbArg.split("=")[1]}`] : []),
         `--state-file=${path.join(SHARDS_DIR, "vk_archives.json")}`,
     ];
 

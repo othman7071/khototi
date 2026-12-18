@@ -26,6 +26,8 @@ function parseArgs(argv) {
         localReserveMod: 0, // if >0, skip i % localReserveMod === (localReserveMod - 1) for local PC
         includeFailed1: true,
         pollMs: 3000,
+        rebalance: argv.includes("--rebalance"),
+        maxCloudMb: 25,
     };
     for (const a of argv) {
         if (a.startsWith("--workers=")) {
@@ -34,6 +36,8 @@ function parseArgs(argv) {
             args.localReserveMod = Math.max(0, Number(a.split("=")[1] || 0));
         } else if (a.startsWith("--poll-ms=")) {
             args.pollMs = Math.max(2000, Number(a.split("=")[1] || 6000));
+        } else if (a.startsWith("--max-cloud-mb=")) {
+            args.maxCloudMb = Math.max(5, Number(a.split("=")[1] || 25));
         }
     }
     return args;
@@ -207,12 +211,14 @@ async function main() {
         }
     }
 
-    // 2. Build & shard remaining VK queue deterministically by canonicalId across Railway workers (+ optional local reserve)
+    // 2. Build & shard remaining VK queue (cloud workers handle <=25MB evenly; local PC handles >25MB)
     const { fontsById, jobs } = buildPendingVkJobs(args.includeFailed1);
-    const totalWays = args.localReserveMod > 1 ? healthyWorkers.length + 1 : healthyWorkers.length;
+    const MAX_CLOUD_BYTES = args.maxCloudMb * 1048576;
+    const totalWays = args.rebalance ? healthyWorkers.length : (args.localReserveMod > 1 ? healthyWorkers.length + 1 : healthyWorkers.length);
     const shards = Array.from({ length: healthyWorkers.length }, () => []);
-    for (const j of jobs) {
-        const b = shardBucket(j.canonicalId, totalWays);
+    const cloudEligible = jobs.filter((j) => j.bytes <= MAX_CLOUD_BYTES);
+    cloudEligible.forEach((j, idx) => {
+        const b = args.rebalance ? (idx % healthyWorkers.length) : shardBucket(j.canonicalId, totalWays);
         if (b < healthyWorkers.length) {
             shards[b].push({
                 canonicalId: j.canonicalId,
@@ -221,24 +227,28 @@ async function main() {
                 ext: j.ext,
             });
         }
-    }
+    });
     const assignedTotal = shards.reduce((acc, s) => acc + s.length, 0);
-    console.log(`[swarm] Total pending VK jobs: ${jobs.length.toLocaleString()} -> assigning ${assignedTotal.toLocaleString()} across ${healthyWorkers.length} Railway workers (totalWays=${totalWays})`);
+    console.log(`[swarm] Total pending VK jobs: ${jobs.length.toLocaleString()} (<=${args.maxCloudMb}MB: ${cloudEligible.length.toLocaleString()}) -> assigning ${assignedTotal.toLocaleString()} evenly across ${healthyWorkers.length} Railway workers`);
 
-    // Seed helper for initial run AND automatic self-healing if a container OOM-restarts (skip >80MB giant packs on cloud containers)
-    const MAX_CLOUD_BYTES = 80 * 1048576;
+    // Seed helper for initial run AND automatic self-healing
     const seedWorkerShard = async (w, wIdx) => {
-        const { jobs: curJobs } = buildPendingVkJobs(args.includeFailed1);
-        const shardJobs = [];
-        for (const j of curJobs) {
-            if (j.bytes > MAX_CLOUD_BYTES) continue;
-            if (shardBucket(j.canonicalId, totalWays) === wIdx) {
-                shardJobs.push({
-                    canonicalId: j.canonicalId,
-                    url: j.url,
-                    bytes: j.bytes,
-                    ext: j.ext,
-                });
+        let shardJobs;
+        if (args.rebalance) {
+            shardJobs = shards[wIdx].filter((j) => !shardState?.previews?.[j.canonicalId]?.done);
+        } else {
+            shardJobs = [];
+            const { jobs: curJobs } = buildPendingVkJobs(args.includeFailed1);
+            for (const j of curJobs) {
+                if (j.bytes > MAX_CLOUD_BYTES) continue;
+                if (shardBucket(j.canonicalId, totalWays) === wIdx) {
+                    shardJobs.push({
+                        canonicalId: j.canonicalId,
+                        url: j.url,
+                        bytes: j.bytes,
+                        ext: j.ext,
+                    });
+                }
             }
         }
         if (shardJobs.length === 0) return 0;
