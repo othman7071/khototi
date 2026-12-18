@@ -58,9 +58,9 @@ function loadMergedThumbState() {
     return { posters, pHashToFile };
 }
 
-function buildThumbJobs(hostMode = "vk") {
+async function buildThumbJobs(hostMode = "vk") {
     const builderDir = path.resolve(__dirname, "..");
-    const { rawEntries } = runAllAdapters({ builderDir, includeLocalVault: true });
+    const { rawEntries } = await runAllAdapters({ builderDir, includeLocalVault: true });
     const canonicalFonts = deduplicateToCanonical(rawEntries);
     const { posters, pHashToFile } = loadMergedThumbState();
 
@@ -146,7 +146,7 @@ async function main() {
         process.exit(1);
     }
 
-    const { jobs, totalFamilies, alreadyCached, pHashToFile } = buildThumbJobs(args.hostMode);
+    const { jobs, totalFamilies, alreadyCached, pHashToFile } = await buildThumbJobs(args.hostMode);
     console.log(`[thumb-swarm] Families=${totalFamilies.toLocaleString()}, alreadyCached=${alreadyCached.toLocaleString()}, uniquePosterJobs=${jobs.length.toLocaleString()} (${args.hostMode})`);
     if (!jobs.length) {
         console.log("[thumb-swarm] All posters already cached!");

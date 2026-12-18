@@ -97,7 +97,7 @@ async function main() {
     const vkMaxMbArg = process.argv.find((a) => a.startsWith("--vk-max-mb="));
     const vkArgs = [
         "--sources=vk_topic",
-        "--dl-conc=8",
+        `--dl-conc=${vkMinMbArg ? 5 : 8}`,
         "--proc-conc=6",
         "--skip-thumbs",
         ...(vkShardArg ? [`--shard=${vkShardArg.split("=")[1]}`] : []),

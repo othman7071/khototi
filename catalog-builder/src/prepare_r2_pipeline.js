@@ -135,28 +135,64 @@ async function downloadArchiveToDisk(url, destPath, source, opts = {}) {
                 if (source === "vk_topic" && !opts.preResolvedUrl && targetUrl.includes("vk.com/")) {
                     targetUrl = await resolveVkCdnUrl(targetUrl);
                 }
-                const res = await fetch(targetUrl, {
-                    headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
-                    redirect: "follow",
-                    signal: AbortSignal.timeout(timeoutMs),
-                });
-                if (!res.ok) {
-                    const err = new Error(`HTTP ${res.status}`);
-                    err.status = res.status;
-                    if (res.status === 404 || res.status === 410) err.permanent = true;
-                    throw err;
-                }
-                const ct = res.headers.get("content-type") || "";
-                if (/text\/html/i.test(ct)) {
-                    const err = new Error("Received HTML instead of archive");
-                    err.permanent = true;
-                    throw err;
-                }
-                if (res.body && typeof res.body.getReader === "function") {
-                    await pipeline(Readable.fromWeb(res.body), fs.createWriteStream(tmp));
-                } else {
-                    const buf = Buffer.from(await res.arrayBuffer());
-                    fs.writeFileSync(tmp, buf);
+                const ctrl = new AbortController();
+                let stallTimer = setTimeout(() => ctrl.abort(new Error("TimeoutError: headers >25s")), 25000);
+                let ws = null;
+                try {
+                    const res = await fetch(targetUrl, {
+                        headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
+                        redirect: "follow",
+                        signal: ctrl.signal,
+                    });
+                    clearTimeout(stallTimer);
+                    if (!res.ok) {
+                        const err = new Error(`HTTP ${res.status}`);
+                        err.status = res.status;
+                        if (res.status === 404 || res.status === 410) err.permanent = true;
+                        throw err;
+                    }
+                    const ct = res.headers.get("content-type") || "";
+                    if (/text\/html/i.test(ct)) {
+                        const err = new Error("Received HTML instead of archive");
+                        err.permanent = true;
+                        throw err;
+                    }
+                    if (res.body && typeof res.body.getReader === "function") {
+                        const reader = res.body.getReader();
+                        ws = fs.createWriteStream(tmp);
+                        const resetStall = () => {
+                            clearTimeout(stallTimer);
+                            stallTimer = setTimeout(() => ctrl.abort(new Error("TimeoutError: stream stalled >45s")), 45000);
+                        };
+                        resetStall();
+                        while (true) {
+                            const { done, value } = await reader.read();
+                            if (done) break;
+                            resetStall();
+                            if (value && value.byteLength) {
+                                if (!ws.write(Buffer.from(value))) {
+                                    await new Promise((resolve, reject) => {
+                                        ws.once("drain", resolve);
+                                        ws.once("error", reject);
+                                    });
+                                }
+                            }
+                        }
+                        await new Promise((resolve, reject) => {
+                            ws.once("finish", resolve);
+                            ws.once("error", reject);
+                            ws.end();
+                        });
+                        ws = null;
+                    } else {
+                        const buf = Buffer.from(await res.arrayBuffer());
+                        fs.writeFileSync(tmp, buf);
+                    }
+                } finally {
+                    clearTimeout(stallTimer);
+                    if (ws) {
+                        try { ws.destroy(); } catch {}
+                    }
                 }
             }
             const st = fs.statSync(tmp);
@@ -171,7 +207,7 @@ async function downloadArchiveToDisk(url, destPath, source, opts = {}) {
         } catch (err) {
             try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
             if (err.permanent || err.status === 404 || err.status === 410) throw err;
-            if (err.status === 504 || err.status === 429 || err.name === "TimeoutError") {
+            if (err.status === 504 || err.status === 429 || err.name === "TimeoutError" || /TimeoutError|aborted/i.test(String(err.message || ""))) {
                 if (typeof opts.onThrottle === "function") opts.onThrottle(err);
             }
             if (attempt + 1 >= maxAttempts) throw err;
@@ -544,6 +580,22 @@ async function main() {
     };
     const preResolverPromise = runPreResolver();
 
+    let lastCheckpointCount = 0;
+    const checkpointStep = workList.length <= 1500 ? 10 : 50;
+    function maybeCheckpoint() {
+        const totalHandled = metrics.procOk + metrics.procFailed + metrics.dlFailed;
+        if (totalHandled - lastCheckpointCount >= checkpointStep) {
+            lastCheckpointCount = totalHandled;
+            saveStateSafe();
+            const pct = workList.length
+                ? Math.round(((metrics.dlOk + metrics.dlSkippedExisting + metrics.dlFailed) / workList.length) * 100)
+                : 100;
+            console.log(
+                `[pipeline]     progress ${pct}% | dl=${metrics.dlOk} (skip=${metrics.dlSkippedExisting}, fail=${metrics.dlFailed}, ${metrics.dlMB.toFixed(1)} MB) | processed=${metrics.procOk} (woff2=${metrics.woff2Created}, fail=${metrics.procFailed})`
+            );
+        }
+    }
+
     const dlWorkers = Array.from({ length: opts.dlConc }, async () => {
         while (true) {
             const myIdx = dlCursor++;
@@ -583,11 +635,11 @@ async function main() {
                 };
                 builderState.previews[fam.canonicalId] = failRec;
                 if (trackDeltaMode) deltaState.previews[fam.canonicalId] = failRec;
+                maybeCheckpoint(false);
             }
         }
     });
 
-    let lastCheckpointCount = 0;
     const pyScript = path.join(__dirname, "inspect_and_subset.py");
 
     const procWorkers = Array.from({ length: opts.procConc }, async () => {
@@ -627,17 +679,7 @@ async function main() {
                 } catch {
                     metrics.procFailed++;
                 }
-                const totalProc = metrics.procOk + metrics.procFailed;
-                if (totalProc - lastCheckpointCount >= 50) {
-                    lastCheckpointCount = totalProc;
-                    saveStateSafe();
-                    const pct = workList.length
-                        ? Math.round(((metrics.dlOk + metrics.dlSkippedExisting + metrics.dlFailed) / workList.length) * 100)
-                        : 100;
-                    console.log(
-                        `[pipeline]     progress ${pct}% | dl=${metrics.dlOk} (skip=${metrics.dlSkippedExisting}, fail=${metrics.dlFailed}, ${metrics.dlMB.toFixed(1)} MB) | processed=${metrics.procOk} (woff2=${metrics.woff2Created}, fail=${metrics.procFailed})`
-                    );
-                }
+                maybeCheckpoint(true);
             }
         } finally {
             pyWorker.close();
