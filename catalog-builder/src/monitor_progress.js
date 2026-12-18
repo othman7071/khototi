@@ -108,7 +108,7 @@ async function fetchWorkers() {
     );
 }
 
-async function snapshotOnce(prevSample) {
+async function snapshotOnce(prevSample, renderOpts = {}) {
     const cat = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(SNAPSHOT_DIR, "catalog_master.json.gz")))).fonts || [];
     const totalArchiveFonts = cat.filter((f) =>
         (f.mirrors || []).some((m) => (m.source === "vk_topic" || m.source === "dafontfile") && m.downloadType === "direct_archive")
@@ -159,13 +159,17 @@ async function snapshotOnce(prevSample) {
         }
     }
 
+    const bar = renderBar(pctArchives, 26);
+    const speedStr = ratePerMin ? `${Math.round(ratePerMin)}/m` : "...";
+    const etaStr = fmtEta(totalArchiveFonts - totalProcessed, ratePerMin);
+    const oneLine = `VK+R2 ${bar} ${totalProcessed.toLocaleString()}/${totalArchiveFonts.toLocaleString()} | ${speedStr} ETA ${etaStr} | Thumbs ${postersOk.toLocaleString()}/${totalWithPoster.toLocaleString()} | Tier3 ${foundry.tier3.toLocaleString()} | RW ${rwRunning}/${workers.length} (${rwCursorTotal.toLocaleString()})`;
+
     const lines = [];
-    lines.push(`==================== KHOTOTI V8 LIVE PROGRESS [${new Date().toLocaleTimeString()}] ====================`);
-    lines.push(`Archives+WOFF2 : ${renderBar(pctArchives)} (${totalProcessed.toLocaleString()}/${totalArchiveFonts.toLocaleString()}) | ok=${pvDoneOk.toLocaleString()}, dlFail=${pvDlFail.toLocaleString()}, buf=${rwBuffered} | speed=${ratePerMin ? Math.round(ratePerMin) + "/min" : "measuring..."} | ETA=${fmtEta(totalArchiveFonts - totalProcessed, ratePerMin)}`);
-    lines.push(`Thumbnails WebP: ${renderBar(pctThumbs)} (${postersOk.toLocaleString()}/${totalWithPoster.toLocaleString()} posters, ${webpFiles.toLocaleString()} .webp files)`);
-    lines.push(`Foundry Tiering: ${renderBar((foundry.tier3 + foundry.tier2) / Math.max(1, cat.length) * 100)} (${foundry.inspected.toLocaleString()} inspected | Tier3=${foundry.tier3.toLocaleString()} | Tier2=${foundry.tier2.toLocaleString()} | FIU=${foundry.fiu.toLocaleString()} | Behance=${foundry.behance.toLocaleString()})`);
-    lines.push(`Disk Assets    : E:\\ vk=${vkDiskFiles.toLocaleString()} + df=${dfDiskFiles.toLocaleString()} archives | C:\\ ${woff2Files.toLocaleString()} .woff2 | Free: E=${getFreeGB("E")}GB C=${getFreeGB("C")}GB`);
-    lines.push(`--- Railway Workers (${rwRunning}/${workers.length} active) ---`);
+    lines.push(`KHOTOTI V8 LIVE MONITOR  [${new Date().toLocaleTimeString()}]  (updates in-place)`);
+    lines.push(`Archives+WOFF2 : ${bar} (${totalProcessed.toLocaleString()}/${totalArchiveFonts.toLocaleString()}) | ok=${pvDoneOk.toLocaleString()} fail=${pvDlFail.toLocaleString()} buf=${rwBuffered} | ${speedStr} | ETA ${etaStr}`);
+    lines.push(`Thumbnails WebP: ${renderBar(pctThumbs, 26)} (${postersOk.toLocaleString()}/${totalWithPoster.toLocaleString()} posters, ${webpFiles.toLocaleString()} .webp)`);
+    lines.push(`Foundry Tiering: ${renderBar(((foundry.tier3 + foundry.tier2) / Math.max(1, cat.length)) * 100, 26)} (insp=${foundry.inspected.toLocaleString()} | T3=${foundry.tier3.toLocaleString()} | T2=${foundry.tier2.toLocaleString()} | FIU=${foundry.fiu.toLocaleString()} | Be=${foundry.behance.toLocaleString()})`);
+    lines.push(`Disk Assets    : E:\\ vk=${vkDiskFiles.toLocaleString()} df=${dfDiskFiles.toLocaleString()} | C:\\ ${woff2Files.toLocaleString()} .woff2 | Free: E=${getFreeGB("E")}GB C=${getFreeGB("C")}GB`);
     for (const w of workers) {
         if (!w.ok) {
             lines.push(`  ${w.workerId}: UNREACHABLE (${w.err})`);
@@ -173,11 +177,34 @@ async function snapshotOnce(prevSample) {
         }
         const pct = w.totalJobs ? (w.cursor / w.totalJobs) * 100 : 0;
         lines.push(
-            `  ${w.workerId} [${w.outboundIp}] ${renderBar(pct, 20)} ${w.cursor}/${w.totalJobs} | dlOk=${w.dlOk} fail=${w.dlFail} | ${w.dlMB}MB | ready=${w.readyCount}(${w.readyMB}MB) lim=${w.currentLimit}`
+            `  ${w.workerId} [${w.outboundIp}] ${renderBar(pct, 18)} ${w.cursor}/${w.totalJobs} | ok=${w.dlOk} fail=${w.dlFail} | ${w.dlMB}MB | q=${w.readyCount}(${w.readyMB}MB) lim=${w.currentLimit}`
         );
     }
-    lines.push("=========================================================================================");
-    console.log(lines.join("\n"));
+
+    const panel = lines.join("\n");
+    try {
+        const tmp = path.join(SNAPSHOT_DIR, "LIVE_STATUS.txt.tmp");
+        fs.writeFileSync(tmp, panel + "\n");
+        fs.renameSync(tmp, path.join(SNAPSHOT_DIR, "LIVE_STATUS.txt"));
+    } catch {}
+
+    if (renderOpts.oneLine) {
+        if (renderOpts.watch && process.stdout.isTTY) {
+            process.stdout.write(`\r\x1b[K${oneLine}`);
+        } else if (!renderOpts.watch) {
+            console.log(oneLine);
+        }
+    } else if (renderOpts.watch) {
+        if (process.stdout.isTTY) {
+            const framed = lines.map((l) => `\x1b[K${l}`).join("\n");
+            process.stdout.write(`\x1b[H${framed}\n\x1b[J`);
+        } else if (renderOpts.tick === 0 || (prevSample && Math.floor(pctArchives) > Math.floor((prevSample.totalProcessed / Math.max(1, totalArchiveFonts)) * 100))) {
+            // Non-TTY log mode: only append when progress advances a full 1% so the log stays clean
+            console.log(panel);
+        }
+    } else {
+        console.log(panel);
+    }
 
     return {
         ts: now,
@@ -189,21 +216,32 @@ async function snapshotOnce(prevSample) {
 
 async function main() {
     const watch = process.argv.includes("--watch");
-    const intervalSec = Math.max(10, Number((process.argv.find((a) => a.startsWith("--interval=")) || "").split("=")[1] || 30));
+    const oneLine = process.argv.includes("--oneline");
+    const intervalSec = Math.max(5, Number((process.argv.find((a) => a.startsWith("--interval=")) || "").split("=")[1] || (oneLine ? 5 : 10)));
+    if (watch && process.stdout.isTTY && !oneLine) {
+        process.stdout.write("\x1b[2J\x1b[H\x1b[?25l");
+        const restore = () => { try { process.stdout.write("\x1b[?25h\n"); } catch {} process.exit(0); };
+        process.on("SIGINT", restore);
+        process.on("SIGTERM", restore);
+    }
     let prev = null;
+    let tick = 0;
     while (true) {
         try {
-            const cur = await snapshotOnce(prev);
+            const cur = await snapshotOnce(prev, { watch, oneLine, tick: tick++ });
             if (!prev || cur.totalProcessed > prev.totalProcessed) {
                 prev = prev || cur;
                 if (cur.ts - prev.ts > 60000) prev = cur; // rolling 1-min window
             }
             if (!watch || cur.allDone) break;
         } catch (err) {
-            console.error("[monitor] tick error:", err.message);
+            if (!watch || process.stdout.isTTY) console.error("[monitor] tick error:", err.message);
             if (!watch) break;
         }
         await new Promise((r) => setTimeout(r, intervalSec * 1000));
+    }
+    if (watch && process.stdout.isTTY && !oneLine) {
+        process.stdout.write("\x1b[?25h\n");
     }
 }
 
