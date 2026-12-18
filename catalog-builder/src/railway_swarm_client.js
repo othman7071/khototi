@@ -1,0 +1,369 @@
+const fs = require("fs");
+const path = require("path");
+const zlib = require("zlib");
+const { ensureDir, writeFileAtomic } = require("./utils");
+const { loadMasterFoundryCatalog, resolveFoundryAndCatalogMeta } = require("./foundryResolver");
+const {
+    VEND_ID_MAP,
+    isGarbageFoundry,
+    cleanCopyrightOrEntity,
+    extractBehanceUrl,
+    extractUrlDomainFoundry,
+    loadOrBuildVerifiedFoundries,
+    matchVerifiedFoundry,
+} = require("./verified_foundries");
+
+const SNAPSHOT_DIR = path.resolve(__dirname, "..", "..", "vault_snapshots");
+const SHARDS_DIR = path.join(SNAPSHOT_DIR, "_shards");
+const PREVIEWS_DIR = path.join(SNAPSHOT_DIR, "previews");
+const ARCHIVES_ROOT = process.env.KHOTOTI_ARCHIVES_DIR || "E:\\Othman\\khototi_archives";
+const VK_ARCHIVES_DIR = path.join(ARCHIVES_ROOT, "vk_topic");
+const TOKEN_PATH = path.join(SNAPSHOT_DIR, ".railway_swarm_token");
+
+function parseArgs(argv) {
+    const args = {
+        workers: [],
+        localReserveMod: 0, // if >0, skip i % localReserveMod === (localReserveMod - 1) for local PC
+        includeFailed1: true,
+        pollMs: 6000,
+    };
+    for (const a of argv) {
+        if (a.startsWith("--workers=")) {
+            args.workers = a.slice("--workers=".length).split(",").map((s) => s.trim().replace(/\/+$/, "")).filter(Boolean);
+        } else if (a.startsWith("--local-reserve=")) {
+            args.localReserveMod = Math.max(0, Number(a.split("=")[1] || 0));
+        } else if (a.startsWith("--poll-ms=")) {
+            args.pollMs = Math.max(2000, Number(a.split("=")[1] || 6000));
+        }
+    }
+    return args;
+}
+
+function loadCombinedPreviewState() {
+    const previews = {};
+    try {
+        const bs = JSON.parse(fs.readFileSync(path.join(SNAPSHOT_DIR, "builder_state.json"), "utf8"));
+        Object.assign(previews, bs.previews || {});
+    } catch {}
+    if (fs.existsSync(SHARDS_DIR)) {
+        for (const fn of fs.readdirSync(SHARDS_DIR)) {
+            if (!fn.endsWith(".json")) continue;
+            try {
+                const s = JSON.parse(fs.readFileSync(path.join(SHARDS_DIR, fn), "utf8"));
+                Object.assign(previews, s.previews || {});
+            } catch {}
+        }
+    }
+    return previews;
+}
+
+function buildPendingVkJobs(includeFailed1 = true) {
+    const cat = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(SNAPSHOT_DIR, "catalog_master.json.gz"))));
+    const fonts = cat.fonts || [];
+    const previews = loadCombinedPreviewState();
+
+    const jobs = [];
+    for (const f of fonts) {
+        const vk = (f.mirrors || []).find((m) => m.source === "vk_topic" && m.downloadType === "direct_archive" && m.url);
+        if (!vk) continue;
+        const pv = previews[f.canonicalId];
+        if (pv && pv.done) continue;
+        const failCount = Number(pv?.dlFailCount || 0);
+        if (failCount >= (includeFailed1 ? 2 : 1)) continue;
+
+        const rawExt = path.extname(vk.url.split("?")[0]) || ".zip";
+        const ext = /\.(zip|rar|7z|otf|ttf|woff2?)$/i.test(rawExt) ? rawExt.toLowerCase() : ".zip";
+        const archivePath = path.join(VK_ARCHIVES_DIR, `${f.canonicalId}${ext}`);
+        if (fs.existsSync(archivePath) && fs.statSync(archivePath).size > 256) continue;
+
+        const bytes = Number(vk.fileBytes || 0);
+        const sizeBucket = bytes > 100 * 1048576 ? 2 : bytes > 25 * 1048576 ? 1 : 0;
+        const vkCommentId = Number(vk.vkCommentId || 0);
+        const isArabic = (f.scripts || []).includes("Arabic") ? 1 : 0;
+        const styles = Number(f.stylesCount || 1);
+        const hasFoundry = f.foundry && !isGarbageFoundry(f.foundry) ? 1 : 0;
+        const priority = isArabic * 4 + (styles >= 4 ? 3 : styles >= 2 ? 1 : 0) + hasFoundry * 2;
+
+        jobs.push({
+            canonicalId: f.canonicalId,
+            family: f.family,
+            foundry: f.foundry || "",
+            url: vk.url,
+            bytes,
+            ext,
+            sizeBucket,
+            priority,
+            vkCommentId,
+        });
+    }
+
+    jobs.sort(
+        (a, b) =>
+            a.sizeBucket - b.sizeBucket ||
+            b.priority - a.priority ||
+            b.vkCommentId - a.vkCommentId ||
+            a.bytes - b.bytes
+    );
+    return { fontsById: new Map(fonts.map((f) => [f.canonicalId, f])), jobs };
+}
+
+function enrichFromRemoteMeta(fam, meta, masterCat, verifiedIndex) {
+    if (!fam || !meta) return null;
+    const out = {
+        foundry: "",
+        foundryTier: 0,
+        verifiedFoundry: false,
+        foundrySource: "",
+        designer: "",
+        foundryUrl: "",
+        behanceUrl: "",
+        internalFamily: meta.preferredFamily || meta.family || "",
+        achVendID: meta.achVendID || "",
+        inspectedArchive: true,
+    };
+
+    for (const fld of [meta.vendorUrl, meta.designerUrl, meta.copyright]) {
+        const b = extractBehanceUrl(fld);
+        if (b) { out.behanceUrl = b; break; }
+    }
+    const rawUrl = [meta.vendorUrl, meta.designerUrl].find((u) => /^https?:\/\//i.test(u || "") || /^www\./i.test(u || ""));
+    if (rawUrl) out.foundryUrl = rawUrl.startsWith("http") ? rawUrl : `https://${rawUrl}`;
+
+    if (out.internalFamily) {
+        const resolved = resolveFoundryAndCatalogMeta(out.internalFamily, masterCat);
+        const fsHit = verifiedIndex?.fontshareBySlug?.[out.internalFamily.toLowerCase().replace(/[^a-z0-9]+/g, "-")];
+        if (fsHit?.foundry) {
+            out.foundry = fsHit.foundry; out.foundryTier = 3; out.verifiedFoundry = true; out.foundrySource = "Fontshare";
+            return out;
+        }
+        if (resolved.foundry && !isGarbageFoundry(resolved.foundry)) {
+            const vf = matchVerifiedFoundry(resolved.foundry, verifiedIndex);
+            out.foundry = vf ? vf.name : resolved.foundry;
+            out.foundryTier = 3; out.verifiedFoundry = true; out.foundrySource = "CatalogRegistry";
+            if (!out.foundryUrl && vf?.url) out.foundryUrl = vf.url;
+            return out;
+        }
+    }
+
+    const vend = String(meta.achVendID || "").trim().toUpperCase();
+    if (vend && VEND_ID_MAP[vend]) {
+        out.foundry = VEND_ID_MAP[vend]; out.foundryTier = 3; out.verifiedFoundry = true; out.foundrySource = "OpenTypeVendID";
+    }
+    const domFoundry = extractUrlDomainFoundry(meta.vendorUrl) || extractUrlDomainFoundry(meta.designerUrl);
+    if (!out.foundry && domFoundry) {
+        out.foundry = domFoundry; out.foundryTier = 3; out.verifiedFoundry = true; out.foundrySource = "OpenTypeDomain";
+    }
+    const cleanDes = cleanCopyrightOrEntity(meta.designer);
+    if (cleanDes) out.designer = cleanDes;
+    const cleanMfg = cleanCopyrightOrEntity(meta.manufacturer);
+    const cleanCopy = cleanCopyrightOrEntity(meta.copyright);
+
+    for (const [cand, label] of [[cleanMfg, "OpenTypeMfg"], [cleanCopy, "OpenTypeCopyright"], [cleanDes, "OpenTypeDesigner"]]) {
+        if (!cand || isGarbageFoundry(cand)) continue;
+        const vf = matchVerifiedFoundry(cand, verifiedIndex);
+        if (vf) {
+            out.foundry = vf.name; out.foundryTier = 3; out.verifiedFoundry = true; out.foundrySource = label + "+Verified";
+            if (!out.foundryUrl && vf.url) out.foundryUrl = vf.url;
+            break;
+        } else if (!out.foundry) {
+            out.foundry = cand; out.foundryTier = 2; out.verifiedFoundry = false; out.foundrySource = label;
+        }
+    }
+    if (!out.foundryUrl && out.behanceUrl) out.foundryUrl = out.behanceUrl;
+    return out;
+}
+
+async function fetchJson(url, opts = {}) {
+    const res = await fetch(url, { ...opts, signal: AbortSignal.timeout(opts.timeout || 30000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status} on ${url}`);
+    return res.json();
+}
+
+async function main() {
+    const args = parseArgs(process.argv.slice(2));
+    if (args.workers.length === 0) {
+        console.error("Usage: node src/railway_swarm_client.js --workers=https://w0.up.railway.app,https://w1.up.railway.app");
+        process.exit(1);
+    }
+    const token = fs.readFileSync(TOKEN_PATH, "utf8").trim();
+    const authHeaders = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+
+    ensureDir(SHARDS_DIR);
+    ensureDir(PREVIEWS_DIR);
+    ensureDir(VK_ARCHIVES_DIR);
+
+    // 1. Check health & distinct outbound IPs of all Railway workers
+    const healthyWorkers = [];
+    for (const w of args.workers) {
+        try {
+            const h = await fetchJson(`${w}/health`, { timeout: 15000 });
+            console.log(`[swarm] worker healthy: ${w} -> id=${h.workerId}, ip=${h.outboundIp}, curJobs=${h.totalJobs}`);
+            healthyWorkers.push(w);
+        } catch (err) {
+            console.error(`[swarm] worker unreachable ${w}: ${err.message}`);
+        }
+    }
+    if (healthyWorkers.length === 0) {
+        console.error("[swarm] No healthy Railway workers reachable.");
+        process.exit(1);
+    }
+
+    // 2. Build & shard remaining VK queue
+    const { fontsById, jobs } = buildPendingVkJobs(args.includeFailed1);
+    const railwayJobs = args.localReserveMod > 1
+        ? jobs.filter((_, i) => i % args.localReserveMod !== args.localReserveMod - 1)
+        : jobs;
+    console.log(`[swarm] Total pending VK jobs: ${jobs.length.toLocaleString()} -> assigning ${railwayJobs.length.toLocaleString()} across ${healthyWorkers.length} Railway workers`);
+
+    const shards = Array.from({ length: healthyWorkers.length }, () => []);
+    railwayJobs.forEach((j, i) => shards[i % healthyWorkers.length].push({
+        canonicalId: j.canonicalId,
+        url: j.url,
+        bytes: j.bytes,
+        ext: j.ext,
+    }));
+
+    await Promise.all(healthyWorkers.map(async (w, idx) => {
+        const chunk = shards[idx];
+        // Seed in chunks of 4000 so payloads stay tiny (~400 KB gzip)
+        for (let off = 0; off < chunk.length; off += 4000) {
+            const slice = chunk.slice(off, off + 4000);
+            const gz = zlib.gzipSync(JSON.stringify(slice));
+            const res = await fetch(`${w}/seed`, {
+                method: "POST",
+                headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", "Content-Encoding": "gzip" },
+                body: gz,
+                signal: AbortSignal.timeout(30000),
+            });
+            if (!res.ok) throw new Error(`Seed failed on ${w}: HTTP ${res.status}`);
+        }
+        console.log(`[swarm] Seeded ${chunk.length.toLocaleString()} jobs -> ${w}`);
+    }));
+
+    const masterCat = loadMasterFoundryCatalog();
+    const verifiedIndex = await loadOrBuildVerifiedFoundries(path.join(SNAPSHOT_DIR, "verified_foundries_index.json"), masterCat);
+    const railwayShardPath = path.join(SHARDS_DIR, "railway_swarm.json");
+    const railwayFoundryPath = path.join(SHARDS_DIR, "railway_foundry.json");
+    let shardState = { posters: {}, pHashToFile: {}, previews: {} };
+    try {
+        if (fs.existsSync(railwayShardPath)) shardState = JSON.parse(fs.readFileSync(railwayShardPath, "utf8"));
+    } catch {}
+
+    let enrichedMap = {};
+    try {
+        if (fs.existsSync(railwayFoundryPath)) enrichedMap = JSON.parse(fs.readFileSync(railwayFoundryPath, "utf8"));
+    } catch {}
+
+    let pulledTotal = 0, woff2Saved = 0, archivesSaved = 0, dlFailed = 0, logSeq = 0;
+
+    // 3. Continuous pull & ACK loop across all Railway workers
+    while (true) {
+        let anyActive = false;
+        let pulledThisTick = 0;
+
+        await Promise.all(healthyWorkers.map(async (w) => {
+            try {
+                const h = await fetchJson(`${w}/health`, { timeout: 10000 });
+                if (h.running || h.remaining > 0 || h.readyCount > 0) anyActive = true;
+                if (h.readyCount <= 0) return;
+
+                while (true) {
+                    const pack = await fetchJson(`${w}/pull?max=40&maxBytes=16000000`, {
+                        headers: authHeaders,
+                        timeout: 60000,
+                    });
+                    if (!pack.items || pack.items.length === 0) break;
+                    pulledThisTick += pack.items.length;
+
+                    for (const it of pack.items) {
+                        pulledTotal++;
+                        if (it.dlFailed) {
+                            dlFailed++;
+                            const prevFail = Number(shardState.previews[it.canonicalId]?.dlFailCount || 0);
+                            shardState.previews[it.canonicalId] = {
+                                done: Boolean(it.permanent || prevFail + 1 >= 2),
+                                dlFailed: true,
+                                dlFailCount: prevFail + 1,
+                            };
+                            continue;
+                        }
+
+                        for (const wf of it.woff2s || []) {
+                            if (wf.file && wf.b64) {
+                                const wp = path.join(PREVIEWS_DIR, wf.file);
+                                fs.writeFileSync(wp + ".part", Buffer.from(wf.b64, "base64"));
+                                fs.renameSync(wp + ".part", wp);
+                                woff2Saved++;
+                            }
+                        }
+                        if (it.archiveName && it.archiveB64) {
+                            const ap = path.join(VK_ARCHIVES_DIR, it.archiveName);
+                            fs.writeFileSync(ap + ".part", Buffer.from(it.archiveB64, "base64"));
+                            fs.renameSync(ap + ".part", ap);
+                            archivesSaved++;
+                        }
+
+                        shardState.previews[it.canonicalId] = it.previewOk
+                            ? {
+                                  done: true,
+                                  stylesCount: it.stylesCount,
+                                  isVariable: it.isVariable,
+                                  supportsArabic: it.supportsArabic,
+                                  weightManifest: it.weightManifest,
+                              }
+                            : { done: true, failed: true };
+
+                        if (it.meta) {
+                            const fam = fontsById.get(it.canonicalId);
+                            const enr = enrichFromRemoteMeta(fam, it.meta, masterCat, verifiedIndex);
+                            if (enr) {
+                                const prev = enrichedMap[it.canonicalId] || {};
+                                enrichedMap[it.canonicalId] = {
+                                    ...prev,
+                                    ...enr,
+                                    foundry: enr.foundry || prev.foundry || "",
+                                    foundryTier: Math.max(enr.foundryTier || 0, prev.foundryTier || 0),
+                                    verifiedFoundry: Boolean(enr.verifiedFoundry || prev.verifiedFoundry),
+                                    behanceUrl: enr.behanceUrl || prev.behanceUrl || "",
+                                    foundryUrl: enr.foundryUrl || prev.foundryUrl || "",
+                                };
+                            }
+                        }
+                    }
+
+                    await fetchJson(`${w}/ack`, {
+                        method: "POST",
+                        headers: authHeaders,
+                        body: JSON.stringify({ batchId: pack.batchId }),
+                        timeout: 15000,
+                    });
+                }
+            } catch (err) {
+                anyActive = true; // retry next tick on transient pull/network blip
+                console.warn(`[swarm] pull warning (${w}): ${err.message}`);
+            }
+        }));
+
+        if (pulledThisTick > 0) {
+            writeFileAtomic(railwayShardPath, JSON.stringify(shardState));
+            writeFileAtomic(railwayFoundryPath, JSON.stringify(enrichedMap));
+        }
+
+        if (++logSeq % 3 === 0 || pulledThisTick > 0) {
+            console.log(
+                `[swarm] pulled=${pulledTotal.toLocaleString()} (archives=${archivesSaved.toLocaleString()}, woff2=${woff2Saved.toLocaleString()}, dlFail=${dlFailed.toLocaleString()})`
+            );
+        }
+
+        if (!anyActive && pulledThisTick === 0) {
+            console.log("[swarm] All Railway workers finished and all batches ACK'd!");
+            break;
+        }
+        await new Promise((r) => setTimeout(r, args.pollMs));
+    }
+}
+
+main().catch((err) => {
+    console.error("[swarm] FATAL:", err);
+    process.exit(1);
+});

@@ -36,6 +36,11 @@ function writeSnapshotArtifacts({
     try {
         const ep = path.join(snapshotDir, "foundry_enriched.json");
         if (fs.existsSync(ep)) enrichedMap = JSON.parse(fs.readFileSync(ep, "utf8"));
+        const rf = path.join(snapshotDir, "_shards", "railway_foundry.json");
+        if (fs.existsSync(rf)) {
+            const rfMap = JSON.parse(fs.readFileSync(rf, "utf8"));
+            enrichedMap = Object.assign(enrichedMap || {}, rfMap);
+        }
     } catch {}
     let verifiedIndex = null;
     try {

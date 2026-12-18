@@ -89,14 +89,18 @@ async function main() {
         } catch {}
     }, 120000);
 
+    const vkShardArg = process.argv.find((a) => a.startsWith("--vk-shard="));
+    const vkArgs = [
+        "--sources=vk_topic",
+        "--dl-conc=14",
+        "--proc-conc=6",
+        "--skip-thumbs",
+        ...(vkShardArg ? [`--shard=${vkShardArg.split("=")[1]}`] : []),
+        `--state-file=${path.join(SHARDS_DIR, "vk_archives.json")}`,
+    ];
+
     const wave1 = [
-        spawnWorker("vk_archives", [
-            "--sources=vk_topic",
-            "--dl-conc=14",
-            "--proc-conc=6",
-            "--skip-thumbs",
-            `--state-file=${path.join(SHARDS_DIR, "vk_archives.json")}`,
-        ]),
+        spawnWorker("vk_archives", vkArgs),
         spawnWorker("df_archives", [
             "--sources=dafontfile",
             "--dl-conc=4",
