@@ -2,6 +2,8 @@ const fs = require("fs");
 const path = require("path");
 const { slugifyFamilyKey } = require("./utils");
 
+const FILE_ONLY_MIRROR_SOURCES = new Set(["fontshub", "fondfont", "vault_archive"]);
+
 function computeCompositePopularity(canonicalFonts = [], signals = {}) {
     const googleSignals = signals.googleSignals instanceof Map ? signals.googleSignals : new Map();
     const fontshareSignals = signals.fontshareSignals instanceof Map ? signals.fontshareSignals : new Map();
@@ -10,50 +12,54 @@ function computeCompositePopularity(canonicalFonts = [], signals = {}) {
         const gf = googleSignals.get(f.slug) || googleSignals.get(f.canonicalId);
         const fsSig = fontshareSignals.get(f.slug) || fontshareSignals.get(f.canonicalId);
 
-        // 1. Open web usage & trending signal (0..50)
+        // 1. Open web usage & trending signal (0..55) — Google Fonts + Fontshare only
         let webUsageScore = 0;
         let trendingBoost = 0;
         if (gf) {
             const popNorm = Math.max(0, 1 - (gf.popularityRank - 1) / Math.max(1, gf.totalFamilies));
             const trendNorm = Math.max(0, 1 - (gf.trendingRank - 1) / Math.max(1, gf.totalFamilies));
-            webUsageScore = Math.max(webUsageScore, popNorm * 50);
-            trendingBoost = Math.max(trendingBoost, trendNorm * 45);
+            webUsageScore = Math.max(webUsageScore, popNorm * 55);
+            trendingBoost = Math.max(trendingBoost, trendNorm * 50);
         }
         if (fsSig) {
             const fsScore =
-                (fsSig.isTop ? 36 : 0) +
-                (fsSig.isHot ? 12 : 0) +
+                (fsSig.isTop ? 38 : 0) +
+                (fsSig.isHot ? 14 : 0) +
                 Math.min(18, Math.log10(Math.max(10, fsSig.views || 10)) * 3.5);
-            webUsageScore = Math.max(webUsageScore, Math.min(50, fsScore));
+            webUsageScore = Math.max(webUsageScore, Math.min(55, fsScore));
             if (fsSig.isHot || fsSig.isNew) {
-                trendingBoost = Math.max(trendingBoost, fsSig.isHot ? 40 : 28);
+                trendingBoost = Math.max(trendingBoost, fsSig.isHot ? 44 : 30);
             }
         }
 
-        // 2. Cross-source mirror ubiquity (0..24)
-        const mirrorScore = Math.min(24, Math.max(0, (f.mirrors?.length || 1) - 1) * 7 + (f.mirrors?.length ? 6 : 0));
+        // 2. Non-file-host editorial/open-catalog presence (0..20)
+        // Strictly excludes file-only sources (FontsHub, FondFont, Vault) from popularity scoring.
+        const popularityEligibleMirrors = (f.mirrors || []).filter((m) => !FILE_ONLY_MIRROR_SOURCES.has(m.source));
+        const mirrorScore = popularityEligibleMirrors.length > 0
+            ? Math.min(20, (popularityEligibleMirrors.length - 1) * 6 + 8)
+            : 0;
 
         // 3. Family completeness & capabilities (0..18)
         const completenessScore =
-            Math.min(10, Math.log2(Math.max(1, f.stylesCount || 1)) * 2.5) +
-            (f.isVariable ? 5 : 0) +
-            (f.previewWoff2 ? 3 : 0);
+            popularityEligibleMirrors.length > 0 || gf || fsSig
+                ? Math.min(10, Math.log2(Math.max(1, f.stylesCount || 1)) * 2.5) +
+                  (f.isVariable ? 5 : 0) +
+                  (f.previewWoff2 ? 3 : 0)
+                : 0;
 
-        // 4. Verified visual & foundry metadata (0..8)
-        const metaScore =
-            (f.foundry ? 4 : 0) +
-            ((f.thumbHash || (f.posterCandidates && f.posterCandidates.length > 0)) ? 4 : 0);
+        // 4. Verified foundry metadata (0..7)
+        const metaScore = (gf || fsSig || popularityEligibleMirrors.length > 0) && f.foundry ? 7 : 0;
 
         const rawScore = Math.round(Math.min(100, webUsageScore + mirrorScore + completenessScore + metaScore));
 
         const badges = [];
         if (rawScore >= 75) badges.push("Popular");
         if (trendingBoost >= 32) badges.push("Trending");
-        if (f.isVariable) badges.push("Variable");
+        if (f.isVariable && rawScore > 0) badges.push("Variable");
 
         f.popularity = {
             score: rawScore,
-            trendingScore: Math.round(trendingBoost + mirrorScore * 0.5),
+            trendingScore: Math.round(trendingBoost),
             rankOverall: 0,
             rankArabic: null,
             badges,
