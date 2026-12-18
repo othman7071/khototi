@@ -17,12 +17,13 @@ const ARCHIVES_ROOT = process.env.KHOTOTI_ARCHIVES_DIR || "E:\\Othman\\khototi_a
 const VK_ARCHIVES_DIR = path.join(ARCHIVES_ROOT, "vk_topic");
 const TOKEN_PATH = path.join(SNAPSHOT_DIR, ".railway_swarm_token");
 const HEAVY_SHARD_PATH = path.join(SHARDS_DIR, "railway_heavy.json");
+const HEAVY_LIVE_PATH = path.join(SNAPSHOT_DIR, "railway_heavy_live.json");
 
 function parseArgs(argv) {
     const args = {
         workers: [],
-        chunkMb: 8,
-        concPerWorker: 3, // 3 parallel chunks per worker = 12 streams across 4 IPs
+        chunkMb: 6,
+        concPerWorker: 4, // 4 parallel chunks per worker = 16 streams across 4 IPs
         fileConc: 2,      // overlap 2 heavy files concurrently so no tail stall
         minMb: 25,
     };
@@ -237,6 +238,22 @@ async function main() {
     const chunkSize = args.chunkMb * 1048576;
     const perFileConc = Math.max(4, Math.floor((args.workers.length * args.concPerWorker) / args.fileConc));
     let cursor = 0, ok = 0, fail = 0, totalMB = 0;
+    const tStart = Date.now();
+    const writeLive = () => {
+        try {
+            writeFileAtomic(HEAVY_LIVE_PATH, JSON.stringify({
+                active: true,
+                totalJobs: jobs.length,
+                totalGB: Number(totalGB),
+                ok,
+                fail,
+                doneMB: Number(totalMB.toFixed(1)),
+                elapsedSec: Math.round((Date.now() - tStart) / 1000),
+                workersCount: args.workers.length,
+            }));
+        } catch {}
+    };
+    writeLive();
 
     await Promise.all(
         Array.from({ length: args.fileConc }, async () => {
@@ -250,6 +267,7 @@ async function main() {
                     totalMB += res.bytes / 1048576;
                     shard.previews[job.canonicalId] = { done: true, heavyChunked: true };
                     writeFileAtomic(HEAVY_SHARD_PATH, JSON.stringify(shard));
+                    writeLive();
                     console.log(
                         `[chunk-swarm] [${ok + fail}/${jobs.length}] OK ${job.canonicalId} (${(res.bytes / 1048576).toFixed(1)} MB @ ${res.mbPerSec.toFixed(2)} MB/s)`
                     );
@@ -258,11 +276,13 @@ async function main() {
                     fail++;
                     shard.previews[job.canonicalId] = { done: true, dlFailed: true, error: err.message };
                     writeFileAtomic(HEAVY_SHARD_PATH, JSON.stringify(shard));
+                    writeLive();
                     console.log(`[chunk-swarm] [${ok + fail}/${jobs.length}] FAIL ${job.canonicalId}: ${err.message}`);
                 }
             }
         })
     );
+    try { fs.unlinkSync(HEAVY_LIVE_PATH); } catch {}
     console.log(`[chunk-swarm] COMPLETE: ok=${ok}, fail=${fail}, totalMB=${totalMB.toFixed(1)}`);
 }
 

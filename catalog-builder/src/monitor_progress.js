@@ -219,30 +219,49 @@ async function snapshotOnce(prevSample, renderOpts = {}) {
     const freeE = getFreeGB("E");
     const freeC = getFreeGB("C");
 
-    // 1) RAILWAY_PROGRESS.txt
+    // 1) RAILWAY_PROGRESS.txt (Fontshub swarm OR Heavy byte-range chunking mode)
+    let heavyChunkLive = null;
+    try {
+        const hlPath = path.join(SNAPSHOT_DIR, "railway_heavy_live.json");
+        if (fs.existsSync(hlPath)) heavyChunkLive = JSON.parse(fs.readFileSync(hlPath, "utf8"));
+    } catch {}
     const rwOkTotal = workers.reduce((s, w) => s + (w.ok ? (w.dlOk || 0) : 0), 0);
     const rwFailTotal = workers.reduce((s, w) => s + (w.ok ? (w.dlFail || 0) : 0), 0);
     const rwMBTotal = workers.reduce((s, w) => s + (w.ok ? (w.dlMB || 0) : 0), 0);
     const pctRw = rwJobsTotal ? (rwCursorTotal / rwJobsTotal) * 100 : 0;
-    const rwLines = [
-        `KHOTOTI V8 — RAILWAY SWARM PROGRESS  [${new Date().toLocaleTimeString()}]`,
-        `============================================================================`,
-        `Overall Swarm  : ${renderBar(pctRw, 28)} (${rwCursorTotal.toLocaleString()}/${rwJobsTotal.toLocaleString()})`,
-        `Stats          : ok=${rwOkTotal.toLocaleString()} | fail=${rwFailTotal.toLocaleString()} | buffered=${rwBuffered} | dl=${rwMBTotal.toFixed(1)} MB | speed=${rwRatePerMin ? Math.round(rwRatePerMin) + "/m" : "..."} | ETA ${fmtEta(rwRemTotal, rwRatePerMin)}`,
-        `Saved on Disk  : E:\\ fontshub=${fhDiskFiles.toLocaleString()} archives | C:\\ ${woff2Files.toLocaleString()} .woff2 | T3 Foundries=${foundry.tier3.toLocaleString()}`,
-        ``,
-        `Workers (${rwRunning}/${workers.length} active):`,
-    ];
-    for (const w of workers) {
-        if (!w.ok) {
-            rwLines.push(`  ${w.workerId}: UNREACHABLE (${w.err})`);
-            continue;
-        }
-        const pctW = w.totalJobs ? (w.cursor / w.totalJobs) * 100 : 0;
-        rwLines.push(
-            `  ${w.workerId.padEnd(11)} [${(w.outboundIp || "?").padEnd(15)}] ${renderBar(pctW, 20)} ${String(w.cursor).padStart(4)}/${w.totalJobs} | ok=${w.dlOk} fail=${w.dlFail} | ${w.dlMB}MB | q=${w.readyCount}(${w.readyMB}MB) lim=${w.currentLimit}`
-        );
-    }
+    const isChunkMode = rwJobsTotal === 0 && heavyChunkLive && heavyChunkLive.active;
+    const chunkDone = isChunkMode ? (heavyChunkLive.ok || 0) + (heavyChunkLive.fail || 0) : 0;
+    const chunkPct = isChunkMode && heavyChunkLive.totalJobs ? (chunkDone / heavyChunkLive.totalJobs) * 100 : 0;
+    const chunkMbps = isChunkMode && heavyChunkLive.elapsedSec > 5 ? (heavyChunkLive.doneMB / heavyChunkLive.elapsedSec).toFixed(2) : "...";
+    const rwLines = isChunkMode
+        ? [
+              `KHOTOTI V8 — RAILWAY SWARM PROGRESS (HEAVY >25MB CHUNKS)  [${new Date().toLocaleTimeString()}]`,
+              `============================================================================`,
+              `Chunk Swarm    : ${renderBar(chunkPct, 28)} (${chunkDone}/${heavyChunkLive.totalJobs})`,
+              `Stats          : ok=${heavyChunkLive.ok} | fail=${heavyChunkLive.fail} | downloaded=${heavyChunkLive.doneMB} MB (${heavyChunkLive.totalGB} GB batch) | avg=${chunkMbps} MB/s`,
+              `Saved on Disk  : E:\\ vk=${vkDiskFiles.toLocaleString()} fh=${fhDiskFiles.toLocaleString()} | T3 Foundries=${foundry.tier3.toLocaleString()}`,
+              ``,
+              `Railway Relay Workers (${workers.filter((w) => w.ok).length}/${workers.length} online for POST /fetch-chunk):`,
+              ...workers.map((w) =>
+                  w.ok
+                      ? `  ${w.workerId.padEnd(11)} [${(w.outboundIp || "?").padEnd(15)}] ONLINE  — serving 6 MB byte ranges`
+                      : `  ${w.workerId}: UNREACHABLE (${w.err})`
+              ),
+          ]
+        : [
+              `KHOTOTI V8 — RAILWAY SWARM PROGRESS  [${new Date().toLocaleTimeString()}]`,
+              `============================================================================`,
+              `Overall Swarm  : ${renderBar(pctRw, 28)} (${rwCursorTotal.toLocaleString()}/${rwJobsTotal.toLocaleString()})`,
+              `Stats          : ok=${rwOkTotal.toLocaleString()} | fail=${rwFailTotal.toLocaleString()} | buffered=${rwBuffered} | dl=${rwMBTotal.toFixed(1)} MB | speed=${rwRatePerMin ? Math.round(rwRatePerMin) + "/m" : "..."} | ETA ${fmtEta(rwRemTotal, rwRatePerMin)}`,
+              `Saved on Disk  : E:\\ fontshub=${fhDiskFiles.toLocaleString()} archives | C:\\ ${woff2Files.toLocaleString()} .woff2 | T3 Foundries=${foundry.tier3.toLocaleString()}`,
+              ``,
+              `Workers (${rwRunning}/${workers.length} active):`,
+              ...workers.map((w) => {
+                  if (!w.ok) return `  ${w.workerId}: UNREACHABLE (${w.err})`;
+                  const pctW = w.totalJobs ? (w.cursor / w.totalJobs) * 100 : 0;
+                  return `  ${w.workerId.padEnd(11)} [${(w.outboundIp || "?").padEnd(15)}] ${renderBar(pctW, 20)} ${String(w.cursor).padStart(4)}/${w.totalJobs} | ok=${w.dlOk} fail=${w.dlFail} | ${w.dlMB}MB | q=${w.readyCount}(${w.readyMB}MB) lim=${w.currentLimit}`;
+              }),
+          ];
 
     // 2) LOCAL_HEAVY_PROGRESS.txt
     const heavyHandled = heavyDone + heavyFailed;
