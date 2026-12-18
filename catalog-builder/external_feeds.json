@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "description": "Tier 2 external & community font resource sources. Publicly reachable metadata or local drop-in JSON manifests in raw_cache/external/*.json merge cleanly into canonical font mirrors[] without bypassing Cloudflare, login walls, or CAPTCHAs.",
+  "sourceMeta": {
+    "dafontfile": {
+      "label": "DafontFile",
+      "homeUrl": "https://dafontfile.org/",
+      "downloadType": "external_page",
+      "defaultPasswordHint": "dafontfile.org"
+    },
+    "softarchive": {
+      "label": "Soft Archive",
+      "homeUrl": "https://softarchive.is/graphics/tag/fonts",
+      "downloadType": "external_page",
+      "defaultPasswordHint": null
+    },
+    "vk_board": {
+      "label": "VK Font Archive",
+      "homeUrl": "https://vk.com/topic-178186634_39300099",
+      "downloadType": "external_page",
+      "defaultPasswordHint": null
+    },
+    "gfxhub": {
+      "label": "GFX Hub",
+      "homeUrl": "https://gfx-hub.co/2d-graphics/fonts/",
+      "downloadType": "external_page",
+      "defaultPasswordHint": null
+    },
+    "gfxtra": {
+      "label": "GFXtra",
+      "homeUrl": "https://www.gfxtra31.com/fonts/",
+      "downloadType": "external_page",
+      "defaultPasswordHint": null
+    },
+    "psdly": {
+      "label": "Psdly",
+      "homeUrl": "https://www.psdly.to/fonts",
+      "downloadType": "external_page",
+      "defaultPasswordHint": null
+    },
+    "photoshablon": {
+      "label": "Photoshablon",
+      "homeUrl": "https://photoshablon.com/news/shrifty_dlja_dizajna/1-0-35",
+      "downloadType": "external_page",
+      "defaultPasswordHint": null
+    },
+    "freepsdvn": {
+      "label": "Free PSDVN",
+      "homeUrl": "https://freepsdvn.com/font/",
+      "downloadType": "external_page",
+      "defaultPasswordHint": null
+    },
+    "photoshopvip": {
+      "label": "Photoshop VIP",
+      "homeUrl": "https://photoshopvip.net/category/freebies/font",
+      "downloadType": "external_page",
+      "defaultPasswordHint": null
+    },
+    "desirefx": {
+      "label": "Desire FX",
+      "homeUrl": "https://desirefx.me/category/fonts/",
+      "downloadType": "external_page",
+      "defaultPasswordHint": null
+    }
+  },
+  "entries": []
+}

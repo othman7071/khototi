@@ -1,6 +1,9 @@
 # Dependencies & Build Outputs
 node_modules/
 font-vault/node_modules/
+catalog-builder/node_modules/
+catalog-builder/raw_cache/
+vault_snapshots/
 font-vault/dist/
 font-vault/out/
 __pycache__/
