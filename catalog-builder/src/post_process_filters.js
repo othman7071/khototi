@@ -124,7 +124,7 @@ async function main() {
 
     // Scan archives on disk
     const queue = [];
-    for (const sub of ["vk_topic", "dafontfile"]) {
+    for (const sub of ["vk_topic", "dafontfile", "fontshub"]) {
         const dir = path.join(ARCHIVES_ROOT, sub);
         if (!fs.existsSync(dir)) continue;
         for (const fn of fs.readdirSync(dir)) {

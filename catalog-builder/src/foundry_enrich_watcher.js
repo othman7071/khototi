@@ -287,9 +287,36 @@ function resolveCandidate({ fam, meta, masterCat, verifiedIndex }) {
     return out;
 }
 
+function isStrictFiuMatch(targetSlug, fiuSlug) {
+    if (!targetSlug || !fiuSlug) return false;
+    if (fiuSlug === targetSlug) return true;
+    if (fiuSlug.length >= 4 && targetSlug.startsWith(fiuSlug + "-")) return true;
+    return new RegExp(`^${targetSlug}-(?:pro|std|sans|serif|mono|display|text|arabic)$`).test(fiuSlug);
+}
+
+function applyFiuHitToRecord(rec, hit, verifiedIndex) {
+    const keepExistingFoundry = rec.foundry && (rec.foundryTier >= 3 && /OpenTypeVendID|OpenTypeDomain|Fontshare|CatalogRegistry/.test(rec.foundrySource || ""));
+    const finalFoundry = keepExistingFoundry ? rec.foundry : (hit.foundry || rec.foundry || "");
+    const vf = finalFoundry ? matchVerifiedFoundry(finalFoundry, verifiedIndex) : null;
+    const finalUrl = keepExistingFoundry
+        ? (rec.foundryUrl || vf?.url || hit.url)
+        : (vf?.url || hit.url || rec.foundryUrl || "");
+    return {
+        ...rec,
+        foundry: finalFoundry,
+        foundryTier: 3,
+        verifiedFoundry: true,
+        foundrySource: rec.foundry ? `${rec.foundrySource}+FontsInUse` : "FontsInUse",
+        designer: rec.designer || hit.designer || "",
+        fontsInUseCount: hit.usesCount || 1,
+        fontsInUseUrl: hit.url,
+        foundryUrl: finalUrl,
+    };
+}
+
 async function queryFontsInUse(familyName) {
     const cleanQ = String(familyName || "")
-        .replace(/\b(?:pro|std|lt|mt|arabic|vf|variable|condensed|regular|bold|font)\b/gi, "")
+        .replace(/\b(?:pro|std|lt|mt|arabic|vf|variable|condensed|regular|bold|font|superfamily|complete|collection|family)\b/gi, "")
         .replace(/\s+/g, " ")
         .trim();
     if (!cleanQ || cleanQ.length < 3) return { status: "skip" };
@@ -313,7 +340,7 @@ async function queryFontsInUse(familyName) {
         while ((m = rx.exec(mainChunk)) !== null) {
             const p = m[1];
             const fiuSlug = m[3];
-            if (fiuSlug === targetSlug || fiuSlug.startsWith(targetSlug + "-") || targetSlug.startsWith(fiuSlug + "-")) {
+            if (isStrictFiuMatch(targetSlug, fiuSlug)) {
                 bestPath = p;
                 if (m[4]) searchUsesCount = Number(m[4].replace(/,/g, "")) || 0;
                 break;
@@ -355,7 +382,7 @@ async function queryFontsInUse(familyName) {
 function scanArchivesOnDisk(famBySlug) {
     const found = [];
     const cutoff = Date.now() - 3500;
-    for (const sub of ["vk_topic", "dafontfile"]) {
+    for (const sub of ["vk_topic", "dafontfile", "fontshub"]) {
         const dir = path.join(ARCHIVES_ROOT, sub);
         if (!fs.existsSync(dir)) continue;
         let files = [];
@@ -556,17 +583,7 @@ async function main() {
                 if (lookupCache.fiu[qKey]) {
                     const cached = lookupCache.fiu[qKey];
                     if (cached.status === "hit" && !rec.fontsInUseUrl) {
-                        enrichedMap[fam.canonicalId] = {
-                            ...rec,
-                            foundry: cached.foundry || rec.foundry || "",
-                            foundryTier: 3,
-                            verifiedFoundry: true,
-                            foundrySource: rec.foundry ? `${rec.foundrySource}+FontsInUse` : "FontsInUse",
-                            designer: rec.designer || cached.designer || "",
-                            fontsInUseCount: cached.usesCount || 1,
-                            fontsInUseUrl: cached.url,
-                            foundryUrl: rec.foundryUrl || cached.url,
-                        };
+                        enrichedMap[fam.canonicalId] = applyFiuHitToRecord(rec, cached, verifiedIndex);
                     }
                     continue;
                 }
@@ -581,17 +598,7 @@ async function main() {
                 }
                 lookupCache.fiu[qKey] = fiuRes;
                 if (fiuRes.status === "hit") {
-                    enrichedMap[fam.canonicalId] = {
-                        ...rec,
-                        foundry: fiuRes.foundry || rec.foundry || "",
-                        foundryTier: 3,
-                        verifiedFoundry: true,
-                        foundrySource: rec.foundry ? `${rec.foundrySource}+FontsInUse` : "FontsInUse",
-                        designer: rec.designer || fiuRes.designer || "",
-                        fontsInUseCount: fiuRes.usesCount || 1,
-                        fontsInUseUrl: fiuRes.url,
-                        foundryUrl: rec.foundryUrl || fiuRes.url,
-                    };
+                    enrichedMap[fam.canonicalId] = applyFiuHitToRecord(rec, fiuRes, verifiedIndex);
                 }
                 await new Promise((r) => setTimeout(r, 450));
             }
