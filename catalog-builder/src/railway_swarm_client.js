@@ -228,16 +228,23 @@ async function main() {
     const assignedTotal = shards.reduce((acc, s) => acc + s.length, 0);
     console.log(`[swarm] Total pending VK jobs: ${jobs.length.toLocaleString()} -> assigning ${assignedTotal.toLocaleString()} across ${healthyWorkers.length} Railway workers (totalWays=${totalWays})`);
 
-    await Promise.all(healthyWorkers.map(async (w, idx) => {
-        const h = workerHealthMap.get(w);
-        if (h && h.totalJobs > 0) {
-            console.log(`[swarm] Worker ${w} already has ${h.totalJobs.toLocaleString()} jobs queued — skipping re-seed.`);
-            return;
+    // Seed helper for initial run AND automatic self-healing if a container OOM-restarts
+    const seedWorkerShard = async (w, wIdx) => {
+        const { jobs: curJobs } = buildPendingVkJobs(args.includeFailed1);
+        const shardJobs = [];
+        for (const j of curJobs) {
+            if (shardBucket(j.canonicalId, totalWays) === wIdx) {
+                shardJobs.push({
+                    canonicalId: j.canonicalId,
+                    url: j.url,
+                    bytes: j.bytes,
+                    ext: j.ext,
+                });
+            }
         }
-        const chunk = shards[idx];
-        // Seed in chunks of 4000 so payloads stay tiny (~400 KB gzip)
-        for (let off = 0; off < chunk.length; off += 4000) {
-            const slice = chunk.slice(off, off + 4000);
+        if (shardJobs.length === 0) return 0;
+        for (let off = 0; off < shardJobs.length; off += 4000) {
+            const slice = shardJobs.slice(off, off + 4000);
             const gz = zlib.gzipSync(JSON.stringify(slice));
             const res = await fetch(`${w}/seed`, {
                 method: "POST",
@@ -247,7 +254,17 @@ async function main() {
             });
             if (!res.ok) throw new Error(`Seed failed on ${w}: HTTP ${res.status}`);
         }
-        console.log(`[swarm] Seeded ${chunk.length.toLocaleString()} jobs -> ${w}`);
+        console.log(`[swarm] Seeded ${shardJobs.length.toLocaleString()} jobs -> ${w} (shard ${wIdx}/${totalWays})`);
+        return shardJobs.length;
+    };
+
+    await Promise.all(healthyWorkers.map(async (w, idx) => {
+        const h = workerHealthMap.get(w);
+        if (h && h.totalJobs > 0) {
+            console.log(`[swarm] Worker ${w} already has ${h.totalJobs.toLocaleString()} jobs queued — skipping re-seed.`);
+            return;
+        }
+        await seedWorkerShard(w, idx);
     }));
 
     const masterCat = loadMasterFoundryCatalog();
@@ -278,10 +295,16 @@ async function main() {
         } catch {}
     }, 5000);
 
-    const runWorkerPuller = async (w) => {
+    const runWorkerPuller = async (w, wIdx) => {
         while (true) {
             try {
                 const h = await fetchJson(`${w}/health`, { timeout: 10000 });
+                if (h.totalJobs === 0) {
+                    const reseeded = await seedWorkerShard(w, wIdx);
+                    if (reseeded === 0) break;
+                    await new Promise((r) => setTimeout(r, 2000));
+                    continue;
+                }
                 if (!h.running && h.remaining === 0 && h.readyCount === 0) {
                     break;
                 }
@@ -290,7 +313,7 @@ async function main() {
                     continue;
                 }
 
-                const pack = await fetchJson(`${w}/pull?max=6&maxBytes=3000000`, {
+                const pack = await fetchJson(`${w}/pull?max=4&maxBytes=2500000`, {
                     headers: authHeaders,
                     timeout: 120000,
                 });
@@ -370,7 +393,7 @@ async function main() {
     };
 
     // 3. Independent parallel pull & ACK loops (zero barrier blocking across workers)
-    await Promise.all(healthyWorkers.map((w) => runWorkerPuller(w)));
+    await Promise.all(healthyWorkers.map((w, idx) => runWorkerPuller(w, idx)));
     clearInterval(saveDirtyTimer);
     if (dirty) {
         writeFileAtomic(railwayShardPath, JSON.stringify(shardState));

@@ -65,7 +65,7 @@ class PythonWorker {
     }
 }
 
-const pyPool = [new PythonWorker(), new PythonWorker(), new PythonWorker()];
+const pyPool = [new PythonWorker(), new PythonWorker()];
 let pyRR = 0;
 
 const state = {
@@ -344,9 +344,9 @@ const server = http.createServer(async (req, res) => {
             };
         });
 
-        const gz = zlib.gzipSync(JSON.stringify({ batchId, workerId: WORKER_ID, items: payloadItems }));
-        res.writeHead(200, { "Content-Type": "application/json", "Content-Encoding": "gzip" });
-        return res.end(gz);
+        const jsonBuf = Buffer.from(JSON.stringify({ batchId, workerId: WORKER_ID, items: payloadItems }), "utf8");
+        res.writeHead(200, { "Content-Type": "application/json" });
+        return res.end(jsonBuf);
     }
 
     if (u.pathname === "/ack" && req.method === "POST") {
