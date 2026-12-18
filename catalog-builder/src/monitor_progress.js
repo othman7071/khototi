@@ -112,12 +112,31 @@ async function fetchWorkers() {
     );
 }
 
-async function snapshotOnce(prevSample, renderOpts = {}) {
+let _cachedCatalogMeta = null;
+function getCatalogMeta() {
+    if (_cachedCatalogMeta) return _cachedCatalogMeta;
     const cat = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(SNAPSHOT_DIR, "catalog_master.json.gz")))).fonts || [];
     const totalArchiveFonts = cat.filter((f) =>
         (f.mirrors || []).some((m) => (m.source === "vk_topic" || m.source === "dafontfile") && m.downloadType === "direct_archive")
     ).length;
     const totalWithPoster = cat.filter((f) => f.thumbHash || f.posterUrlFallback || (f.mirrors || []).some((m) => m.posterUrl)).length;
+    const heavyList = [];
+    const vkById = new Map();
+    for (const f of cat) {
+        const vk = (f.mirrors || []).find((m) => m.source === "vk_topic" && m.downloadType === "direct_archive");
+        if (!vk) continue;
+        const b = Number(vk.fileBytes || 0);
+        if (b > 25 * 1048576) {
+            heavyList.push({ canonicalId: f.canonicalId, bytes: b });
+            vkById.set(f.canonicalId, b);
+        }
+    }
+    _cachedCatalogMeta = { totalFonts: cat.length, totalArchiveFonts, totalWithPoster, heavyList, vkById };
+    return _cachedCatalogMeta;
+}
+
+async function snapshotOnce(prevSample, renderOpts = {}) {
+    const { totalFonts, totalArchiveFonts, totalWithPoster, heavyList, vkById } = getCatalogMeta();
 
     const { previews, posters } = loadMergedState();
     let pvDoneOk = 0, pvDlFail = 0, pvHandled = 0;
@@ -156,23 +175,15 @@ async function snapshotOnce(prevSample, renderOpts = {}) {
     const foundry = loadFoundryStats();
 
     // Exact >25MB heavy VK stats + active .part files on local PC
-    let heavyTotal = 0, heavyDone = 0, heavyFailed = 0, heavyTotalBytes = 0, heavyDoneBytes = 0;
-    const vkById = new Map();
-    for (const f of cat) {
-        const vk = (f.mirrors || []).find((m) => m.source === "vk_topic" && m.downloadType === "direct_archive");
-        if (!vk) continue;
-        const b = Number(vk.fileBytes || 0);
-        if (b > 25 * 1048576) {
-            heavyTotal++;
-            heavyTotalBytes += b;
-            vkById.set(f.canonicalId, b);
-            const pv = previews[f.canonicalId];
-            if (pv && pv.done) {
-                if (pv.dlFailed) heavyFailed++;
-                else {
-                    heavyDone++;
-                    heavyDoneBytes += b;
-                }
+    let heavyTotal = heavyList.length, heavyDone = 0, heavyFailed = 0, heavyTotalBytes = 0, heavyDoneBytes = 0;
+    for (const h of heavyList) {
+        heavyTotalBytes += h.bytes;
+        const pv = previews[h.canonicalId];
+        if (pv && pv.done) {
+            if (pv.dlFailed) heavyFailed++;
+            else {
+                heavyDone++;
+                heavyDoneBytes += h.bytes;
             }
         }
     }
@@ -286,7 +297,7 @@ async function snapshotOnce(prevSample, renderOpts = {}) {
     lines.push(`KHOTOTI V8 LIVE MONITOR  [${new Date().toLocaleTimeString()}]  (updates in-place)`);
     lines.push(`Archives+WOFF2 : ${bar} (${totalProcessed.toLocaleString()}/${totalArchiveFonts.toLocaleString()}) | ok=${pvDoneOk.toLocaleString()} fail=${pvDlFail.toLocaleString()} buf=${rwBuffered} | ${speedStr} | ETA ${etaStr}`);
     lines.push(`Thumbnails WebP: ${renderBar(pctThumbs, 26)} (${postersOk.toLocaleString()}/${totalWithPoster.toLocaleString()} posters, ${webpFiles.toLocaleString()} .webp)`);
-    lines.push(`Foundry Tiering: ${renderBar(((foundry.tier3 + foundry.tier2) / Math.max(1, cat.length)) * 100, 26)} (insp=${foundry.inspected.toLocaleString()} | T3=${foundry.tier3.toLocaleString()} | T2=${foundry.tier2.toLocaleString()} | FIU=${foundry.fiu.toLocaleString()} | Be=${foundry.behance.toLocaleString()})`);
+    lines.push(`Foundry Tiering: ${renderBar(((foundry.tier3 + foundry.tier2) / Math.max(1, totalFonts)) * 100, 26)} (insp=${foundry.inspected.toLocaleString()} | T3=${foundry.tier3.toLocaleString()} | T2=${foundry.tier2.toLocaleString()} | FIU=${foundry.fiu.toLocaleString()} | Be=${foundry.behance.toLocaleString()})`);
     lines.push(`Disk Assets    : E:\\ vk=${vkDiskFiles.toLocaleString()} fh=${fhDiskFiles.toLocaleString()} df=${dfDiskFiles.toLocaleString()} | C:\\ ${woff2Files.toLocaleString()} .woff2 | Free: E=${freeE}GB C=${freeC}GB`);
     for (const w of workers) {
         if (!w.ok) {
@@ -340,10 +351,39 @@ async function snapshotOnce(prevSample, renderOpts = {}) {
     };
 }
 
+function waitForNextTickOrFsEvent(maxWaitMs) {
+    return new Promise((resolve) => {
+        let settled = false;
+        const watchers = [];
+        let debounceTimer = null;
+        const done = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(maxTimer);
+            clearTimeout(debounceTimer);
+            for (const w of watchers) {
+                try { w.close(); } catch {}
+            }
+            resolve();
+        };
+        const maxTimer = setTimeout(done, maxWaitMs);
+        const onChange = (_ev, fn) => {
+            if (fn && (fn.endsWith(".txt") || fn.endsWith(".tmp"))) return;
+            clearTimeout(debounceTimer);
+            debounceTimer = setTimeout(done, 350);
+        };
+        for (const dir of [SHARDS_DIR, path.join(ARCHIVES_ROOT, "vk_topic"), path.join(SNAPSHOT_DIR, "previews")]) {
+            try {
+                if (fs.existsSync(dir)) watchers.push(fs.watch(dir, onChange));
+            } catch {}
+        }
+    });
+}
+
 async function main() {
     const watch = process.argv.includes("--watch");
     const oneLine = process.argv.includes("--oneline");
-    const intervalSec = Math.max(5, Number((process.argv.find((a) => a.startsWith("--interval=")) || "").split("=")[1] || (oneLine ? 5 : 10)));
+    const intervalSec = Math.max(1, Number((process.argv.find((a) => a.startsWith("--interval=")) || "").split("=")[1] || (oneLine ? 3 : 3)));
     if (watch && process.stdout.isTTY && !oneLine) {
         process.stdout.write("\x1b[2J\x1b[H\x1b[?25l");
         const restore = () => { try { process.stdout.write("\x1b[?25h\n"); } catch {} process.exit(0); };
@@ -364,7 +404,7 @@ async function main() {
             if (!watch || process.stdout.isTTY) console.error("[monitor] tick error:", err.message);
             if (!watch) break;
         }
-        await new Promise((r) => setTimeout(r, intervalSec * 1000));
+        await waitForNextTickOrFsEvent(intervalSec * 1000);
     }
     if (watch && process.stdout.isTTY && !oneLine) {
         process.stdout.write("\x1b[?25h\n");
