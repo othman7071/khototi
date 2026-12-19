@@ -307,6 +307,19 @@ function createWindow(forceShow = null) {
                     })()`);
                     await snap("audit_browse_grid.png");
 
+                    const varFilterStats = await mainWindow.webContents.executeJavaScript(`(() => {
+                        const btn = document.getElementById('flt-tech-var');
+                        const beforeCount = document.getElementById('af-results-count')?.textContent;
+                        const beforeFirst = [...document.querySelectorAll('#af-browse-cards .af-fc-name')].slice(0, 4).map(e => e.textContent);
+                        btn?.click();
+                        const afterCount = document.getElementById('af-results-count')?.textContent;
+                        const afterActive = btn?.classList.contains('active');
+                        const afterFirst = [...document.querySelectorAll('#af-browse-cards .af-fc-name')].slice(0, 4).map(e => e.textContent);
+                        const chips = [...document.querySelectorAll('#af-active-chips .af-chip')].map(e => e.textContent);
+                        btn?.click();
+                        return { foundBtn: Boolean(btn), beforeCount, afterCount, afterActive, beforeFirst, afterFirst, chips };
+                    })()`);
+
                     await mainWindow.webContents.executeJavaScript(`document.getElementById('btn-mode-list')?.click();`);
                     await new Promise((r) => setTimeout(r, 1200));
                     const listImgs = await mainWindow.webContents.executeJavaScript(`document.querySelectorAll('#af-browse-cards .af-list-thumbs-strip img').length`);
@@ -332,7 +345,7 @@ function createWindow(forceShow = null) {
                     }))()`);
                     await snap("audit_family.png");
 
-                    console.log("ADOBE_AUDIT_OK", JSON.stringify({ browseStats, listImgs, foundrySample, famStats }, null, 2));
+                    console.log("ADOBE_AUDIT_OK", JSON.stringify({ browseStats, varFilterStats, listImgs, foundrySample, famStats }, null, 2));
                 } catch (e) {
                     console.error("ADOBE_AUDIT_ERR", e);
                 } finally {
