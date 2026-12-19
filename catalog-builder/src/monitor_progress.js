@@ -287,8 +287,10 @@ async function snapshotOnce(prevSample, renderOpts = {}) {
         `Throughput     : ${heavyRatePerMin ? heavyRatePerMin.toFixed(1) + " packs/m" : "..."} | ETA ${fmtEta(heavyRem, heavyRatePerMin)} | Free Space: E=${freeE}GB C=${freeC}GB`,
         `Foundry Enrich : insp=${foundry.inspected.toLocaleString()} | Tier3=${foundry.tier3.toLocaleString()} | Tier2=${foundry.tier2.toLocaleString()} | FIU=${foundry.fiu.toLocaleString()} | Behance=${foundry.behance.toLocaleString()}`,
         ``,
-        `Currently Downloading (${activeParts.length} active streams):`,
-        ...(activeParts.length
+        `Currently Downloading (${Array.isArray(heavyChunkLive?.activeFiles) && heavyChunkLive.activeFiles.length ? heavyChunkLive.activeFiles.length : activeParts.length} active streams):`,
+        ...(Array.isArray(heavyChunkLive?.activeFiles) && heavyChunkLive.activeFiles.length
+            ? heavyChunkLive.activeFiles.map((af) => `  - ${af.id}: ${renderBar(af.pct || 0, 18)} (${af.doneMB}/${af.totalMB} MB @ ${af.mbPerSec || "..."} MB/s)`)
+            : activeParts.length
             ? activeParts.map((p) => `  - ${p.name} (target: ${p.targetMB} MB)`)
             : [`  (none currently writing .part — waiting for next batch or finished)`]),
     ];
@@ -368,7 +370,7 @@ function waitForNextTickOrFsEvent(maxWaitMs) {
         };
         const maxTimer = setTimeout(done, maxWaitMs);
         const onChange = (_ev, fn) => {
-            if (fn && (fn.endsWith(".txt") || fn.endsWith(".tmp"))) return;
+            if (!fn || fn.endsWith(".txt") || fn.endsWith(".tmp")) return;
             clearTimeout(debounceTimer);
             debounceTimer = setTimeout(done, 350);
         };
@@ -377,6 +379,11 @@ function waitForNextTickOrFsEvent(maxWaitMs) {
                 if (fs.existsSync(dir)) watchers.push(fs.watch(dir, onChange));
             } catch {}
         }
+        try {
+            watchers.push(fs.watch(SNAPSHOT_DIR, (_ev, fn) => {
+                if (fn === "railway_heavy_live.json") onChange(_ev, fn);
+            }));
+        } catch {}
     });
 }
 

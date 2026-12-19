@@ -24,18 +24,19 @@ function parseArgs(argv) {
         workers: [],
         chunkMb: 6,
         concPerWorker: 4, // 4 parallel chunks per worker = 16 streams across 4 IPs
-        fileConc: 2,      // overlap 2 heavy files concurrently so no tail stall
+        fileConc: 1,      // focus full 16 streams per mega-pack when tail files remain
         minMb: 25,
+        retryChunkErrors: argv.includes("--retry-chunk-errors"),
     };
     for (const a of argv) {
         if (a.startsWith("--workers=")) {
             args.workers = a.slice("--workers=".length).split(",").map((s) => s.trim().replace(/\/+$/, "")).filter(Boolean);
         } else if (a.startsWith("--chunk-mb=")) {
-            args.chunkMb = Math.max(2, Math.min(16, Number(a.split("=")[1] || 8)));
+            args.chunkMb = Math.max(2, Math.min(16, Number(a.split("=")[1] || 6)));
         } else if (a.startsWith("--conc-per-worker=")) {
-            args.concPerWorker = Math.max(1, Math.min(6, Number(a.split("=")[1] || 3)));
+            args.concPerWorker = Math.max(1, Math.min(8, Number(a.split("=")[1] || 4)));
         } else if (a.startsWith("--file-conc=")) {
-            args.fileConc = Math.max(1, Math.min(4, Number(a.split("=")[1] || 2)));
+            args.fileConc = Math.max(1, Math.min(4, Number(a.split("=")[1] || 1)));
         } else if (a.startsWith("--min-mb=")) {
             args.minMb = Math.max(1, Number(a.split("=")[1] || 25));
         }
@@ -61,7 +62,7 @@ function loadMergedPreviews() {
     return previews;
 }
 
-function buildHeavyJobs(minBytes) {
+function buildHeavyJobs(minBytes, retryChunkErrors = false) {
     const cat = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(SNAPSHOT_DIR, "catalog_master.json.gz"))));
     const previews = loadMergedPreviews();
     const jobs = [];
@@ -72,6 +73,7 @@ function buildHeavyJobs(minBytes) {
         if (bytes <= minBytes) continue;
         const pv = previews[f.canonicalId];
         if (pv && pv.done && !pv.dlFailed) continue;
+        if (pv && pv.dlFailed && (!retryChunkErrors || !/Chunk \d+ failed/i.test(String(pv.error || "")))) continue;
         const rawExt = path.extname(vk.url.split("?")[0]) || ".zip";
         const ext = /\.(zip|rar|7z|otf|ttf|woff2?)$/i.test(rawExt) ? rawExt.toLowerCase() : ".zip";
         const archivePath = path.join(VK_ARCHIVES_DIR, `${f.canonicalId}${ext}`);
@@ -137,8 +139,20 @@ async function fetchChunkViaWorker(workerUrl, token, targetUrl, start, end) {
     return buf;
 }
 
-async function downloadFileChunked(job, workers, token, chunkSize, concTotal) {
+async function downloadFileChunked(job, workers, token, chunkSize, concTotal, onChunkProgress = null) {
     let cdnUrl = job.url.includes("vk.com/") ? await resolveVkCdn(job.url) : job.url;
+    let resolvedAt = Date.now();
+    let refreshPromise = null;
+    const ensureFreshCdn = async (force = false) => {
+        if (!job.url.includes("vk.com/")) return cdnUrl;
+        if (!force && Date.now() - resolvedAt < 180000) return cdnUrl;
+        if (!refreshPromise) {
+            refreshPromise = resolveVkCdn(job.url)
+                .then((u) => { cdnUrl = u; resolvedAt = Date.now(); return u; })
+                .finally(() => { refreshPromise = null; });
+        }
+        return refreshPromise;
+    };
 
     // Verify exact Content-Length via 1-byte range probe
     let totalBytes = job.bytes;
@@ -167,38 +181,66 @@ async function downloadFileChunked(job, workers, token, chunkSize, concTotal) {
     }
 
     const partPath = `${job.archivePath}.part`;
-    const fd = fs.openSync(partPath, "w");
+    const bitmapPath = `${job.archivePath}.chunks.json`;
+    let doneSet = new Set();
+    let canResume = false;
+    try {
+        if (fs.existsSync(partPath) && fs.existsSync(bitmapPath) && fs.statSync(partPath).size === totalBytes) {
+            const bm = JSON.parse(fs.readFileSync(bitmapPath, "utf8"));
+            if (bm.totalBytes === totalBytes && bm.chunkSize === chunkSize && Array.isArray(bm.done)) {
+                doneSet = new Set(bm.done);
+                canResume = true;
+            }
+        }
+    } catch {}
+
+    const fd = fs.openSync(partPath, canResume ? "r+" : "w");
+    const pendingChunks = chunks.filter((c) => !doneSet.has(c.idx));
     let cursor = 0;
     let permErr = null;
-    let dlBytes = 0;
+    let dlBytes = doneSet.size * chunkSize;
+    let newBytes = 0;
     const t0 = Date.now();
+    let lastBmFlush = Date.now();
 
     try {
-        fs.ftruncateSync(fd, totalBytes);
+        if (!canResume) fs.ftruncateSync(fd, totalBytes);
         await Promise.all(
-            Array.from({ length: Math.min(concTotal, chunks.length) }, async () => {
+            Array.from({ length: Math.min(concTotal, Math.max(1, pendingChunks.length)) }, async () => {
                 while (!permErr) {
-                    const cIdx = cursor++;
-                    if (cIdx >= chunks.length) break;
-                    const ch = chunks[cIdx];
+                    const pIdx = cursor++;
+                    if (pIdx >= pendingChunks.length) break;
+                    const ch = pendingChunks[pIdx];
                     let done = false;
-                    for (let attempt = 0; attempt < workers.length * 2; attempt++) {
+                    for (let attempt = 0; attempt < workers.length * 3; attempt++) {
                         const w = workers[(ch.idx + attempt) % workers.length];
                         try {
-                            const buf = await fetchChunkViaWorker(w, token, cdnUrl, ch.start, ch.end);
+                            const activeUrl = await ensureFreshCdn(false);
+                            const buf = await fetchChunkViaWorker(w, token, activeUrl, ch.start, ch.end);
                             fs.writeSync(fd, buf, 0, buf.length, ch.start);
                             dlBytes += buf.length;
+                            newBytes += buf.length;
+                            doneSet.add(ch.idx);
+                            if (Date.now() - lastBmFlush > 2500) {
+                                lastBmFlush = Date.now();
+                                try { writeFileAtomic(bitmapPath, JSON.stringify({ totalBytes, chunkSize, done: Array.from(doneSet) })); } catch {}
+                                if (onChunkProgress) onChunkProgress(dlBytes, totalBytes, newBytes / Math.max(0.5, (Date.now() - t0) / 1000));
+                            }
                             done = true;
                             break;
                         } catch (err) {
-                            if (err.permanent) {
+                            // Never treat HTTP 410 mid-file as fatal before refreshing VK CDN URL!
+                            if (job.url.includes("vk.com/")) {
+                                try {
+                                    await ensureFreshCdn(true);
+                                } catch (rErr) {
+                                    if (rErr.permanent) { permErr = rErr; break; }
+                                }
+                            } else if (err.permanent) {
                                 permErr = err;
                                 break;
                             }
-                            if (attempt === workers.length - 1 && job.url.includes("vk.com/")) {
-                                try { cdnUrl = await resolveVkCdn(job.url); } catch {}
-                            }
-                            await new Promise((r) => setTimeout(r, 800));
+                            await new Promise((r) => setTimeout(r, 700));
                         }
                     }
                     if (!done && !permErr) {
@@ -213,8 +255,9 @@ async function downloadFileChunked(job, workers, token, chunkSize, concTotal) {
     }
 
     fs.renameSync(partPath, job.archivePath);
+    try { fs.unlinkSync(bitmapPath); } catch {}
     const secs = Math.max(0.1, (Date.now() - t0) / 1000);
-    return { bytes: dlBytes, mbPerSec: dlBytes / 1048576 / secs };
+    return { bytes: totalBytes, mbPerSec: Math.max(newBytes, 1) / 1048576 / secs };
 }
 
 async function main() {
@@ -226,7 +269,7 @@ async function main() {
         process.exit(1);
     }
     const token = process.env.RAILWAY_SWARM_TOKEN || fs.readFileSync(TOKEN_PATH, "utf8").trim();
-    const jobs = buildHeavyJobs(args.minMb * 1048576);
+    const jobs = buildHeavyJobs(args.minMb * 1048576, args.retryChunkErrors);
     const totalGB = (jobs.reduce((s, j) => s + j.bytes, 0) / 1073741824).toFixed(2);
     console.log(`[chunk-swarm] Found ${jobs.length} remaining >${args.minMb}MB VK packs (${totalGB} GB) across ${args.workers.length} Railway workers`);
     if (!jobs.length) return;
@@ -239,17 +282,20 @@ async function main() {
     const perFileConc = Math.max(4, Math.floor((args.workers.length * args.concPerWorker) / args.fileConc));
     let cursor = 0, ok = 0, fail = 0, totalMB = 0;
     const tStart = Date.now();
+    const activeFiles = new Map();
     const writeLive = () => {
         try {
+            const activeDoneMB = Array.from(activeFiles.values()).reduce((s, x) => s + (x.doneMB || 0), 0);
             writeFileAtomic(HEAVY_LIVE_PATH, JSON.stringify({
                 active: true,
                 totalJobs: jobs.length,
                 totalGB: Number(totalGB),
                 ok,
                 fail,
-                doneMB: Number(totalMB.toFixed(1)),
+                doneMB: Number((totalMB + activeDoneMB).toFixed(1)),
                 elapsedSec: Math.round((Date.now() - tStart) / 1000),
                 workersCount: args.workers.length,
+                activeFiles: Array.from(activeFiles.values()),
             }));
         } catch {}
     };
@@ -261,8 +307,20 @@ async function main() {
                 const idx = cursor++;
                 if (idx >= jobs.length) break;
                 const job = jobs[idx];
+                activeFiles.set(job.canonicalId, { id: job.canonicalId, doneMB: 0, totalMB: Number((job.bytes / 1048576).toFixed(1)), pct: 0 });
+                writeLive();
                 try {
-                    const res = await downloadFileChunked(job, args.workers, token, chunkSize, perFileConc);
+                    const res = await downloadFileChunked(job, args.workers, token, chunkSize, perFileConc, (doneB, totB, bps) => {
+                        activeFiles.set(job.canonicalId, {
+                            id: job.canonicalId,
+                            doneMB: Number((doneB / 1048576).toFixed(1)),
+                            totalMB: Number((totB / 1048576).toFixed(1)),
+                            pct: Number(((doneB / totB) * 100).toFixed(1)),
+                            mbPerSec: Number((bps / 1048576).toFixed(2)),
+                        });
+                        writeLive();
+                    });
+                    activeFiles.delete(job.canonicalId);
                     ok++;
                     totalMB += res.bytes / 1048576;
                     shard.previews[job.canonicalId] = { done: true, heavyChunked: true };
@@ -272,7 +330,10 @@ async function main() {
                         `[chunk-swarm] [${ok + fail}/${jobs.length}] OK ${job.canonicalId} (${(res.bytes / 1048576).toFixed(1)} MB @ ${res.mbPerSec.toFixed(2)} MB/s)`
                     );
                 } catch (err) {
-                    try { fs.unlinkSync(`${job.archivePath}.part`); } catch {}
+                    activeFiles.delete(job.canonicalId);
+                    if (!/Chunk \d+ failed/i.test(err.message)) {
+                        try { fs.unlinkSync(`${job.archivePath}.part`); } catch {}
+                    }
                     fail++;
                     shard.previews[job.canonicalId] = { done: true, dlFailed: true, error: err.message };
                     writeFileAtomic(HEAVY_SHARD_PATH, JSON.stringify(shard));
