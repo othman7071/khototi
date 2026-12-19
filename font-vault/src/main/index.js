@@ -109,7 +109,7 @@ let masterWatcher = null;
 let tray = null;
 let isQuitting = false;
 
-const isSmokeTest = process.env.FONT_VAULT_SMOKE_TEST === "1";
+const isSmokeTest = process.env.FONT_VAULT_SMOKE_TEST === "1" || process.env.FONT_VAULT_ADOBE_AUDIT === "1";
 const launchInBackgroundFlag = process.argv.includes("--background") || process.argv.includes("--tray");
 
 if (!isSmokeTest) {
@@ -265,6 +265,82 @@ function createWindow(forceShow = null) {
             mode: cfg.appMode === "developer" ? "developer" : "user",
         },
     });
+
+    if (process.env.FONT_VAULT_ADOBE_AUDIT === "1") {
+        mainWindow.setSize(1280, 800);
+        mainWindow.webContents.on("console-message", (_ev, level, message, line) => {
+            if (level >= 2 || /err|error|fail/i.test(message)) {
+                console.log(`[RENDERER:${level}@${line}] ${message}`);
+            }
+        });
+        mainWindow.webContents.on("did-finish-load", () => {
+            setTimeout(async () => {
+                try {
+                    const fsMod = require("fs");
+                    const pathMod = require("path");
+                    const outDir = "C:\\Users\\othman\\.gemini\\antigravity\\brain\\eca4f74b-d5f8-4662-bb30-6c925b091b6c\\scratch";
+                    fsMod.mkdirSync(outDir, { recursive: true });
+                    const snap = async (name) => {
+                        const img = await mainWindow.webContents.capturePage();
+                        fsMod.writeFileSync(pathMod.join(outDir, name), img.toPNG());
+                    };
+                    // Wait for catalog & initial posters
+                    await new Promise((r) => setTimeout(r, 4500));
+                    const browseStats = await mainWindow.webContents.executeJavaScript(`(() => {
+                        const cards = [...document.querySelectorAll('#af-browse-cards .af-font-card')];
+                        const imgs = [...document.querySelectorAll('#af-browse-cards .af-fc-stage img')];
+                        const loaded = imgs.filter(i => i.complete && i.naturalWidth > 0).length;
+                        const broken = imgs.filter(i => i.complete && i.naturalWidth === 0).map(i => i.src);
+                        const firstCard = cards[0]?.getBoundingClientRect();
+                        const firstStage = cards[0]?.querySelector('.af-fc-stage')?.getBoundingClientRect();
+                        const firstTag = document.querySelector('#flt-tags .af-tag-pill')?.getBoundingClientRect();
+                        return {
+                            resultsCount: document.getElementById('af-results-count')?.textContent,
+                            cardsCount: cards.length,
+                            imgsCount: imgs.length,
+                            loadedImgs: loaded,
+                            brokenImgs: broken.slice(0, 5),
+                            firstCard: firstCard ? { w: Math.round(firstCard.width), h: Math.round(firstCard.height) } : null,
+                            firstStageH: firstStage ? Math.round(firstStage.height) : null,
+                            firstTag: firstTag ? { w: Math.round(firstTag.width), h: Math.round(firstTag.height), br: getComputedStyle(document.querySelector('#flt-tags .af-tag-pill')).borderRadius } : null,
+                        };
+                    })()`);
+                    await snap("audit_browse_grid.png");
+
+                    await mainWindow.webContents.executeJavaScript(`document.getElementById('btn-mode-list')?.click();`);
+                    await new Promise((r) => setTimeout(r, 1200));
+                    const listImgs = await mainWindow.webContents.executeJavaScript(`document.querySelectorAll('#af-browse-cards .af-list-thumbs-strip img').length`);
+                    await snap("audit_browse_list.png");
+
+                    await mainWindow.webContents.executeJavaScript(`document.getElementById('btn-mode-grid')?.click(); document.querySelector('.af-nav-link[data-route="packs"]')?.click();`);
+                    await new Promise((r) => setTimeout(r, 600));
+                    await snap("audit_packs.png");
+
+                    await mainWindow.webContents.executeJavaScript(`document.querySelector('.af-nav-link[data-route="foundries"]')?.click();`);
+                    await new Promise((r) => setTimeout(r, 900));
+                    const foundrySample = await mainWindow.webContents.executeJavaScript(`[...document.querySelectorAll('#af-dir-grid .af-dir-name')].slice(0, 12).map(e => e.textContent)`);
+                    await snap("audit_foundries.png");
+
+                    await mainWindow.webContents.executeJavaScript(`document.querySelector('.af-nav-link[data-route="browse"]')?.click(); setTimeout(() => document.querySelector('#af-browse-cards .af-font-card')?.click(), 200);`);
+                    await new Promise((r) => setTimeout(r, 2200));
+                    const famStats = await mainWindow.webContents.executeJavaScript(`(() => ({
+                        title: document.getElementById('af-fam-title')?.textContent,
+                        bioLen: (document.getElementById('af-fam-bio')?.textContent || '').length,
+                        bioPreview: (document.getElementById('af-fam-bio')?.textContent || '').slice(0, 160),
+                        otCards: [...document.querySelectorAll('#af-fam-ot-grid .af-ot-card')].map(c => c.textContent.replace(/\\s+/g, ' ').trim()),
+                        posters: document.querySelectorAll('#af-fam-posters-grid img').length,
+                    }))()`);
+                    await snap("audit_family.png");
+
+                    console.log("ADOBE_AUDIT_OK", JSON.stringify({ browseStats, listImgs, foundrySample, famStats }, null, 2));
+                } catch (e) {
+                    console.error("ADOBE_AUDIT_ERR", e);
+                } finally {
+                    app.quit();
+                }
+            }, 1500);
+        });
+    }
 
     if (process.env.FONT_VAULT_SMOKE_TEST === "1") {
         mainWindow.webContents.on("console-message", (_ev, level, message, line) => {

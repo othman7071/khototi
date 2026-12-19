@@ -506,7 +506,13 @@ async function fetchOfficialPageFullBio(pageUrl, sourceLabel = "Official Foundry
             html.match(/<meta[^>]+(?:name=["']description["']|property=["']og:description["'])[^>]+content=["']([^"']+)["']/i)?.[1] || ""
         );
         const fullText = unique.length > 0 ? unique.join("\n\n") : metaDesc;
-        if (fullText && fullText.length >= 50) {
+        if (
+            fullText &&
+            fullText.length >= 60 &&
+            /\b(font|fonts|typeface|typography|type\s+design|foundry|glyph|letterform|sans-serif|serif|italic|variable\s+font|arabic\s+type|calligraph)/i.test(
+                fullText
+            )
+        ) {
             return {
                 description: fullText.slice(0, 8000),
                 source: sourceLabel,

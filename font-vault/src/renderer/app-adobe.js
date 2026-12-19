@@ -258,6 +258,8 @@
                     im.src = toFileUrl(u);
                     im.loading = "lazy";
                     im.decoding = "async";
+                    im.style.visibility = "hidden";
+                    im.onload = () => { im.style.visibility = "visible"; };
                     im.onerror = () => im.remove();
                     strip.appendChild(im);
                 });
@@ -417,6 +419,8 @@
                 im.src = toFileUrl(u);
                 im.loading = "lazy";
                 im.decoding = "async";
+                im.style.visibility = "hidden";
+                im.onload = () => { im.style.visibility = "visible"; };
                 im.onerror = () => im.remove();
                 strip.appendChild(im);
             });
@@ -613,7 +617,7 @@
         const host = $("af-home-shelves");
         if (!host) return;
         host.innerHTML = "";
-        const shelves = state.discover?.shelves || {};
+        const shelves = state.discover?.popularity?.shelves || state.discover?.shelves || {};
         const defs = [
             { key: "popularOverall", title: "Trending now", sub: "Most popular Arabic & Latin typefaces" },
             { key: "trendingArabic", title: "Trending Arabic", sub: "Contemporary Arabic calligraphy and editorial families" },
@@ -690,7 +694,8 @@
     // ==================== ROUTE 2: BROWSE ALL ====================
     function getFilteredFamilies() {
         const q = state.search.trim().toLowerCase();
-        const pack = state.packId ? (state.discover?.packs || []).find((p) => p.id === state.packId) : null;
+        const packsList = state.discover?.popularity?.packs || state.discover?.packs || [];
+        const pack = state.packId ? packsList.find((p) => p.id === state.packId) : null;
         const packSet = pack ? new Set(pack.fontIds || []) : null;
 
         const out = state.families.filter((f) => {
@@ -942,7 +947,7 @@
         const grid = $("af-packs-grid");
         if (!grid) return;
         grid.innerHTML = "";
-        const packs = state.discover?.packs || [];
+        const packs = state.discover?.popularity?.packs || state.discover?.packs || [];
         packs.forEach((pk, idx) => {
             const th = PACK_THEMES[idx % PACK_THEMES.length];
             const card = document.createElement("div");
@@ -972,16 +977,18 @@
                     banner.appendChild(line);
                 });
             } else {
+                const packTitle = pk.title || pk.name || "Font Pack";
                 const line = document.createElement("div");
                 line.className = "af-pack-line";
                 line.style.fontSize = "28px";
-                line.textContent = pk.title || "Font Pack";
+                line.textContent = packTitle;
                 banner.appendChild(line);
             }
 
+            const packTitle = pk.title || pk.name || "Font Pack";
             const body = document.createElement("div");
             body.className = "af-pack-body";
-            body.innerHTML = `<div class="af-pack-title">${pk.title || "Font Pack"}</div><div class="af-pack-desc">${pk.subtitle || pk.description || "Curated font pairing for Creative Cloud"}</div><div class="af-pack-count">${ids.length} fonts</div>`;
+            body.innerHTML = `<div class="af-pack-title">${packTitle}</div><div class="af-pack-desc">${pk.subtitle || pk.description || "Curated font pairing for Creative Cloud"}</div><div class="af-pack-count">${ids.length} fonts</div>`;
             const foot = document.createElement("div");
             foot.className = "af-pack-foot";
             foot.innerHTML = `<button type="button" class="af-pack-view-btn">View Pack</button>`;
@@ -1149,12 +1156,12 @@
 
         const sortMode = $("af-dir-sort")?.value || "name";
         const dirList = [...map.values()].sort((a, b) => {
+            const aVer = a.verified ? 1 : 0;
+            const bVer = b.verified ? 1 : 0;
+            if (bVer !== aVer) return bVer - aVer;
             const aClean = isCleanFoundryName(a.name) ? 1 : 0;
             const bClean = isCleanFoundryName(b.name) ? 1 : 0;
             if (bClean !== aClean) return bClean - aClean;
-            const aTrusted = (a.verified || a.count >= 3) ? 1 : 0;
-            const bTrusted = (b.verified || b.count >= 3) ? 1 : 0;
-            if (bTrusted !== aTrusted) return bTrusted - aTrusted;
             return sortMode === "popular" ? b.count - a.count : a.name.localeCompare(b.name);
         });
         dirGrid.innerHTML = "";
@@ -1219,6 +1226,14 @@
 
     function openFamilyPage(fam) {
         state.currentFamily = fam;
+        if (fam.isSnapshotCatalog && !fam._detailsLoaded && window.fontVault?.v8GetFontDetails) {
+            const cid = fam.canonicalId || String(fam.id).replace(/^v8_/, "");
+            window.fontVault.v8GetFontDetails(cid).then((dRes) => {
+                if (!dRes?.ok || !dRes.family) return;
+                Object.assign(fam, dRes.family, { _detailsLoaded: true });
+                if (state.currentFamily?.id === fam.id) openFamilyPage(fam);
+            }).catch(() => {});
+        }
         $("af-fam-title").textContent = fam.family;
         $("af-fam-designer").textContent = fam.designer ? `Designed by ${fam.designer}. ` : "";
         const fl = $("af-fam-foundry-link");
@@ -1393,7 +1408,7 @@
 
     // ==================== HYDRATE DATA ====================
     function normalizeSlimRow(r, prefixes) {
-        const ref = (val, kind) => {
+        const ref = (val) => {
             if (!val) return "";
             if (val.startsWith("L:")) return (prefixes?.localPreview || "") + val.slice(2);
             if (val.startsWith("C:")) return (prefixes?.cachePreview || "") + val.slice(2);
@@ -1410,16 +1425,18 @@
             id: `v8_${r.c}`,
             canonicalId: r.c,
             isSnapshotCatalog: true,
-            family: r.n,
+            family: r.f || r.s || r.c,
             slug: r.s,
-            foundry: r.f || "",
+            foundry: r.fn || "",
+            foundryTier: r.ft || 0,
             verifiedFoundry: Boolean(r.vf),
             script: hasAr && hasEn ? "AR/EN" : hasAr ? "AR" : "EN",
             supports_arabic: hasAr,
+            languages: r.lg || [],
             stylesCount: r.st || 1,
             isVariable: Boolean(r.v),
-            isColor: Boolean(r.co),
-            capsOnly: Boolean(r.ca),
+            isColor: Boolean(r.cl),
+            capsOnly: Boolean(r.cp),
             hasItalic: Boolean(r.it),
             weightMin: r.w0 || 400,
             weightMax: r.w1 || r.w0 || 400,
@@ -1436,8 +1453,8 @@
             tagSet: new Set(tags),
             popScore: r.p || 0,
             trendingScore: r.tr || 0,
-            previewWoff2Url: ref(r.pv, "preview"),
-            _search: `${r.n} ${r.f || ""} ${tags.join(" ")}`.toLowerCase(),
+            previewWoff2Url: ref(r.pv),
+            _search: `${r.f || ""} ${r.fn || ""} ${tags.join(" ")}`.toLowerCase(),
         };
     }
 
@@ -1740,7 +1757,8 @@
             const dRes = await window.fontVault.v8GetDiscoverPayload();
             if (dRes?.ok) {
                 state.discover = dRes;
-                Object.values(dRes.families || {}).forEach((f) => {
+                const featList = Array.isArray(dRes.featuredFonts) ? dRes.featuredFonts : Object.values(dRes.families || {});
+                featList.forEach((f) => {
                     f.catSet = new Set((f.categories || []).map((x) => String(x).toLowerCase()));
                     f.featSet = new Set((f.features || []).map((x) => String(x).toLowerCase()));
                     f.arSet = new Set((f.arabicStyles || []).map((x) => String(x).toLowerCase()));
@@ -1750,7 +1768,7 @@
                     state.v8ById.set(f.id, f);
                     state.v8ById.set(f.canonicalId, f);
                 });
-                state.families = [...new Map(Object.values(dRes.families || {}).map((f) => [f.id, f])).values()];
+                state.families = featList;
                 renderBrowsePage();
             }
         } catch {}
