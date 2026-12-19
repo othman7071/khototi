@@ -80,6 +80,9 @@
                         </div>
                     </div>
                 </div>
+                <button id="af-settings-btn" class="af-icon-gear-btn" type="button" title="Settings &amp; Imported Folders">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+                </button>
             </div>
         </header>
 
@@ -515,6 +518,7 @@
                         <button class="af-fam-tab" data-sec="sec-recs" type="button">Recommendations</button>
                         <button class="af-fam-tab" data-sec="sec-about" type="button">About</button>
                         <button class="af-fam-tab" data-sec="sec-details" type="button">Details</button>
+                        <button class="af-fam-tab" data-sec="sec-glyphs" type="button">Glyph map</button>
                         <button class="af-fam-tab" data-sec="sec-opentype" type="button">OpenType features</button>
                     </nav>
 
@@ -569,14 +573,83 @@
                         <div id="af-fam-langs" class="af-lang-grid"></div>
                     </section>
 
+                    <!-- Adobe Fonts Glyph Map -->
+                    <section id="sec-glyphs" class="af-fam-section">
+                        <h2 class="af-sec-h2">Glyph map</h2>
+                        <div class="af-glyph-split">
+                            <aside class="af-glyph-inspector">
+                                <select id="af-glyph-weight-select" class="af-select-full"></select>
+                                <div class="af-glyph-preview-box" id="af-glyph-preview-box">
+                                    <span id="af-glyph-big">A</span>
+                                    <div id="af-glyph-metrics-lines" class="af-glyph-metrics hidden"></div>
+                                </div>
+                                <div class="af-glyph-meta-row">
+                                    <div class="af-glyph-codes">
+                                        <div>UTF-8: <strong id="af-glyph-utf">U+0041</strong></div>
+                                        <div>HTML: <strong id="af-glyph-html">&amp;#65;</strong></div>
+                                    </div>
+                                    <button id="af-glyph-copy-btn" class="af-pill-outline" type="button">Copy character</button>
+                                </div>
+                                <label class="af-switch" style="margin-top:6px;">
+                                    <input id="af-glyph-metrics-chk" type="checkbox" />
+                                    <span class="af-switch-ui"></span>
+                                    <span>Show metrics</span>
+                                </label>
+                            </aside>
+                            <div class="af-glyph-tables">
+                                <div id="af-glyph-cells" class="af-glyph-grid"></div>
+                            </div>
+                        </div>
+                    </section>
+
                     <!-- OpenType Features -->
                     <section id="sec-opentype" class="af-fam-section">
-                        <h2 class="af-sec-h2">OpenType features</h2>
+                        <div class="af-ot-sec-head">
+                            <h2 class="af-sec-h2" style="margin:0;">OpenType features</h2>
+                            <span class="af-muted" style="font-size:12.5px;">More features may be available than those shown below</span>
+                        </div>
                         <div id="af-fam-ot-grid" class="af-ot-grid"></div>
                     </section>
                 </div>
             </section>
         </main>
+
+        <!-- Settings & Sources Modal -->
+        <div id="af-settings-modal" class="af-modal-backdrop hidden">
+            <div class="af-modal-card">
+                <div class="af-modal-head">
+                    <h2>Settings &amp; Font Sources</h2>
+                    <button id="af-settings-close" class="af-sidebar-close-btn" type="button">×</button>
+                </div>
+                <div class="af-modal-body">
+                    <div class="af-modal-group">
+                        <h3>Imported &amp; Linked Folders</h3>
+                        <div id="af-settings-folders" class="af-settings-list"></div>
+                        <div class="af-modal-actions">
+                            <button id="st-add-folder" class="af-pill-solid" type="button">+ Link Folder…</button>
+                            <button id="st-import-files" class="af-pill-outline" type="button">Import Files…</button>
+                            <button id="st-sync-folders" class="af-pill-outline" type="button">Sync Now</button>
+                        </div>
+                    </div>
+                    <div class="af-modal-group">
+                        <h3>Telegram Channels &amp; Creative Cloud</h3>
+                        <div id="af-settings-tg-status" class="af-muted" style="font-size:13px;margin-bottom:8px;">Checking status…</div>
+                        <div class="af-modal-actions">
+                            <button id="st-tg-sync" class="af-pill-outline" type="button">Sync Telegram</button>
+                            <button id="st-adobe-grant" class="af-pill-outline" type="button">Unlock Adobe Common Fonts</button>
+                            <button id="st-open-data" class="af-pill-outline" type="button">Open Vault Folder</button>
+                        </div>
+                    </div>
+                    <div class="af-modal-group">
+                        <h3>Appearance &amp; Catalog</h3>
+                        <div class="af-modal-actions">
+                            <button id="st-toggle-theme" class="af-pill-outline" type="button">Toggle Light / Dark Theme</button>
+                            <button id="st-toggle-icons" class="af-pill-outline" type="button">Show Icon Fonts Only</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
 
         <!-- Minimal Toast -->
         <div id="af-toast" class="af-toast hidden"></div>

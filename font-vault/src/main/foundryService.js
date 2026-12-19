@@ -594,6 +594,37 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
         }
     }
 
+    // 5B. Bing Web Search editorial snippet fallback for indie/commercial fonts
+    try {
+        const q = fam.foundry ? `"${familyName}" "${fam.foundry}" font typeface` : `"${familyName}" font typeface`;
+        const bRes = await fetch(`https://www.bing.com/search?q=${encodeURIComponent(q)}`, {
+            headers: { "User-Agent": USER_AGENT, "Accept-Language": "en-US,en;q=0.9" },
+            signal: AbortSignal.timeout(5500),
+        });
+        if (bRes.ok) {
+            const bHtml = await bRes.text();
+            const snips = [];
+            for (const m of bHtml.matchAll(/<p[^>]*class="b_lineclamp[^"]*"[^>]*>([\s\S]{50,600}?)<\/p>/gi)) {
+                const txt = stripHtmlPreserveParagraphs(m[1]).replace(/^\d{1,2}\s+\w+\s+\d{4}\s*·\s*/i, "");
+                if (
+                    txt.length >= 55 &&
+                    txt.toLowerCase().includes(familyName.toLowerCase()) &&
+                    !/youtube|upload original content|share it all with friends|sign in|log in|cookies/i.test(txt) &&
+                    /\b(font|typeface|typography|design|weight|style|family|serif|sans|arabic|script)\b/i.test(txt)
+                ) {
+                    snips.push(txt);
+                }
+                if (snips.length >= 2) break;
+            }
+            if (snips.length > 0) {
+                const desc = snips.join("\n\n").slice(0, 4000);
+                cache.fonts[key] = { description: desc, source: "Web Reference", fetchedAt: new Date().toISOString() };
+                saveFoundryCache(cache);
+                return { ok: true, ...cache.fonts[key] };
+            }
+        }
+    } catch {}
+
     // 6. Google Fonts catalog metadata (for open-source fonts)
     const gfList = await loadGoogleMetadataOnce();
     if (gfList) {
