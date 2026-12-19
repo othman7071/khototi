@@ -35,8 +35,14 @@ function parseArgs() {
     };
     for (let i = 0; i < argv.length; i++) {
         if (argv[i] === "--workers" && argv[i + 1]) args.workers = Math.max(1, Number(argv[++i]) || 4);
-        if (argv[i] === "--fiu-budget" && argv[i + 1]) args.fiuBudgetPerCycle = Math.max(0, Number(argv[++i]) || 60);
-        if (argv[i] === "--fiu-max" && argv[i + 1]) args.maxFiuTotal = Math.max(0, Number(argv[++i]) || 4000);
+        if (argv[i] === "--fiu-budget" && argv[i + 1]) {
+            const v = Number(argv[++i]);
+            if (Number.isFinite(v)) args.fiuBudgetPerCycle = Math.max(0, v);
+        }
+        if (argv[i] === "--fiu-max" && argv[i + 1]) {
+            const v = Number(argv[++i]);
+            if (Number.isFinite(v)) args.maxFiuTotal = Math.max(0, v);
+        }
     }
     return args;
 }

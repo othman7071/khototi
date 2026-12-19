@@ -37,7 +37,7 @@ function main() {
     mergeShards();
 
     console.log("[finalize] Step 2/6: Running final foundry_enrich_watcher sweep on latest downloaded packs...");
-    runStep(["src/foundry_enrich_watcher.js", "--workers", "4"]);
+    runStep(["src/foundry_enrich_watcher.js", "--workers", "4", "--fiu-budget", "0"]);
 
     console.log("[finalize] Step 3/6: Refreshing full 70k canonical catalog (incl. Google/Fontshare/Fontsource)...");
     runStep(["src/cli.js", "--skip-thumbs", "--include-vault"]);
