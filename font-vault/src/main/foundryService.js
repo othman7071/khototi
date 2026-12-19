@@ -182,8 +182,8 @@ function stripHtmlPreserveParagraphs(html) {
         .replace(/&mdash;/g, "—")
         .replace(/&ndash;/g, "–")
         .replace(/[ \t]+/g, " ")
-        .replace(/\n[ \t]+/g, "\n")
-        .replace(/\n{3,}/g, "\n\n")
+        .replace(/[ \t]*\n[ \t]*/g, "\n")
+        .replace(/\n{2,}/g, "\n\n")
         .trim();
 }
 
@@ -544,7 +544,8 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
     }
 
     const cached = cache.fonts[key];
-    if (!forceWeb && cached && TRUSTED_WEB_SOURCES.has(cached.source) && String(cached.description || "").length >= 160) {
+    const isGoogleBoilerplate = cached && /published in the Google Fonts open-source library/i.test(String(cached.description || ""));
+    if (!forceWeb && cached && !isGoogleBoilerplate && TRUSTED_WEB_SOURCES.has(cached.source) && String(cached.description || "").length >= 60) {
         return { ok: true, ...cached };
     }
 
@@ -625,30 +626,22 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
         }
     } catch {}
 
-    // 6. Google Fonts catalog metadata (for open-source fonts)
+    // 6. Google Fonts designer attribution (only for designer metadata, NOT as a short boilerplate bio)
     const gfList = await loadGoogleMetadataOnce();
-    if (gfList) {
-        const gf = gfList.find((g) => String(g.family || "").toLowerCase() === key);
-        if (gf) {
-            const des = Array.isArray(gf.designers) && gf.designers.length ? gf.designers.join(", ") : "";
-            const desc = `${gf.family} is a ${gf.category || "digital"} typeface${des ? ` designed by ${des}` : ""} published in the Google Fonts open-source library.`;
-            cache.fonts[key] = { description: desc, foundry: des || "Google Fonts", source: "Google Fonts", fetchedAt: new Date().toISOString() };
-            saveFoundryCache(cache);
-            return { ok: true, ...cache.fonts[key] };
-        }
-    }
+    const gfHit = gfList ? gfList.find((g) => String(g.family || "").toLowerCase() === key) : null;
+    const gfDesigner = gfHit && Array.isArray(gfHit.designers) && gfHit.designers.length ? gfHit.designers.join(", ") : "";
 
-    // 5. Fallback to local metadata / FondFont editorial text ONLY when trusted web sources don't have it
+    // 7. Fallback to local metadata / FondFont editorial text ONLY when trusted web sources don't have it
     const catFoundry = !fam.foundry ? (lookupCatalogEntry(familyName)?.foundry || "") : fam.foundry;
     if (fam.source === "fondfont" && fam.fontDescription && fam.fontDescription.length >= 20) {
-        return { ok: true, description: fam.fontDescription, foundry: catFoundry, source: "FondFont" };
+        return { ok: true, description: fam.fontDescription, foundry: catFoundry || gfDesigner, source: "FondFont" };
     }
     if (fam.fontDescription && fam.fontDescription.length >= 16) {
-        return { ok: true, description: fam.fontDescription, foundry: catFoundry, source: "OpenType Metadata" };
+        return { ok: true, description: fam.fontDescription, foundry: catFoundry || gfDesigner, source: "OpenType Metadata" };
     }
 
-    if (catFoundry) {
-        return { ok: true, description: "", foundry: catFoundry, source: "Foundry Catalog" };
+    if (catFoundry || gfDesigner) {
+        return { ok: true, description: "", foundry: catFoundry || gfDesigner, designer: gfDesigner, source: "Foundry Catalog" };
     }
 
     return { ok: false };

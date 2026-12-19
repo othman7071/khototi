@@ -1226,21 +1226,15 @@ button, input, select {
     font-variant-numeric: tabular-nums;
 }
 
-/* Exact 2-Column Adobe Cards (step_165.png) */
+/* Compact 3-4 Column Adobe Cards (Matching user's Adobe Browse screenshot) */
 .af-cards-grid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 12px;
+    grid-template-columns: repeat(auto-fill, minmax(255px, 1fr));
+    gap: 10px;
 }
 
 .af-cards-grid.is-list {
     grid-template-columns: 1fr;
-}
-
-@media (min-width: 1600px) {
-    .af-cards-grid:not(.is-list) {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
-    }
 }
 
 .af-font-card {
@@ -1264,8 +1258,8 @@ button, input, select {
 
 .af-fc-stage {
     position: relative;
-    height: clamp(168px, 14.5vw, 224px);
-    padding: 20px 22px;
+    height: 146px;
+    padding: 14px 16px;
     display: flex;
     align-items: center;
     border-bottom: 1px solid var(--border);
@@ -1347,24 +1341,24 @@ button, input, select {
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
-    padding: 14px 18px 10px;
+    padding: 11px 14px 6px;
 }
 
 .af-fc-name {
-    font-size: 14.5px;
+    font-size: 13.5px;
     font-weight: 700;
     color: var(--ink);
 }
 
 .af-fc-foundry {
-    font-size: 12.5px;
+    font-size: 12px;
     color: var(--ink-muted);
     margin-top: 2px;
 }
 
 .af-fc-chev {
     color: var(--ink-muted);
-    font-size: 16px;
+    font-size: 15px;
     line-height: 1;
 }
 
@@ -1372,7 +1366,7 @@ button, input, select {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 4px 18px 14px;
+    padding: 4px 14px 12px;
 }
 
 .af-fc-icons {
@@ -2376,4 +2370,134 @@ button, input, select {
     gap: 12px;
     margin-bottom: 16px;
     flex-wrap: wrap;
+}
+
+/* Searchable Foundries Combobox (matching Adobe screenshot) */
+.af-combo {
+    position: relative;
+    width: 100%;
+}
+.af-combo-box {
+    display: flex;
+    align-items: center;
+    height: 36px;
+    padding: 0 6px 0 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    gap: 6px;
+}
+.af-combo-box:focus-within {
+    border-color: var(--blue);
+    box-shadow: 0 0 0 1px var(--blue);
+}
+.af-combo-box input {
+    flex: 1;
+    border: none;
+    outline: none;
+    background: transparent;
+    font-size: 13px;
+    min-width: 0;
+}
+.af-combo-chev {
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    border: none;
+    background: var(--bg-pill-gray);
+    color: var(--ink);
+    font-size: 12px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+.af-combo-menu {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: calc(100% + 4px);
+    max-height: 220px;
+    overflow-y: auto;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: var(--shadow-pop);
+    z-index: 40;
+    padding: 4px;
+}
+.af-combo-opt {
+    width: 100%;
+    text-align: left;
+    border: none;
+    background: transparent;
+    padding: 7px 10px;
+    border-radius: 5px;
+    font-size: 12.5px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.af-combo-opt:hover {
+    background: var(--bg-hover);
+}
+.af-combo-opt.selected {
+    font-weight: 600;
+}
+.af-combo-check {
+    width: 14px;
+    color: var(--blue);
+    font-weight: 700;
+}
+
+/* Blurred & Locked Undownloaded Weights */
+.af-weight-row.is-locked {
+    background: var(--bg-subtle);
+    opacity: 0.72;
+}
+.af-weight-spec.is-blurred {
+    filter: blur(4px);
+    user-select: none;
+    opacity: 0.5;
+}
+.af-weight-lock-badge {
+    font-size: 11px;
+    padding: 2px 9px;
+    border-radius: 9999px;
+    border: 1px solid var(--border-strong);
+    color: var(--ink-muted);
+    background: var(--bg);
+}
+
+/* Disabled Activate Button until Downloaded */
+.af-pill-solid:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
+/* Categorized Glyph Map Sections */
+.af-glyph-categories {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+}
+.af-glyph-cat-title {
+    margin: 0 0 8px;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--ink-muted);
+}
+
+/* About Subheadings & Foundry Bio */
+.af-about-subh {
+    margin: 0 0 8px;
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--ink);
+}
+.af-foundry-about {
+    margin-top: 26px;
+    padding-top: 20px;
+    border-top: 1px solid var(--border);
 }

@@ -325,16 +325,20 @@
                                 </div>
                             </details>
 
-                            <!-- 6. Foundries -->
+                            <!-- 6. Foundries (Adobe Searchable Combobox) -->
                             <details class="af-acc">
                                 <summary class="af-acc-sum">
                                     <span class="af-chev">⌄</span>
                                     <span>Foundries</span>
                                 </summary>
                                 <div class="af-acc-body">
-                                    <select id="flt-foundry" class="af-select-full">
-                                        <option value="">All foundries</option>
-                                    </select>
+                                    <div id="flt-foundry-combo" class="af-combo">
+                                        <div class="af-combo-box">
+                                            <input id="flt-foundry-input" type="text" placeholder="All foundries" spellcheck="false" autocomplete="off" />
+                                            <button id="flt-foundry-toggle" class="af-combo-chev" type="button" aria-label="Toggle foundries list">⌄</button>
+                                        </div>
+                                        <div id="flt-foundry-menu" class="af-combo-menu hidden"></div>
+                                    </div>
                                 </div>
                             </details>
 
@@ -508,7 +512,8 @@
                                 <button id="af-fam-sources-btn" class="af-pill-outline hidden" type="button">Sources ▾</button>
                                 <div id="af-fam-sources-menu" class="af-dropdown hidden"></div>
                             </div>
-                            <button id="af-fam-activate-btn" class="af-pill-solid" type="button">Add family</button>
+                            <button id="af-fam-download-btn" class="af-pill-outline" type="button">Download</button>
+                            <button id="af-fam-activate-btn" class="af-pill-solid" type="button" disabled>Activate in Adobe</button>
                         </div>
                     </div>
 
@@ -560,11 +565,17 @@
                         <div id="af-fam-recs-row" class="af-recs-row"></div>
                     </section>
 
-                    <!-- About / Full Description -->
+                    <!-- About / Full Description + Foundry Description -->
                     <section id="sec-about" class="af-fam-section">
                         <h2 class="af-sec-h2">About</h2>
+                        <h3 class="af-about-subh">Description</h3>
                         <p id="af-fam-bio" class="af-fam-bio">Loading description…</p>
                         <div id="af-fam-bio-source" class="af-fam-bio-source"></div>
+
+                        <div id="af-fam-foundry-about" class="af-foundry-about hidden">
+                            <h3 id="af-fam-foundry-about-title" class="af-about-subh">Foundry</h3>
+                            <p id="af-fam-foundry-bio" class="af-fam-bio"></p>
+                        </div>
                     </section>
 
                     <!-- Details / Language Support -->
@@ -597,7 +608,7 @@
                                 </label>
                             </aside>
                             <div class="af-glyph-tables">
-                                <div id="af-glyph-cells" class="af-glyph-grid"></div>
+                                <div id="af-glyph-cells" class="af-glyph-categories"></div>
                             </div>
                         </div>
                     </section>

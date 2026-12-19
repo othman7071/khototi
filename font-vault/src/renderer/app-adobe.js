@@ -453,6 +453,8 @@
             const img = document.createElement("img");
             img.loading = "lazy";
             img.decoding = "async";
+            img.style.visibility = "hidden";
+            img.onload = () => { img.style.visibility = "visible"; };
             let slide = 0;
             const totalSlides = thumbs.length + 1;
             const updateSlide = () => {
@@ -799,7 +801,7 @@
         if (!host || !clearBtn) return;
         const chips = [];
         if (state.language !== "ALL") chips.push({ label: state.language, fn: () => { state.language = "ALL"; $("flt-language").value = "ALL"; } });
-        if (state.foundry) chips.push({ label: state.foundry, fn: () => { state.foundry = ""; $("flt-foundry").value = ""; } });
+        if (state.foundry) chips.push({ label: state.foundry, fn: () => { state.foundry = ""; if ($("flt-foundry-input")) $("flt-foundry-input").value = ""; } });
         if (state.packId) chips.push({ label: `Pack: ${state.packId}`, fn: () => { state.packId = ""; } });
         if (state.techVar) chips.push({ label: "Variable", fn: () => { state.techVar = false; $("flt-tech-var")?.classList.remove("active"); } });
         if (state.techColor) chips.push({ label: "Color", fn: () => { state.techColor = false; $("flt-tech-color")?.classList.remove("active"); } });
@@ -857,7 +859,7 @@
         state.page = 1;
         if ($("af-top-search")) $("af-top-search").value = "";
         if ($("flt-language")) $("flt-language").value = "ALL";
-        if ($("flt-foundry")) $("flt-foundry").value = "";
+        if ($("flt-foundry-input")) $("flt-foundry-input").value = "";
         document.querySelectorAll(".af-seg3 button, .af-seg2 button, .af-tech-pill").forEach((b) => b.classList.remove("active"));
         syncFilterButtons();
     }
@@ -1260,10 +1262,28 @@
         fina: { name: "Final Forms", before: "س", after: "ـس" },
     };
 
-    const GLYPH_ARABIC_CHARS = "ابتثجحخدذرزسشصضطظعغفقكلمنهويىةءآأؤإئپچژگکڤ٠١٢٣٤٥٦٧٨٩".split("");
-    const GLYPH_LATIN_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.,:;!?@#%&+-*/=()[]".split("");
+    const GLYPH_CATEGORIES = [
+        { name: "Arabic", arOnly: true, chars: "ابتثجحخدذرزسشصضطظعغفقكلمنهويىةءآأؤإئپچژگکڤ٠١٢٣٤٥٦٧٨٩" },
+        { name: "Uppercase", chars: "ABCDEFGHIJKLMNOPQRSTUVWXYZ" },
+        { name: "Uppercase Extended", chars: "ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞĀĂĄĆĈĊČĎĐĒĔĖĘĚĜĞĠĢĤĦĨĪĬĮİĲĴĶĹĻĽĿŁŃŅŇŌŎŐŒŔŖŘŚŜŞŠŢŤŦŨŪŬŮŰŲŴŶŸŹŻŽ" },
+        { name: "Lowercase", chars: "abcdefghijklmnopqrstuvwxyz" },
+        { name: "Lowercase Extended", chars: "ßàáâãäåæçèéêëìíîïðñòóôõöøùúûüýþÿāăąćĉċčďđēĕėęěĝğġģĥħĩīĭįıĳĵķĺļľŀłńņňōŏőœŕŗřśŝşšţťŧũūŭůűųŵŷźżž" },
+        { name: "Numbers", chars: "0123456789" },
+        { name: "Punctuation", chars: ".,:;!?¡¿'\"‘’“”‚„‹›«»-–—_\\/()[]{}·•…§¶†‡" },
+        { name: "Symbols", chars: "@#&*~^`|¦©®™°′″" },
+        { name: "Mathematics", chars: "+−×÷=≠≈<>≤≥±∞√∫∂∆∏∑µπΩ%" },
+        { name: "Fractions", chars: "½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞‰" },
+        { name: "Superscript & Subscript", chars: "⁰¹²³⁴⁵⁶⁷⁸⁹₀₁₂₃₄₅₆₇₈₉ªº" },
+        { name: "Currency Symbols", chars: "$¢£¤¥€₡₣₤₦₩₪₫₭₮₹₿₽" },
+        { name: "Arrows", chars: "←↑→↓↖↗↘↙↔↕" },
+        { name: "Cyrillic", chars: "ЁЄІЇЎАБВГДЕЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯабвгдежзийклмнопрстуфхцчшщъыьэюяёєіїўҐґ" },
+        { name: "Letterlike Symbols & Number Forms", chars: "ℓ№℗℠Ω℮" },
+        { name: "Geometric Shapes", chars: "■□▪▫▲△▼▽◆◇○●◎◊" },
+        { name: "Miscellaneous Symbols & Dingbats", chars: "★☆♠♣♥♦♪♫✓✔✕✖" },
+        { name: "Armenian", chars: "ԱԲԳԴԵԶԷԸԹԺԻԼԽԾԿՀՁՂՃՄՅՆՇՈՉՊՋՌՍՎՏՐՑՒՓՔՕՖ" },
+    ];
 
-    function renderGlyphMapForFamily(fam, faces) {
+    function renderGlyphMapForFamily(fam, availableFaces) {
         const weightSel = $("af-glyph-weight-select");
         const cellsHost = $("af-glyph-cells");
         const bigEl = $("af-glyph-big");
@@ -1272,8 +1292,12 @@
         const copyBtn = $("af-glyph-copy-btn");
         if (!weightSel || !cellsHost || !bigEl) return;
 
+        // Only show weights actually downloaded or available for live preview
+        const validFaces = availableFaces.filter((fc) => Boolean(fc?.file_path || fc?.previewUrl));
+        const menuFaces = validFaces.length > 0 ? validFaces : [{ style: "Preview", weightClass: fam.weightMin || 400, file_path: getPrimaryPreviewUrl(fam) }];
+
         weightSel.innerHTML = "";
-        faces.forEach((fc, idx) => {
+        menuFaces.forEach((fc, idx) => {
             const o = document.createElement("option");
             o.value = String(idx);
             o.textContent = `${fam.family} ${fc.style || "Regular"}`;
@@ -1291,23 +1315,35 @@
         };
 
         const renderCellsForFaceIdx = (idx) => {
-            const fc = faces[idx] || faces[0];
+            const fc = menuFaces[idx] || menuFaces[0];
             const fa = ensureFontFace(fc?.file_path || fc?.previewUrl || getPrimaryPreviewUrl(fam), `${fam.canonicalId || fam.id}_gm_${idx}`, fam.isVariable);
-            const chars = fam.supports_arabic ? [...GLYPH_ARABIC_CHARS, ...GLYPH_LATIN_CHARS] : GLYPH_LATIN_CHARS;
             cellsHost.innerHTML = "";
             const frag = document.createDocumentFragment();
-            chars.forEach((ch, ci) => {
-                const btn = document.createElement("button");
-                btn.type = "button";
-                btn.className = "af-glyph-cell" + (ch === selectedChar || (ci === 0 && !chars.includes(selectedChar)) ? " active" : "");
-                if (fa) btn.style.fontFamily = `'${fa}', sans-serif`;
-                btn.textContent = ch;
-                btn.onclick = () => {
-                    cellsHost.querySelectorAll(".af-glyph-cell.active").forEach((x) => x.classList.remove("active"));
-                    btn.classList.add("active");
-                    updateInspector(ch, fa);
-                };
-                frag.appendChild(btn);
+            const cats = GLYPH_CATEGORIES.filter((c) => !c.arOnly || fam.supports_arabic);
+            cats.forEach((cat) => {
+                const block = document.createElement("div");
+                block.className = "af-glyph-cat-block";
+                const h = document.createElement("h4");
+                h.className = "af-glyph-cat-title";
+                h.textContent = cat.name;
+                const grid = document.createElement("div");
+                grid.className = "af-glyph-grid";
+                for (const ch of [...cat.chars]) {
+                    const btn = document.createElement("button");
+                    btn.type = "button";
+                    btn.className = "af-glyph-cell" + (ch === selectedChar ? " active" : "");
+                    if (fa) btn.style.fontFamily = `'${fa}', sans-serif`;
+                    btn.textContent = ch;
+                    btn.onclick = () => {
+                        cellsHost.querySelectorAll(".af-glyph-cell.active").forEach((x) => x.classList.remove("active"));
+                        btn.classList.add("active");
+                        updateInspector(ch, fa);
+                    };
+                    grid.appendChild(btn);
+                }
+                block.appendChild(h);
+                block.appendChild(grid);
+                frag.appendChild(block);
             });
             cellsHost.appendChild(frag);
             updateInspector(selectedChar, fa);
@@ -1379,11 +1415,52 @@
             syncFav();
         };
 
-        // Activate button
+        // Separate Download vs Activate in Adobe buttons (Download no longer auto-activates!)
+        const dlBtn = $("af-fam-download-btn");
         const actBtn = $("af-fam-activate-btn");
-        const active = isActivated(fam);
-        actBtn.textContent = active ? "Active in Adobe ✓" : "Add family";
-        actBtn.onclick = () => toggleActivateFamily(fam, actBtn);
+        const syncActionButtons = () => {
+            const isDownloaded = Boolean(fam.downloaded || fam.localVaultId || !fam.isSnapshotCatalog);
+            const active = isActivated(fam);
+            if (dlBtn) {
+                dlBtn.classList.toggle("hidden", isDownloaded);
+                dlBtn.disabled = false;
+                dlBtn.textContent = "Download";
+            }
+            if (actBtn) {
+                actBtn.disabled = !isDownloaded;
+                actBtn.title = isDownloaded ? "Activate or deactivate in Adobe Creative Cloud" : "Download font first to activate in Adobe";
+                actBtn.textContent = active ? "Deactivate in Adobe" : "Activate in Adobe";
+            }
+        };
+        syncActionButtons();
+        if (dlBtn) {
+            dlBtn.onclick = async () => {
+                if (!window.fontVault?.v8DownloadMirror) return;
+                dlBtn.disabled = true;
+                dlBtn.textContent = "Downloading…";
+                const res = await window.fontVault.v8DownloadMirror({
+                    familyId: fam.canonicalId || fam.id,
+                    activateAfter: false,
+                });
+                dlBtn.disabled = false;
+                if (res?.ok) {
+                    fam.downloaded = true;
+                    fam.localVaultId = res.vaultFamilyId || fam.localVaultId;
+                    if (res.faces) fam.faces = res.faces;
+                    toast(`Downloaded ${fam.family} — ready to activate`);
+                    openFamilyPage(fam);
+                } else {
+                    dlBtn.textContent = "Download";
+                    toast(res?.error || "No downloadable mirror available");
+                }
+            };
+        }
+        if (actBtn) {
+            actBtn.onclick = async () => {
+                await toggleActivateFamily(fam, actBtn);
+                syncActionButtons();
+            };
+        }
 
         // Sources / Mirrors
         const srcBtn = $("af-fam-sources-btn");
@@ -1417,8 +1494,8 @@
         const axesHost = $("af-axes-container");
         axesHost.innerHTML = "";
         const axisVals = {};
-        const showWeightSlider = fam.isVariable || faces.length > 1 || (Number(fam.weightMax || 400) > Number(fam.weightMin || 400));
-        if (showWeightSlider) {
+        // Only show Variable Axes sliders when the font actually supports variable properties
+        if (fam.isVariable || fam.capabilities?.isVariable) {
             axesBox.classList.remove("hidden");
             const wMin = Number(fam.weightMin || 100);
             const wMax = Number(fam.weightMax || 900);
@@ -1437,21 +1514,6 @@
                     const w = axisVals.wght;
                     preview.style.fontWeight = String(w);
                     preview.style.fontVariationSettings = `"wght" ${w}`;
-                    if (faces.length > 1) {
-                        let best = faces[0], bestDist = Infinity;
-                        for (const fc of faces) {
-                            const fw = Number(fc.weightClass || fc.opticalWeight || 400);
-                            const d = Math.abs(fw - w);
-                            if (d < bestDist && (fc.file_path || fc.previewUrl)) {
-                                bestDist = d;
-                                best = fc;
-                            }
-                        }
-                        if (best) {
-                            const fa = ensureFontFace(best.file_path || best.previewUrl, `${fam.canonicalId || fam.id}_${best.style || best.weightClass}`, fam.isVariable);
-                            if (fa) preview.style.fontFamily = `"${fa}", sans-serif`;
-                        }
-                    }
                 });
             };
             axesHost.appendChild(row);
@@ -1464,38 +1526,87 @@
             axesBox.classList.add("hidden");
         }
 
-        // Weights list
+        // Weights list: active preview faces on TOP; undownloaded faces blurred & locked below
         const wList = $("af-weights-list");
         wList.innerHTML = "";
-        faces.forEach((fc) => {
-            const r = document.createElement("div");
-            r.className = "af-weight-row";
-            const fa = ensureFontFace(fc.file_path || fc.previewUrl, `${fam.canonicalId || fam.id}_${fc.style || "reg"}`, fam.isVariable);
-            r.innerHTML = `<div class="af-weight-meta"><span>${fam.family} ${fc.style || "Regular"}</span><span>${fc.weightClass || 400}</span></div><div class="af-weight-spec" style="font-family:'${fa}', sans-serif" dir="${fam.supports_arabic ? "rtl" : "ltr"}">${fam.supports_arabic ? "ولما كان تناسي حقوق الإنسان" : "The quick brown fox jumps over the lazy dog"}</div>`;
-            wList.appendChild(r);
-        });
+        const isDownloadedFamily = Boolean(fam.downloaded || fam.localVaultId || !fam.isSnapshotCatalog);
+        const activeFaces = isDownloadedFamily
+            ? faces
+            : faces.filter((fc) => Boolean(fc?.file_path || fc?.previewUrl));
+        const lockedFaces = isDownloadedFamily
+            ? []
+            : faces.filter((fc) => !(fc?.file_path || fc?.previewUrl));
 
-        // Glyph map matching weights
-        renderGlyphMapForFamily(fam, faces);
+        const renderWeightRow = (fc, locked) => {
+            const r = document.createElement("div");
+            r.className = "af-weight-row" + (locked ? " is-locked" : "");
+            const fa = locked
+                ? ""
+                : ensureFontFace(fc.file_path || fc.previewUrl || getPrimaryPreviewUrl(fam), `${fam.canonicalId || fam.id}_${fc.style || "reg"}`, fam.isVariable);
+            const rightMeta = locked
+                ? `<span class="af-weight-lock-badge">Download to preview</span>`
+                : `<span>${fc.weightClass || 400}</span>`;
+            r.innerHTML = `<div class="af-weight-meta"><span>${fam.family} ${fc.style || "Regular"}</span>${rightMeta}</div><div class="af-weight-spec${locked ? " is-blurred" : ""}" style="${fa ? `font-family:'${fa}', sans-serif` : ""}" dir="${fam.supports_arabic ? "rtl" : "ltr"}">${fam.supports_arabic ? "ولما كان تناسي حقوق الإنسان" : "The quick brown fox jumps over the lazy dog"}</div>`;
+            wList.appendChild(r);
+        };
+        (activeFaces.length > 0 ? activeFaces : [{ style: "Regular", weightClass: fam.weightMin || 400, file_path: getPrimaryPreviewUrl(fam) }]).forEach((fc) => renderWeightRow(fc, false));
+        lockedFaces.forEach((fc) => renderWeightRow(fc, true));
+
+        // Glyph map (only downloaded/available preview weights!)
+        renderGlyphMapForFamily(fam, activeFaces);
 
         // Posters (trigger high-priority fetch!)
         renderFamilyPosters(fam);
         enqueuePosterFetch(fam.id, true);
 
-        // Full description: show instant factual typographic overview immediately,
-        // then seamlessly upgrade with full web article if a trusted source returns one.
+        // Full description: show clean overview immediately, upgrade via getFontBio()
+        // and clean out Google boilerplate + excessive blank lines; also load Foundry description!
+        const cleanBioText = (t) =>
+            String(t || "")
+                .replace(/\r\n/g, "\n")
+                .replace(/[ \t]*\n[ \t]*/g, "\n")
+                .replace(/\n{2,}/g, "\n\n")
+                .trim();
+
         const bioEl = $("af-fam-bio");
         const bioSrc = $("af-fam-bio-source");
         const fallbackOverview = buildInstantFontOverview(fam);
-        bioEl.textContent = fam.fontDescription || fallbackOverview;
-        bioSrc.textContent = fam.fontDescriptionSource || "Khototi Typeface Metadata";
+        const initialBio = cleanBioText(fam.fontDescription || "");
+        bioEl.textContent = (initialBio && !/published in the Google Fonts open-source library/i.test(initialBio))
+            ? initialBio
+            : fallbackOverview;
+        bioSrc.textContent = fam.fontDescriptionSource && fam.fontDescriptionSource !== "Google Fonts"
+            ? fam.fontDescriptionSource
+            : "Khototi Typeface Metadata";
+
         window.fontVault?.getFontBio?.(fam.id).then((res) => {
             if (state.currentFamily?.id !== fam.id) return;
-            if (res?.ok && res.description && res.description.length >= 60) {
-                bioEl.textContent = res.description;
+            const d = cleanBioText(res?.description || "");
+            if (res?.ok && d.length >= 60 && !/published in the Google Fonts open-source library/i.test(d)) {
+                bioEl.textContent = d;
                 bioSrc.textContent = res.source ? `Source: ${res.source}` : "";
             }
         }).catch(() => {});
+
+        // Foundry Description inside About (matching Adobe's Ek Type section)
+        const fAboutWrap = $("af-fam-foundry-about");
+        const fAboutTitle = $("af-fam-foundry-about-title");
+        const fAboutBio = $("af-fam-foundry-bio");
+        if (fAboutWrap && fAboutTitle && fAboutBio) {
+            if (fam.foundry && isCleanFoundryName(fam.foundry)) {
+                fAboutWrap.classList.remove("hidden");
+                fAboutTitle.textContent = fam.foundry;
+                fAboutBio.textContent = `${fam.foundry} is a type foundry represented in your Khototi catalog.`;
+                window.fontVault?.getFoundryProfile?.(fam.foundry).then((pRes) => {
+                    if (state.currentFamily?.id !== fam.id) return;
+                    if (pRes?.ok && pRes.profile?.description) {
+                        fAboutBio.textContent = cleanBioText(pRes.profile.description);
+                    }
+                }).catch(() => {});
+            } else {
+                fAboutWrap.classList.add("hidden");
+            }
+        }
 
         // Languages
         const langsEl = $("af-fam-langs");
@@ -1615,19 +1726,65 @@
             (f.tags || []).forEach((t) => tagCounts.set(t, (tagCounts.get(t) || 0) + 1));
         }
 
-        const fSel = $("flt-foundry");
-        if (fSel) {
-            fSel.innerHTML = `<option value="">All foundries</option>`;
-            [...foundryCounts.entries()]
-                .filter(([name]) => isCleanFoundryName(name))
-                .sort((a, b) => b[1] - a[1])
-                .slice(0, 120)
-                .forEach(([name]) => {
-                    const o = document.createElement("option");
-                    o.value = name;
-                    o.textContent = name;
-                    fSel.appendChild(o);
-                });
+        // Searchable Foundries Combobox (Search + Dropdown in one, matching Adobe screenshot)
+        const cleanFoundries = [...foundryCounts.entries()]
+            .filter(([name]) => isCleanFoundryName(name))
+            .sort((a, b) => b[1] - a[1])
+            .slice(0, 180)
+            .map(([name]) => name);
+
+        const comboInput = $("flt-foundry-input");
+        const comboToggle = $("flt-foundry-toggle");
+        const comboMenu = $("flt-foundry-menu");
+        if (comboInput && comboMenu) {
+            const renderComboOptions = (filterText = "") => {
+                const q = String(filterText || "").trim().toLowerCase();
+                const list = cleanFoundries.filter((n) => !q || n.toLowerCase().includes(q)).slice(0, 60);
+                comboMenu.innerHTML = "";
+                const addOpt = (val, label) => {
+                    const b = document.createElement("button");
+                    b.type = "button";
+                    const sel = state.foundry === val;
+                    b.className = "af-combo-opt" + (sel ? " selected" : "");
+                    b.innerHTML = `<span class="af-combo-check">${sel ? "✓" : ""}</span><span>${label}</span>`;
+                    b.onclick = (ev) => {
+                        ev.stopPropagation();
+                        state.foundry = val;
+                        comboInput.value = val;
+                        comboMenu.classList.add("hidden");
+                        state.page = 1;
+                        renderBrowsePage();
+                    };
+                    comboMenu.appendChild(b);
+                };
+                if (!q) addOpt("", "All foundries");
+                list.forEach((n) => addOpt(n, n));
+            };
+            comboInput.onfocus = () => {
+                renderComboOptions(comboInput.value);
+                comboMenu.classList.remove("hidden");
+            };
+            comboInput.oninput = () => {
+                renderComboOptions(comboInput.value);
+                comboMenu.classList.remove("hidden");
+            };
+            if (comboToggle) {
+                comboToggle.onclick = (ev) => {
+                    ev.stopPropagation();
+                    const open = !comboMenu.classList.contains("hidden");
+                    if (open) comboMenu.classList.add("hidden");
+                    else {
+                        renderComboOptions("");
+                        comboMenu.classList.remove("hidden");
+                        comboInput.focus();
+                    }
+                };
+            }
+            document.addEventListener("click", (ev) => {
+                if (!$("flt-foundry-combo")?.contains(ev.target)) {
+                    comboMenu.classList.add("hidden");
+                }
+            });
         }
 
         const arHost = $("flt-ar-styles");
