@@ -209,27 +209,40 @@
                 <div id="discover-shelves-container" class="discover-shelves-container"></div>
             </section>
 
-            <!-- TAB 3: FONT PACKS PAGE (Adobe Fonts /collections layout) -->
-            <section id="view-packs" class="af-subpage hidden">
+            <!-- TAB 3: FONT PACKS PAGE (Adobe Fonts /collections exact 3-column layout) -->
+            <section id="view-packs" class="af-subpage af-white-page hidden">
                 <div class="af-subpage-header">
                     <h1 class="af-subpage-title">Font Packs</h1>
-                    <p class="af-subpage-sub">Curated editorial type pairings ready to activate in Adobe Creative Cloud.</p>
+                    <p class="af-subpage-sub">Expertly-curated font packs for any occasion, ready for Adobe Creative Cloud</p>
                 </div>
                 <div id="af-packs-grid" class="af-packs-grid"></div>
             </section>
 
-            <!-- TAB 4: FOUNDRIES DIRECTORY (Adobe Fonts /foundries layout) -->
-            <section id="view-foundries" class="af-subpage hidden">
+            <!-- TAB 4: FOUNDRIES DIRECTORY (Adobe Fonts /foundries exact spotlight + 8-card picker + 4-col directory) -->
+            <section id="view-foundries" class="af-subpage af-white-page hidden">
                 <div class="af-subpage-header">
-                    <h1 class="af-subpage-title">Foundries</h1>
-                    <p class="af-subpage-sub">Browse verified type foundries and independent designers across the catalog.</p>
+                    <h1 class="af-subpage-title">Featured Foundries</h1>
+                    <p class="af-subpage-sub">A showcase of verified foundry partners and independent type studios in your catalog</p>
                 </div>
                 <div id="af-featured-foundry-box" class="af-featured-foundry hidden"></div>
-                <div class="af-foundries-toolbar">
-                    <input id="af-foundries-search" class="af-foundries-search" type="text" placeholder="Filter foundries…" spellcheck="false" />
-                    <span id="af-foundries-count" class="discover-meta-label"></span>
+                <div id="af-spotlight-grid" class="af-spotlight-grid"></div>
+
+                <div class="af-all-foundries-wrap">
+                    <div class="af-all-foundries-header">
+                        <h2 class="af-all-foundries-title">All foundries</h2>
+                        <div class="af-foundries-controls">
+                            <input id="af-foundries-search" class="af-foundries-search" type="text" placeholder="Filter foundries…" spellcheck="false" />
+                            <div class="af-sort-stack">
+                                <label class="af-sort-lbl" for="af-foundries-sort">Sort by</label>
+                                <select id="af-foundries-sort" class="af-sort-select">
+                                    <option value="popular">Most fonts</option>
+                                    <option value="name">Name</option>
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                    <div id="af-foundries-grid" class="af-foundries-dir-grid"></div>
                 </div>
-                <div id="af-foundries-grid" class="af-foundries-grid"></div>
             </section>
 
             <!-- TAB 2: LIBRARY WORKSPACE -->
@@ -661,49 +674,60 @@
 
             <!-- Content Area -->
             <main class="content-area">
-                <!-- Sticky MyFonts-Style Interactive Specimen Bar -->
-                <div class="specimen-sticky-bar">
-                    <div class="specimen-bar-main">
-                        <div class="sample-control-wrap">
-                            <select id="sample-preset-select" title="Sample text presets">
-                                <option value="ولما كان تناسي حقوق الإنسان وازدراؤها قد أفضيا إلى أعمال همجية">Google Fonts Standard (AR)</option>
-                            </select>
-                            <input id="tester-text" type="text" value="ولما كان تناسي حقوق الإنسان وازدراؤها قد أفضيا إلى أعمال همجية" placeholder="Type custom sample text…" spellcheck="false" />
-                            <button id="btn-save-phrase" class="btn-save-phrase" type="button" title="Save custom phrase to presets">+ Save Phrase</button>
-                            <button id="btn-remove-phrase" class="btn-save-phrase btn-remove-phrase hidden" type="button" title="Delete selected saved custom phrase">× Delete</button>
-                        </div>
-
-                        <div class="inline-slider-group">
-                            <span class="inline-label">Size</span>
-                            <input id="slider-size" type="range" min="18" max="96" value="38" />
-                            <span id="val-size" class="slider-val">38px</span>
-                        </div>
-
-                        <div class="bar-right-controls">
-                            <button id="btn-toggle-filters" class="btn-outline btn-xs" type="button" title="Toggle filter sidebar">Filters</button>
-                            <span id="visible-count-label" class="visible-count">0 families</span>
-                            <select id="sort-select" title="Sort fonts">
-                                <option value="recent">Featured (Popularity &amp; Posters)</option>
-                                <option value="fontsinuse">Featured on FontsInUse</option>
-                                <option value="trending">Trending Now</option>
-                                <option value="weights">Most Styles</option>
-                                <option value="name">Alphabetical (A–Z)</option>
-                                <option value="newest">Newest Posts</option>
-                            </select>
-                            <div class="view-switcher" role="tablist">
-                                <button id="btn-view-grid" class="view-btn active" title="Adobe Fonts Grid Cards">
-                                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>
-                                    <span>Cards</span>
+                <!-- Adobe Fonts 2-Row Results Header & Interactive Specimen Bar -->
+                <div class="specimen-sticky-bar af-browse-toolbar">
+                    <div class="af-count-bar">
+                        <button id="btn-toggle-filters" class="af-filters-pill" type="button" title="Toggle filter sidebar">Filters</button>
+                        <span id="visible-count-label" class="visible-count">0 font families</span>
+                    </div>
+                    <div class="af-toolbar-row1">
+                        <div class="af-toolbar-left">
+                            <span class="af-tb-lbl">View</span>
+                            <div class="view-switcher af-view-sq-group" role="tablist">
+                                <button id="btn-view-tester" class="view-btn af-view-sq" title="List view">
+                                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 4h12M2 8h12M2 12h12"/></svg>
                                 </button>
-                                <button id="btn-view-tester" class="view-btn" title="Adobe Fonts Full-Width List &amp; Specimen Strip">
-                                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4h12M2 8h12M2 12h12"/></svg>
-                                    <span>List</span>
+                                <button id="btn-view-grid" class="view-btn af-view-sq active" title="Grid view">
+                                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>
                                 </button>
-                                <button id="btn-view-gallery" class="view-btn" title="Poster Gallery">
-                                    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 10.5l3.5-3.5L9 10.5l2-2L14 11.5"/></svg>
-                                    <span>Posters</span>
+                                <button id="btn-view-gallery" class="view-btn af-view-sq" title="Posters gallery">
+                                    <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="1.5"/><path d="M2 10.5l3.5-3.5L9 10.5l2-2L14 11.5"/></svg>
                                 </button>
                             </div>
+                            <span class="af-tb-divider"></span>
+                            <label class="af-switch-label" title="Toggle promotional poster artwork on font cards">
+                                <input id="cb-show-images" type="checkbox" checked />
+                                <span class="af-switch-track"></span>
+                                <span>Show images</span>
+                            </label>
+                        </div>
+                        <div class="af-toolbar-right">
+                            <span class="af-tb-lbl">Sort</span>
+                            <select id="sort-select" class="af-tb-select" title="Sort fonts">
+                                <option value="recent">Featured</option>
+                                <option value="fontsinuse">Featured on FontsInUse</option>
+                                <option value="trending">Trending now</option>
+                                <option value="weights">Most styles</option>
+                                <option value="name">Name</option>
+                                <option value="newest">Newest</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="af-toolbar-row2">
+                        <span class="af-tb-lbl">Sample text</span>
+                        <div class="sample-control-wrap af-sample-wrap">
+                            <select id="sample-preset-select" title="Sample text presets">
+                                <option value="ولما كان تناسي حقوق الإنسان وازدراؤها قد أفضيا إلى أعمال همجية">Default text</option>
+                            </select>
+                            <input id="tester-text" type="text" value="ولما كان تناسي حقوق الإنسان وازدراؤها قد أفضيا إلى أعمال همجية" placeholder="Type custom sample text…" spellcheck="false" />
+                            <button id="btn-save-phrase" class="btn-save-phrase" type="button" title="Save custom phrase to presets">+ Save</button>
+                            <button id="btn-remove-phrase" class="btn-save-phrase btn-remove-phrase hidden" type="button" title="Delete selected saved custom phrase">×</button>
+                        </div>
+                        <div class="inline-slider-group af-size-wrap">
+                            <span class="af-tb-lbl">Font size</span>
+                            <input id="slider-size" type="range" min="14" max="120" value="36" />
+                            <span id="val-size" class="slider-val">36</span>
                         </div>
                     </div>
 

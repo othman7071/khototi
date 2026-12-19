@@ -6400,6 +6400,17 @@
         if (clean === "foundries") renderAfFoundriesPage($("af-foundries-search")?.value || "");
     }
 
+    const AF_PACK_THEMES = [
+        { bg: "linear-gradient(135deg, #16181d 0%, #262a34 100%)", fg: "#f8fafc", accent: "#f59e0b" },
+        { bg: "linear-gradient(135deg, #f3efe6 0%, #e7decb 100%)", fg: "#2c241b", accent: "#9a3412" },
+        { bg: "linear-gradient(135deg, #0b132b 0%, #1c2541 100%)", fg: "#e0fbfc", accent: "#38bdf8" },
+        { bg: "linear-gradient(135deg, #1b4332 0%, #2d6a4f 100%)", fg: "#f1faee", accent: "#b7e4c7" },
+        { bg: "linear-gradient(135deg, #4a1525 0%, #7f1d1d 100%)", fg: "#fef2f2", accent: "#fca5a5" },
+        { bg: "linear-gradient(135deg, #1e293b 0%, #0f172a 100%)", fg: "#f8fafc", accent: "#a78bfa" },
+        { bg: "linear-gradient(135deg, #f8f5f0 0%, #ece4d8 100%)", fg: "#18181b", accent: "#b45309" },
+        { bg: "linear-gradient(135deg, #172554 0%, #1e40af 100%)", fg: "#eff6ff", accent: "#93c5fd" },
+    ];
+
     function renderAfPacksPage() {
         const grid = $("af-packs-grid");
         if (!grid) return;
@@ -6409,15 +6420,50 @@
             grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--text-muted);padding:48px;">No curated font packs loaded yet.</div>`;
             return;
         }
-        for (const pack of packs) {
+        packs.forEach((pack, idx) => {
+            const theme = AF_PACK_THEMES[idx % AF_PACK_THEMES.length];
             const card = document.createElement("div");
             card.className = "af-pack-card";
             card.addEventListener("click", () => openPackInLibrary(pack));
 
             const banner = document.createElement("div");
             banner.className = "af-pack-banner";
-            banner.textContent = pack.title || "Font Pack";
-            if (/[\u0600-\u06FF]/.test(pack.title || "")) banner.dir = "rtl";
+            banner.style.background = theme.bg;
+            banner.style.color = theme.fg;
+
+            const packFontIds = Array.isArray(pack.fontIds) ? pack.fontIds : [];
+            const sampleFams = packFontIds
+                .map((cid) => state.v8ByCanonicalId?.get(cid) || findKnownFamily(`v8_${cid}`))
+                .filter(Boolean)
+                .slice(0, 3);
+
+            if (sampleFams.length > 0) {
+                sampleFams.forEach((sf, sIdx) => {
+                    const line = document.createElement("div");
+                    line.className = "af-pack-collage-line";
+                    const pFace = getPrimaryFace(sf);
+                    if (pFace) {
+                        const alias = ensureFontFaceLoaded(pFace, sf.family);
+                        line.style.fontFamily = `"${alias}", sans-serif`;
+                    }
+                    line.style.fontSize = sIdx === 0 ? "30px" : sIdx === 1 ? "22px" : "18px";
+                    line.style.color = sIdx === 1 ? theme.accent : theme.fg;
+                    line.style.opacity = sIdx === 2 ? "0.85" : "1";
+                    if (sf.supports_arabic) {
+                        line.dir = "rtl";
+                        line.textContent = sf.family;
+                    } else {
+                        line.textContent = sf.family;
+                    }
+                    banner.appendChild(line);
+                });
+            } else {
+                const line = document.createElement("div");
+                line.className = "af-pack-collage-line";
+                line.style.fontSize = "28px";
+                line.textContent = pack.title || "Font Pack";
+                banner.appendChild(line);
+            }
 
             const body = document.createElement("div");
             body.className = "af-pack-body";
@@ -6429,7 +6475,7 @@
             desc.textContent = pack.subtitle || pack.description || "Curated typeface pairing for Creative Cloud.";
             const count = document.createElement("div");
             count.className = "af-pack-count";
-            const n = Array.isArray(pack.fontIds) ? pack.fontIds.length : (pack.count || 0);
+            const n = packFontIds.length || pack.count || 0;
             count.textContent = `${n} ${n === 1 ? "font" : "fonts"}`;
             body.appendChild(title);
             body.appendChild(desc);
@@ -6447,64 +6493,256 @@
             card.appendChild(body);
             card.appendChild(footer);
             grid.appendChild(card);
-        }
+        });
     }
+
+    const AF_SPOTLIGHT_META = [
+        { cat: "Innovative Ideas", blurb: "Contemporary takes on expressive typography", bg: "linear-gradient(135deg, #fecdd3 0%, #99f6e4 100%)", fg: "#0f172a" },
+        { cat: "Editorial Classics", blurb: "Refined text and headline systems built for reading", bg: "linear-gradient(135deg, #fef3c7 0%, #fde68a 100%)", fg: "#1c1917" },
+        { cat: "Arabic & Multiscript", blurb: "Harmonized Arabic and Latin typographic craft", bg: "linear-gradient(135deg, #111827 0%, #1f2937 100%)", fg: "#f9fafb" },
+        { cat: "Modern Branding", blurb: "Clean geometric and grotesque brand workhorses", bg: "linear-gradient(135deg, #ea580c 0%, #f97316 100%)", fg: "#ffffff" },
+        { cat: "Display & Posters", blurb: "High-impact letterforms engineered for headlines", bg: "linear-gradient(135deg, #312e81 0%, #4f46e5 100%)", fg: "#ffffff" },
+        { cat: "Independent Studio", blurb: "Hand-crafted families from boutique type designers", bg: "linear-gradient(135deg, #064e3b 0%, #059669 100%)", fg: "#ecfdf5" },
+        { cat: "Variable Systems", blurb: "Flexible axes tailored for responsive layouts", bg: "linear-gradient(135deg, #f3f4f6 0%, #e5e7eb 100%)", fg: "#111827" },
+        { cat: "Fresh Faces", blurb: "Distinctive silhouettes for modern visual identity", bg: "linear-gradient(135deg, #701a75 0%, #c026d3 100%)", fg: "#ffffff" },
+    ];
+
+    let afSelectedSpotlightIdx = 0;
 
     function renderAfFoundriesPage(filterQuery = "") {
         const grid = $("af-foundries-grid");
-        const countEl = $("af-foundries-count");
+        const spotGrid = $("af-spotlight-grid");
+        const featBox = $("af-featured-foundry-box");
+        const sortSel = $("af-foundries-sort");
         if (!grid) return;
+
         const pool = state.unifiedPool && state.unifiedPool.length > 0 ? state.unifiedPool : state.families;
-        const counts = new Map();
+        const byFoundry = new Map();
         for (const f of pool) {
             const name = String(f.foundry || "").trim();
             if (!name || /^unknown$/i.test(name)) continue;
-            counts.set(name, (counts.get(name) || 0) + 1);
+            let rec = byFoundry.get(name);
+            if (!rec) {
+                rec = { name, count: 0, verified: false, fonts: [] };
+                byFoundry.set(name, rec);
+            }
+            rec.count++;
+            if (f.verifiedFoundry) rec.verified = true;
+            if (rec.fonts.length < 5) rec.fonts.push(f);
         }
-        const q = String(filterQuery || "").trim().toLowerCase();
-        const sorted = [...counts.entries()]
-            .filter(([name]) => !q || name.toLowerCase().includes(q))
-            .sort((a, b) => b[1] - a[1]);
 
-        if (countEl) countEl.textContent = `${sorted.length.toLocaleString()} foundries`;
-        const featBox = $("af-featured-foundry-box");
-        if (featBox && sorted.length > 0 && !q) {
-            const [topName, topCnt] = sorted[0];
+        const allSortedByPop = [...byFoundry.values()].sort(
+            (a, b) => (Number(b.verified) - Number(a.verified)) || (b.count - a.count)
+        );
+        const spotlights = allSortedByPop.slice(0, 8);
+
+        const renderFeaturedShowcase = (idx) => {
+            if (!featBox || spotlights.length === 0) return;
+            afSelectedSpotlightIdx = Math.max(0, Math.min(spotlights.length - 1, idx));
+            const item = spotlights[afSelectedSpotlightIdx];
+            const meta = AF_SPOTLIGHT_META[afSelectedSpotlightIdx % AF_SPOTLIGHT_META.length];
+            const slides = item.fonts.length > 0 ? item.fonts : [{ family: item.name, id: "" }];
+            let slideIdx = 0;
+
             featBox.classList.remove("hidden");
-            featBox.innerHTML = `<div class="af-ff-banner"><div class="af-ff-sample">${topName}</div></div><div><div class="af-ff-eyebrow">Featured Foundry</div><h2 class="af-ff-name">${topName}</h2><p class="af-ff-desc">Explore ${topCnt.toLocaleString()} font families from ${topName} indexed in your Khototi catalog.</p><button id="btn-af-visit-featured-foundry" class="af-ff-btn" type="button">Visit foundry</button></div>`;
-            $("btn-af-visit-featured-foundry")?.addEventListener("click", () => openFoundryPage(topName));
-        } else if (featBox) {
-            featBox.classList.add("hidden");
+            featBox.innerHTML = "";
+
+            // Left: 520x260 Specimen Carousel
+            const leftCol = document.createElement("div");
+            leftCol.className = "af-ff-carousel-col";
+            const stage = document.createElement("div");
+            stage.className = "af-ff-stage";
+            stage.style.background = meta.bg;
+            stage.style.color = meta.fg;
+            const sampleEl = document.createElement("div");
+            sampleEl.className = "af-ff-stage-sample";
+            const subEl = document.createElement("div");
+            subEl.className = "af-ff-stage-sub";
+            stage.appendChild(sampleEl);
+            stage.appendChild(subEl);
+
+            const foot = document.createElement("div");
+            foot.className = "af-ff-carousel-foot";
+            const dotsWrap = document.createElement("div");
+            dotsWrap.className = "af-ff-dots";
+            const visitFontBtn = document.createElement("button");
+            visitFontBtn.type = "button";
+            visitFontBtn.className = "af-ff-visit-font-link";
+
+            const dotBtns = slides.map((_, dIdx) => {
+                const d = document.createElement("button");
+                d.type = "button";
+                d.className = "af-ff-dot" + (dIdx === 0 ? " active" : "");
+                d.addEventListener("click", () => showSlide(dIdx));
+                dotsWrap.appendChild(d);
+                return d;
+            });
+
+            const showSlide = (nIdx) => {
+                slideIdx = (nIdx + slides.length) % slides.length;
+                const sf = slides[slideIdx];
+                const pFace = getPrimaryFace(sf);
+                if (pFace) {
+                    const alias = ensureFontFaceLoaded(pFace, sf.family);
+                    sampleEl.style.fontFamily = `"${alias}", sans-serif`;
+                } else {
+                    sampleEl.style.fontFamily = "";
+                }
+                sampleEl.textContent = sf.family;
+                subEl.textContent = `${item.name} · ${sf.stylesCount || sf.faces?.length || 1} styles`;
+                visitFontBtn.textContent = `Visit ${sf.family}`;
+                visitFontBtn.onclick = () => sf.id && openDetailDrawer(sf.id);
+                stage.onclick = () => sf.id && openDetailDrawer(sf.id);
+                dotBtns.forEach((b, i) => b.classList.toggle("active", i === slideIdx));
+            };
+            showSlide(0);
+
+            foot.appendChild(dotsWrap);
+            foot.appendChild(visitFontBtn);
+            leftCol.appendChild(stage);
+            leftCol.appendChild(foot);
+
+            // Right: Foundry Eyebrow, Blurb, Bio, Visit Foundry Pill
+            const rightCol = document.createElement("div");
+            rightCol.className = "af-ff-info-col";
+            const eyebrow = document.createElement("div");
+            eyebrow.className = "af-ff-eyebrow";
+            eyebrow.textContent = meta.cat.toUpperCase();
+            const blurb = document.createElement("p");
+            blurb.className = "af-ff-blurb";
+            blurb.textContent = meta.blurb;
+            const title = document.createElement("h2");
+            title.className = "af-ff-name";
+            title.textContent = item.name;
+            const desc = document.createElement("p");
+            desc.className = "af-ff-desc";
+            desc.textContent = `${item.name} publishes ${item.count.toLocaleString()} font families indexed in your Khototi catalog.`;
+            if (window.fontVault?.getFoundryProfile) {
+                window.fontVault.getFoundryProfile(item.name).then((pRes) => {
+                    if (pRes?.ok && pRes.profile?.description && afSelectedSpotlightIdx === idx) {
+                        desc.textContent = pRes.profile.description;
+                    }
+                }).catch(() => {});
+            }
+
+            const actions = document.createElement("div");
+            actions.className = "af-ff-actions";
+            const readMore = document.createElement("button");
+            readMore.type = "button";
+            readMore.className = "af-ff-visit-font-link";
+            readMore.textContent = "Read more";
+            readMore.onclick = () => openFoundryPage(item.name);
+            const visitBtn = document.createElement("button");
+            visitBtn.type = "button";
+            visitBtn.className = "af-ff-btn";
+            visitBtn.textContent = "Visit foundry";
+            visitBtn.onclick = () => openFoundryPage(item.name);
+            actions.appendChild(readMore);
+            actions.appendChild(visitBtn);
+
+            rightCol.appendChild(eyebrow);
+            rightCol.appendChild(blurb);
+            rightCol.appendChild(title);
+            rightCol.appendChild(desc);
+            rightCol.appendChild(actions);
+
+            featBox.appendChild(leftCol);
+            featBox.appendChild(rightCol);
+
+            if (spotGrid) {
+                spotGrid.querySelectorAll(".af-spot-card").forEach((c, ci) => {
+                    c.classList.toggle("active", ci === afSelectedSpotlightIdx);
+                });
+            }
+        };
+
+        // 8-Item 4x2 Spotlight Selector Grid
+        if (spotGrid) {
+            spotGrid.innerHTML = "";
+            spotlights.forEach((sp, sIdx) => {
+                const meta = AF_SPOTLIGHT_META[sIdx % AF_SPOTLIGHT_META.length];
+                const card = document.createElement("button");
+                card.type = "button";
+                card.className = "af-spot-card" + (sIdx === afSelectedSpotlightIdx ? " active" : "");
+                card.addEventListener("click", () => renderFeaturedShowcase(sIdx));
+
+                const thumb = document.createElement("div");
+                thumb.className = "af-spot-thumb";
+                thumb.style.background = meta.bg;
+                thumb.style.color = meta.fg;
+                const firstFont = sp.fonts[0];
+                if (firstFont) {
+                    const pFace = getPrimaryFace(firstFont);
+                    if (pFace) {
+                        const alias = ensureFontFaceLoaded(pFace, firstFont.family);
+                        thumb.style.fontFamily = `"${alias}", sans-serif`;
+                    }
+                    thumb.textContent = firstFont.family;
+                } else {
+                    thumb.textContent = sp.name;
+                }
+
+                const catEl = document.createElement("div");
+                catEl.className = "af-spot-cat";
+                catEl.textContent = meta.cat;
+                const nameEl = document.createElement("div");
+                nameEl.className = "af-spot-name";
+                nameEl.textContent = sp.name;
+
+                card.appendChild(thumb);
+                card.appendChild(catEl);
+                card.appendChild(nameEl);
+                spotGrid.appendChild(card);
+            });
+            renderFeaturedShowcase(afSelectedSpotlightIdx);
         }
+
+        // All Foundries 4-Column Open Monogram Directory
+        const q = String(filterQuery || "").trim().toLowerCase();
+        const sortMode = sortSel ? sortSel.value : "popular";
+        const dirList = [...byFoundry.values()]
+            .filter((r) => !q || r.name.toLowerCase().includes(q))
+            .sort((a, b) => (sortMode === "name" ? a.name.localeCompare(b.name) : b.count - a.count));
+
         grid.innerHTML = "";
         const frag = document.createDocumentFragment();
-        for (const [name, cnt] of sorted.slice(0, 160)) {
-            const card = document.createElement("button");
-            card.type = "button";
-            card.className = "af-foundry-card";
-            card.addEventListener("click", () => openFoundryPage(name));
+        for (const rec of dirList.slice(0, 200)) {
+            const item = document.createElement("button");
+            item.type = "button";
+            item.className = "af-dir-item";
+            item.addEventListener("click", () => openFoundryPage(rec.name));
 
-            const mono = document.createElement("div");
-            mono.className = "af-foundry-monogram";
-            const words = name.split(/\s+/).filter(Boolean);
-            mono.textContent = (words.length >= 2 ? words[0][0] + words[1][0] : name.slice(0, 2)).toUpperCase();
+            const av = document.createElement("div");
+            av.className = "af-dir-avatar";
+            av.textContent = rec.name.charAt(0).toUpperCase();
 
             const meta = document.createElement("div");
-            meta.className = "af-foundry-meta";
+            meta.className = "af-dir-meta";
             const nEl = document.createElement("div");
-            nEl.className = "af-foundry-name";
-            nEl.textContent = name;
+            nEl.className = "af-dir-name";
+            nEl.textContent = rec.name;
             const cEl = document.createElement("div");
-            cEl.className = "af-foundry-count";
-            cEl.textContent = `${cnt} ${cnt === 1 ? "font family" : "font families"}`;
+            cEl.className = "af-dir-count";
+            cEl.textContent = `${rec.count} ${rec.count === 1 ? "font family" : "font families"}`;
             meta.appendChild(nEl);
             meta.appendChild(cEl);
 
-            card.appendChild(mono);
-            card.appendChild(meta);
-            frag.appendChild(card);
+            item.appendChild(av);
+            item.appendChild(meta);
+            frag.appendChild(item);
         }
         grid.appendChild(frag);
+    }
+
+    const cbShowImages = $("cb-show-images");
+    if (cbShowImages) {
+        cbShowImages.addEventListener("change", () => {
+            document.body.classList.toggle("af-hide-card-images", !cbShowImages.checked);
+        });
+    }
+    const afFoundriesSort = $("af-foundries-sort");
+    if (afFoundriesSort) {
+        afFoundriesSort.addEventListener("change", () => renderAfFoundriesPage($("af-foundries-search")?.value || ""));
     }
 
     const btnTabPacks = $("btn-tab-packs");
