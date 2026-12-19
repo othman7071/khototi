@@ -59,6 +59,8 @@ const {
     getDiscoverBootPayload,
     getSlimCatalogIndexJson,
     getFontDetails,
+    getCnnWeightsJson,
+    matchFontEmbedding,
     downloadMirrorForFont,
     syncSnapshotsFromRemote,
     getFontMirrors,
@@ -653,8 +655,24 @@ function createWindow(forceShow = null) {
                                     document.getElementById("btn-close-drawer")?.click();
                                     document.getElementById("btn-tab-identifier")?.click();
                                     const identifierVisible = !document.getElementById("view-identifier")?.classList.contains("hidden");
+                                    const v8IdentTest = await (async () => {
+                                        if (typeof window.__identTestIdentifyDataUrl !== "function") return null;
+                                        const cv = document.createElement("canvas");
+                                        cv.width = 460; cv.height = 110;
+                                        const ctx = cv.getContext("2d");
+                                        ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, 460, 110);
+                                        ctx.fillStyle = "#111111"; ctx.font = "bold 46px sans-serif";
+                                        ctx.textBaseline = "middle"; ctx.textAlign = "center";
+                                        ctx.fillText("TYPOGRAPHY", 230, 55);
+                                        const enRes = await window.__identTestIdentifyDataUrl(cv.toDataURL("image/png"), "EN");
+                                        return {
+                                            hasCnnBridge: typeof window.fontVault.v8GetCnnWeights === "function" && typeof window.fontVault.v8MatchFontEmbedding === "function",
+                                            cropCanvasW: document.getElementById("ident-crop-canvas")?.width || 0,
+                                            ...enRes,
+                                        };
+                                    })();
                                     document.getElementById("btn-tab-discover")?.click();
-                                    return { filterMs, filteredLbl, mirrorsBtnVisible, mirrorsBtnText, identifierVisible };
+                                    return { filterMs, filteredLbl, mirrorsBtnVisible, mirrorsBtnText, identifierVisible, v8IdentTest };
                                 })(),
                             };
                         })();
@@ -1480,6 +1498,14 @@ ipcMain.handle("v8:download-mirror", async (_ev, { familyId, mirrorIndex = null,
 
 ipcMain.handle("v8:get-font-mirrors", async (_ev, familyId) => {
     return getFontMirrors(familyId);
+});
+
+ipcMain.handle("v8:get-cnn-weights", async () => {
+    return getCnnWeightsJson();
+});
+
+ipcMain.handle("v8:match-font-embedding", async (_ev, payload) => {
+    return await matchFontEmbedding(payload || {});
 });
 
 ipcMain.handle("adobe:activate-batch", async (_ev, { familyIds = [], deactivateOthers = false }) => {

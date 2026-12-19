@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" /></head>
+<body>
+<script>
+const fs = require("fs");
+const path = require("path");
+const params = new URLSearchParams(window.location.search);
+const serverUrl = params.get("server");
+const matcher = require(params.get("matcher"));
+
+function renderTextToPreprocessedInk(fontFamily, sampleText, isRtl) {
+    const cv = document.createElement("canvas");
+    cv.width = 480;
+    cv.height = 120;
+    const ctx = cv.getContext("2d", { willReadFrequently: true });
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    ctx.fillStyle = "#000000";
+    ctx.font = `52px "${fontFamily}", sans-serif`;
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "center";
+    ctx.direction = isRtl ? "rtl" : "ltr";
+    ctx.fillText(sampleText, cv.width / 2, cv.height / 2);
+
+    const imgData = ctx.getImageData(0, 0, cv.width, cv.height);
+    const prep = matcher.preprocessImageData(imgData.data, cv.width, cv.height, { invert: false });
+    if (!prep.inkH || prep.inkH < 4) return null;
+    const u8 = new Uint8Array(prep.ink.length);
+    for (let i = 0; i < prep.ink.length; i++) {
+        u8[i] = Math.max(0, Math.min(255, Math.round(prep.ink[i] * 255)));
+    }
+    return { prep, u8 };
+}
+
+function renderTextToInkDescriptor(fontFamily, sampleText, isRtl) {
+    const res = renderTextToPreprocessedInk(fontFamily, sampleText, isRtl);
+    if (!res) return null;
+    const f32 = matcher.extractDescriptorFromNormalizedInk(res.prep);
+    return { f32, i8: matcher.quantizeDescriptorInt8(f32) };
+}
+
+async function run() {
+    let batchNum = 0;
+    while (true) {
+        const res = await fetch(`${serverUrl}/next-batch`);
+        const data = await res.json();
+        if (!data || data.done) {
+            if (data && Array.isArray(data.recallSamples) && data.recallSamples.length > 0) {
+                const arSamples = [];
+                const enSamples = [];
+                for (const s of data.recallSamples) {
+                    try {
+                        const buf = fs.readFileSync(s.woff2Path);
+                        const alias = `TestFont_${s.idx}`;
+                        const ff = new FontFace(alias, buf);
+                        await ff.load();
+                        document.fonts.add(ff);
+                        const isAr = Boolean(s.isAr);
+                        const qText = isAr ? "تصميم مطبعي عربي حديث" : "BRAND STUDIO 1984";
+                        const desc = renderTextToInkDescriptor(alias, qText, isAr);
+                        if (desc) {
+                            const entry = { idx: s.idx, cid: s.cid, f32: Array.from(desc.f32), isAr };
+                            if (isAr) arSamples.push(entry);
+                            else enSamples.push(entry);
+                        }
+                        document.fonts.delete(ff);
+                    } catch {}
+                }
+                await fetch(`${serverUrl}/submit-recall`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ arSamples, enSamples }),
+                });
+            }
+            window.close();
+            break;
+        }
+
+        const outRows = [];
+        const items = data.items || [];
+        const mode = data.mode || "embed";
+        for (const item of items) {
+            try {
+                const buf = fs.readFileSync(item.woff2Path);
+                const alias = `Emb_${batchNum}_${item.idx}`;
+                const ff = new FontFace(alias, buf);
+                await ff.load();
+                document.fonts.add(ff);
+
+                const isAr = Boolean(item.isAr);
+                if (mode === "dump-train") {
+                    const phrases = isAr
+                        ? ["أبجد هوز حروف عربية", "تصميم مطبعي عربي حديث", "جمال الخط العربي الأصيل"]
+                        : ["Hamburgefontsiv 24", "BRAND STUDIO DESIGN", "Quick Zephyr Waves"];
+                    const strips = [];
+                    for (const ph of phrases) {
+                        const r = renderTextToPreprocessedInk(alias, ph, isAr);
+                        if (r) strips.push(Buffer.from(r.u8.buffer).toString("base64"));
+                    }
+                    document.fonts.delete(ff);
+                    if (strips.length === 3) {
+                        outRows.push({ idx: item.idx, cid: item.cid, ar: isAr ? 1 : 0, strips });
+                    }
+                } else if (mode === "dump-raw") {
+                    const idxText = isAr ? "أبجد هوز حروف عربية" : "Hamburgefontsiv 24";
+                    const r = renderTextToPreprocessedInk(alias, idxText, isAr);
+                    document.fonts.delete(ff);
+                    if (r) {
+                        outRows.push({
+                            idx: item.idx,
+                            cid: item.cid,
+                            ar: isAr ? 1 : 0,
+                            raw: Buffer.from(r.u8.buffer).toString("base64"),
+                        });
+                    }
+                } else {
+                    const idxText = isAr ? "أبجد هوز حروف عربية" : "Hamburgefontsiv 24";
+                    const desc = renderTextToInkDescriptor(alias, idxText, isAr);
+                    document.fonts.delete(ff);
+                    if (desc) {
+                        outRows.push({
+                            idx: item.idx,
+                            cid: item.cid,
+                            ar: isAr ? 1 : 0,
+                            vec: Buffer.from(desc.i8.buffer).toString("base64"),
+                        });
+                    }
+                }
+            } catch {}
+        }
+
+        await fetch(`${serverUrl}/submit-batch`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ results: outRows }),
+        });
+        batchNum++;
+        if (batchNum % 5 === 0) {
+            await new Promise((r) => setTimeout(r, 10));
+        }
+    }
+}
+
+run().catch(async (err) => {
+    try {
+        await fetch(`${serverUrl}/error`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ error: err?.stack || String(err) }),
+        });
+    } catch {}
+    window.close();
+});
+</script>
+</body>
+</html>

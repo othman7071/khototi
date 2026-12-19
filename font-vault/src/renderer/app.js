@@ -4611,6 +4611,12 @@
         const imageFiles = paths.filter((p) => /\.(jpg|jpeg|png|webp)$/i.test(p));
         const otherPaths = paths.filter((p) => !/\.(ttf|otf|jpg|jpeg|png|webp)$/i.test(p));
 
+        // If Font Identifier tab is active and user dropped an image, load it into the cropper
+        if (state.activeTab === "identifier" && imageFiles.length > 0 && fontFiles.length === 0 && otherPaths.length === 0) {
+            if (typeof loadIdentifierImageFile === "function") loadIdentifierImageFile(fileObjs[0]);
+            return;
+        }
+
         // If Detail Drawer is open and user dropped showcase image(s), attach them to the active font!
         if (!detailDrawer.classList.contains("hidden") && state.selectedFamilyId && imageFiles.length > 0 && fontFiles.length === 0 && otherPaths.length === 0) {
             for (const imgPath of imageFiles) {
@@ -6610,6 +6616,449 @@
             if (snapRes && snapRes.ok) applyV8BootPayload(snapRes);
         }
     }
+
+    // -----------------------------------------------------------------
+    // KHOTOTI V8.0 PHASE 3 — HYBRID OFFLINE FONT IDENTIFIER & CROPPER
+    // -----------------------------------------------------------------
+    const identToolCard = $("identifier-tool-card");
+    const identDropZone = $("ident-drop-zone");
+    const identWorkspace = $("ident-workspace");
+    const identFileInput = $("ident-file-input");
+    const btnIdentPick = $("btn-ident-pick");
+    const btnIdentWhatfontis = $("btn-ident-whatfontis");
+    const btnIdentChangeImg = $("btn-ident-change-img");
+    const btnIdentClear = $("btn-ident-clear");
+    const identCropCanvas = $("ident-crop-canvas");
+    const identPrepPreview = $("ident-prep-preview");
+    const identImgDims = $("ident-img-dims");
+    const identScriptPills = $("ident-script-pills");
+    const identInvertChk = $("ident-invert-chk");
+    const identThreshSlider = $("ident-thresh-slider");
+    const identTiltSlider = $("ident-tilt-slider");
+    const identTiltVal = $("ident-tilt-val");
+    const btnIdentRun = $("btn-ident-run");
+    const btnIdentExtWtf = $("btn-ident-ext-wtf");
+    const btnIdentExtWfi = $("btn-ident-ext-wfi");
+    const identResultsPanel = $("identifier-results-panel");
+    const identResultsMeta = $("ident-results-meta");
+    const identResultsList = $("ident-results-list");
+
+    const identState = {
+        img: null,
+        srcCanvas: null,
+        scale: 1,
+        crop: { x: 0, y: 0, w: 0, h: 0 }, // image coords
+        dragMode: null, // "move" | "nw" | "ne" | "sw" | "se" | "draw"
+        dragStart: null,
+        cropStart: null,
+        script: "ALL",
+        invert: null, // null = auto
+        thresholdBias: 0,
+        rotationDeg: 0,
+        lastPrep: null,
+        cnnWeights: null,
+    };
+
+    function resetIdentifierWorkspace() {
+        identState.img = null;
+        identState.srcCanvas = null;
+        identState.lastPrep = null;
+        if (viewIdentifierEl) viewIdentifierEl.classList.remove("has-results");
+        if (identToolCard) identToolCard.classList.remove("has-image");
+        if (identDropZone) identDropZone.classList.remove("hidden");
+        if (identWorkspace) identWorkspace.classList.add("hidden");
+        if (identResultsList) identResultsList.innerHTML = "";
+        if (identFileInput) identFileInput.value = "";
+    }
+
+    function drawIdentifierCanvas() {
+        if (!identCropCanvas || !identState.img) return;
+        const img = identState.img;
+        const maxW = 760;
+        const maxH = 290;
+        const scale = Math.min(maxW / img.width, maxH / img.height, 1.5);
+        identState.scale = scale;
+        const cw = Math.max(80, Math.round(img.width * scale));
+        const ch = Math.max(60, Math.round(img.height * scale));
+        identCropCanvas.width = cw;
+        identCropCanvas.height = ch;
+
+        const ctx = identCropCanvas.getContext("2d");
+        ctx.clearRect(0, 0, cw, ch);
+        ctx.drawImage(img, 0, 0, cw, ch);
+
+        const c = identState.crop;
+        const rx = Math.round(c.x * scale);
+        const ry = Math.round(c.y * scale);
+        const rw = Math.max(8, Math.round(c.w * scale));
+        const rh = Math.max(8, Math.round(c.h * scale));
+
+        // Subtle dimmed overlay outside selection
+        ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+        ctx.fillRect(0, 0, cw, ry);
+        ctx.fillRect(0, ry + rh, cw, Math.max(0, ch - (ry + rh)));
+        ctx.fillRect(0, ry, rx, rh);
+        ctx.fillRect(rx + rw, ry, Math.max(0, cw - (rx + rw)), rh);
+
+        // Selection frame & corner handles
+        ctx.strokeStyle = "#ffffff";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(rx + 0.5, ry + 0.5, rw - 1, rh - 1);
+        ctx.fillStyle = "#ffffff";
+        const hs = 7;
+        for (const [hx, hy] of [
+            [rx, ry],
+            [rx + rw, ry],
+            [rx, ry + rh],
+            [rx + rw, ry + rh],
+        ]) {
+            ctx.fillRect(hx - hs / 2, hy - hs / 2, hs, hs);
+        }
+    }
+
+    function updateIdentifierMaskPreview() {
+        if (!identState.srcCanvas || !window.TypographicMatcher) return;
+        const c = identState.crop;
+        const sx = Math.max(0, Math.round(c.x));
+        const sy = Math.max(0, Math.round(c.y));
+        const sw = Math.max(4, Math.min(identState.img.width - sx, Math.round(c.w)));
+        const sh = Math.max(4, Math.min(identState.img.height - sy, Math.round(c.h)));
+        if (identImgDims) identImgDims.textContent = `${sw} × ${sh} px cropped`;
+
+        const sctx = identState.srcCanvas.getContext("2d", { willReadFrequently: true });
+        const imgData = sctx.getImageData(sx, sy, sw, sh);
+        const prep = window.TypographicMatcher.preprocessImageData(imgData.data, sw, sh, {
+            invert: identState.invert === null ? undefined : identState.invert,
+            thresholdBias: identState.thresholdBias,
+            rotationDeg: identState.rotationDeg,
+        });
+        identState.lastPrep = prep;
+        if (identInvertChk && identState.invert === null) {
+            identInvertChk.checked = Boolean(prep.inverted);
+        }
+
+        if (identPrepPreview) {
+            const pctx = identPrepPreview.getContext("2d");
+            const outData = pctx.createImageData(window.TypographicMatcher.NORM_W, window.TypographicMatcher.NORM_H);
+            for (let i = 0; i < prep.ink.length; i++) {
+                const v = Math.max(0, Math.min(255, Math.round((1 - prep.ink[i]) * 255)));
+                const p = i * 4;
+                outData.data[p] = v;
+                outData.data[p + 1] = v;
+                outData.data[p + 2] = v;
+                outData.data[p + 3] = 255;
+            }
+            pctx.putImageData(outData, 0, 0);
+        }
+    }
+
+    function loadIdentifierImageElement(img) {
+        identState.img = img;
+        const off = document.createElement("canvas");
+        off.width = img.width;
+        off.height = img.height;
+        off.getContext("2d", { willReadFrequently: true }).drawImage(img, 0, 0);
+        identState.srcCanvas = off;
+        identState.invert = null;
+        if (identThreshSlider) identThreshSlider.value = "0";
+        identState.thresholdBias = 0;
+        if (identTiltSlider) identTiltSlider.value = "0";
+        identState.rotationDeg = 0;
+        if (identTiltVal) identTiltVal.textContent = "0°";
+
+        const padX = Math.round(img.width * 0.08);
+        const padY = Math.round(img.height * 0.14);
+        identState.crop = {
+            x: padX,
+            y: padY,
+            w: Math.max(16, img.width - padX * 2),
+            h: Math.max(16, img.height - padY * 2),
+        };
+
+        if (identDropZone) identDropZone.classList.add("hidden");
+        if (identWorkspace) identWorkspace.classList.remove("hidden");
+        if (identToolCard) identToolCard.classList.add("has-image");
+        if (viewIdentifierEl) viewIdentifierEl.classList.remove("has-results");
+        drawIdentifierCanvas();
+        updateIdentifierMaskPreview();
+    }
+
+    function loadIdentifierImageFile(file) {
+        if (!file) return;
+        const url = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+            URL.revokeObjectURL(url);
+            loadIdentifierImageElement(img);
+        };
+        img.onerror = () => {
+            URL.revokeObjectURL(url);
+            showToast("Could not decode that image file.", "error");
+        };
+        img.src = url;
+    }
+
+    if (identCropCanvas) {
+        const getImgPt = (ev) => {
+            const rect = identCropCanvas.getBoundingClientRect();
+            const scale = identState.scale || 1;
+            const cx = (ev.clientX - rect.left) * (identCropCanvas.width / Math.max(1, rect.width));
+            const cy = (ev.clientY - rect.top) * (identCropCanvas.height / Math.max(1, rect.height));
+            return { ix: cx / scale, iy: cy / scale, sx: cx, sy: cy };
+        };
+
+        identCropCanvas.addEventListener("mousedown", (ev) => {
+            if (!identState.img) return;
+            const { ix, iy, sx, sy } = getImgPt(ev);
+            const s = identState.scale || 1;
+            const c = identState.crop;
+            const rx = c.x * s, ry = c.y * s, rw = c.w * s, rh = c.h * s;
+            const tol = 11;
+            let mode = "draw";
+            if (Math.abs(sx - rx) <= tol && Math.abs(sy - ry) <= tol) mode = "nw";
+            else if (Math.abs(sx - (rx + rw)) <= tol && Math.abs(sy - ry) <= tol) mode = "ne";
+            else if (Math.abs(sx - rx) <= tol && Math.abs(sy - (ry + rh)) <= tol) mode = "sw";
+            else if (Math.abs(sx - (rx + rw)) <= tol && Math.abs(sy - (ry + rh)) <= tol) mode = "se";
+            else if (ix >= c.x && ix <= c.x + c.w && iy >= c.y && iy <= c.y + c.h) mode = "move";
+
+            identState.dragMode = mode;
+            identState.dragStart = { ix, iy };
+            identState.cropStart = { ...c };
+            if (mode === "draw") {
+                identState.crop = { x: ix, y: iy, w: 4, h: 4 };
+                drawIdentifierCanvas();
+            }
+        });
+
+        window.addEventListener("mousemove", (ev) => {
+            if (!identState.dragMode || !identState.img) return;
+            const { ix, iy } = getImgPt(ev);
+            const W = identState.img.width, H = identState.img.height;
+            const clampX = (v) => Math.max(0, Math.min(W, v));
+            const clampY = (v) => Math.max(0, Math.min(H, v));
+            const cs = identState.cropStart;
+            const ds = identState.dragStart;
+            const dx = ix - ds.ix, dy = iy - ds.iy;
+            let next = { ...identState.crop };
+
+            if (identState.dragMode === "move") {
+                next.x = Math.max(0, Math.min(W - cs.w, cs.x + dx));
+                next.y = Math.max(0, Math.min(H - cs.h, cs.y + dy));
+            } else if (identState.dragMode === "draw") {
+                const x0 = clampX(Math.min(ds.ix, ix));
+                const y0 = clampY(Math.min(ds.iy, iy));
+                const x1 = clampX(Math.max(ds.ix, ix));
+                const y1 = clampY(Math.max(ds.iy, iy));
+                next = { x: x0, y: y0, w: Math.max(12, x1 - x0), h: Math.max(12, y1 - y0) };
+            } else {
+                let x0 = cs.x, y0 = cs.y, x1 = cs.x + cs.w, y1 = cs.y + cs.h;
+                if (identState.dragMode.includes("w")) x0 = Math.min(x1 - 12, clampX(ix));
+                if (identState.dragMode.includes("e")) x1 = Math.max(x0 + 12, clampX(ix));
+                if (identState.dragMode.includes("n")) y0 = Math.min(y1 - 12, clampY(iy));
+                if (identState.dragMode.includes("s")) y1 = Math.max(y0 + 12, clampY(iy));
+                next = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+            }
+            identState.crop = next;
+            drawIdentifierCanvas();
+        });
+
+        window.addEventListener("mouseup", () => {
+            if (!identState.dragMode) return;
+            identState.dragMode = null;
+            updateIdentifierMaskPreview();
+        });
+    }
+
+    async function runFontIdentification() {
+        if (!identState.lastPrep || !window.TypographicMatcher || !window.fontVault.v8MatchFontEmbedding) {
+            showToast("Please load and crop an image first.", "info");
+            return;
+        }
+        if (identState.lastPrep.inkH < 4) {
+            showToast("No readable text ink detected in selection — try adjusting Threshold or Invert Colors.", "error");
+            return;
+        }
+        if (btnIdentRun) {
+            btnIdentRun.disabled = true;
+            btnIdentRun.textContent = "Identifying…";
+        }
+        try {
+            if (!identState.cnnWeights) {
+                const wRes = await window.fontVault.v8GetCnnWeights();
+                if (!wRes?.ok || !wRes.weights) throw new Error(wRes?.error || "Could not load neural weights.");
+                identState.cnnWeights = wRes.weights;
+            }
+            const t0 = performance.now();
+            const vecF32 = window.TypographicMatcher.extractCnnEmbeddingFromPrep(identState.lastPrep, identState.cnnWeights);
+            const matchRes = await window.fontVault.v8MatchFontEmbedding({
+                vector: Array.from(vecF32),
+                script: identState.script,
+                topK: 12,
+            });
+            const totalMs = Math.round(performance.now() - t0);
+            if (!matchRes || !matchRes.ok) {
+                throw new Error(matchRes?.error || "Offline matching failed.");
+            }
+
+            if (identResultsMeta) {
+                identResultsMeta.textContent = `Top ${matchRes.matches.length} of ${Number(matchRes.totalIndexed || 0).toLocaleString()} indexed fonts · ${totalMs} ms`;
+            }
+            if (identResultsList) {
+                identResultsList.innerHTML = "";
+                matchRes.matches.forEach((m, idx) => {
+                    const fam = m.family;
+                    if (!fam) return;
+                    const primary = getPrimaryFace(fam);
+                    const alias = ensureFontFaceLoaded(primary, fam.family, { isVariable: fam.isVariable });
+                    const activated = isFamilyActivated(fam);
+                    const isAr = fam.supports_arabic || fam.script === "AR" || fam.script === "AR/EN";
+
+                    const row = document.createElement("div");
+                    row.className = "ident-match-row";
+                    row.dataset.familyId = fam.id;
+                    row.addEventListener("click", () => openDetailDrawer(fam.id));
+
+                    const top = document.createElement("div");
+                    top.className = "ident-match-top";
+
+                    const meta = document.createElement("div");
+                    meta.className = "ident-match-meta";
+                    const rank = document.createElement("span");
+                    rank.className = "ident-rank-badge";
+                    rank.textContent = `#${idx + 1}`;
+                    const name = document.createElement("strong");
+                    name.textContent = fam.family;
+                    const foundry = document.createElement("span");
+                    foundry.className = "dfc-foundry";
+                    foundry.textContent = fam.foundry ? `${fam.foundry}${fam.verifiedFoundry ? " ✓" : ""}` : "Independent";
+                    const sim = document.createElement("span");
+                    sim.className = "ident-sim-pill";
+                    sim.textContent = `${m.similarityPct}% match`;
+                    meta.appendChild(rank);
+                    meta.appendChild(name);
+                    meta.appendChild(foundry);
+                    meta.appendChild(sim);
+
+                    const actBtn = document.createElement("button");
+                    actBtn.type = "button";
+                    actBtn.className = "btn-activate" + (activated ? " is-active" : "");
+                    actBtn.textContent = getActivationButtonText(fam, activated, false);
+                    actBtn.addEventListener("click", (ev) => {
+                        ev.stopPropagation();
+                        toggleFamilyActivation(fam);
+                    });
+
+                    top.appendChild(meta);
+                    top.appendChild(actBtn);
+
+                    const spec = document.createElement("div");
+                    spec.className = "ident-match-specimen";
+                    spec.style.fontFamily = `"${alias}", sans-serif`;
+                    spec.dir = isAr ? "rtl" : "ltr";
+                    spec.textContent = isAr ? "أبجد هوز تصميم مطبعي عربي حديث" : "Whereas disregard and contempt — Aa Bb Gg";
+
+                    row.appendChild(top);
+                    row.appendChild(spec);
+                    identResultsList.appendChild(row);
+                });
+            }
+
+            if (viewIdentifierEl) viewIdentifierEl.classList.add("has-results");
+        } catch (err) {
+            showToast(err.message || "Identification failed.", "error");
+        } finally {
+            if (btnIdentRun) {
+                btnIdentRun.disabled = false;
+                btnIdentRun.textContent = "Identify Font";
+            }
+        }
+    }
+
+    async function openExternalIdentifierWithCrop(url, label) {
+        if (identState.srcCanvas && window.ClipboardItem) {
+            try {
+                const c = identState.crop;
+                const tmp = document.createElement("canvas");
+                tmp.width = Math.max(8, Math.round(c.w));
+                tmp.height = Math.max(8, Math.round(c.h));
+                tmp.getContext("2d").drawImage(identState.srcCanvas, c.x, c.y, c.w, c.h, 0, 0, tmp.width, tmp.height);
+                const blob = await new Promise((res) => tmp.toBlob(res, "image/png"));
+                if (blob) {
+                    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+                    showToast(`Cropped image copied to clipboard — press Ctrl+V on ${label}`, "info");
+                }
+            } catch {}
+        }
+        window.fontVault.openExternalUrl(url);
+    }
+
+    if (btnIdentPick && identFileInput) btnIdentPick.addEventListener("click", () => identFileInput.click());
+    if (btnIdentChangeImg && identFileInput) btnIdentChangeImg.addEventListener("click", () => identFileInput.click());
+    if (btnIdentClear) btnIdentClear.addEventListener("click", resetIdentifierWorkspace);
+    if (identFileInput) {
+        identFileInput.addEventListener("change", () => {
+            if (identFileInput.files?.[0]) loadIdentifierImageFile(identFileInput.files[0]);
+        });
+    }
+    if (identScriptPills) {
+        identScriptPills.querySelectorAll(".seg-pill[data-iscript]").forEach((b) => {
+            b.addEventListener("click", () => {
+                identState.script = b.dataset.iscript || "ALL";
+                identScriptPills.querySelectorAll(".seg-pill").forEach((el) => el.classList.toggle("active", el === b));
+            });
+        });
+    }
+    if (identInvertChk) {
+        identInvertChk.addEventListener("change", () => {
+            identState.invert = identInvertChk.checked;
+            updateIdentifierMaskPreview();
+        });
+    }
+    if (identThreshSlider) {
+        identThreshSlider.addEventListener("input", () => {
+            identState.thresholdBias = Number(identThreshSlider.value) || 0;
+            updateIdentifierMaskPreview();
+        });
+    }
+    if (identTiltSlider) {
+        identTiltSlider.addEventListener("input", () => {
+            identState.rotationDeg = Number(identTiltSlider.value) || 0;
+            if (identTiltVal) identTiltVal.textContent = `${identState.rotationDeg}°`;
+            updateIdentifierMaskPreview();
+        });
+    }
+    if (btnIdentRun) btnIdentRun.addEventListener("click", runFontIdentification);
+    if (btnIdentWhatfontis) btnIdentWhatfontis.addEventListener("click", () => openExternalIdentifierWithCrop("https://www.myfonts.com/pages/whatthefont", "WhatTheFont"));
+    if (btnIdentExtWtf) btnIdentExtWtf.addEventListener("click", () => openExternalIdentifierWithCrop("https://www.myfonts.com/pages/whatthefont", "WhatTheFont"));
+    if (btnIdentExtWfi) btnIdentExtWfi.addEventListener("click", () => openExternalIdentifierWithCrop("https://www.whatfontis.com/", "WhatFontIs"));
+
+    document.addEventListener("paste", (ev) => {
+        if (state.activeTab !== "identifier") return;
+        const items = Array.from(ev.clipboardData?.items || []);
+        const imgItem = items.find((it) => it.type && it.type.startsWith("image/"));
+        if (!imgItem) return;
+        const file = imgItem.getAsFile();
+        if (file) loadIdentifierImageFile(file);
+    });
+
+    window.__identTestIdentifyDataUrl = async (dataUrl, script = "ALL") => {
+        const img = await new Promise((resolve, reject) => {
+            const im = new Image();
+            im.onload = () => resolve(im);
+            im.onerror = reject;
+            im.src = dataUrl;
+        });
+        switchPrimaryTab("identifier");
+        loadIdentifierImageElement(img);
+        identState.script = script;
+        await runFontIdentification();
+        return {
+            hasResultsClass: Boolean(viewIdentifierEl?.classList.contains("has-results")),
+            matchCount: document.querySelectorAll("#ident-results-list .ident-match-row").length,
+            topNames: Array.from(document.querySelectorAll("#ident-results-list .ident-match-meta strong")).slice(0, 5).map((e) => e.textContent),
+            metaText: identResultsMeta?.textContent || "",
+        };
+    };
 
     refreshVaultState();
 })();

@@ -8,6 +8,7 @@ const { loadConfig, loadVaultDb, saveVaultDb } = require("./vaultStore");
 const { parseFontFile } = require("./fontParser");
 const { extractFontArchiveWithMedia } = require("./archiveExtractor");
 const { activateFontFaces, getActivationStatusMap } = require("./adobeBridge");
+const visualMatcher = require("../shared/visualDescriptor");
 
 const USER_AGENT =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -867,6 +868,106 @@ function isDownloadedSnapshotFont(familyId) {
     return dlState[canonicalId] || null;
 }
 
+let cachedEmbeddings = null;
+let cachedCnnWeights = null;
+
+function getCnnWeightsJson() {
+    if (cachedCnnWeights) return { ok: true, weights: cachedCnnWeights };
+    const weightsPath = path.resolve(__dirname, "../shared/font_cnn_weights.json");
+    if (!fs.existsSync(weightsPath)) {
+        return { ok: false, error: "CNN weights file not found." };
+    }
+    try {
+        cachedCnnWeights = JSON.parse(fs.readFileSync(weightsPath, "utf8"));
+        return { ok: true, weights: cachedCnnWeights };
+    } catch (err) {
+        return { ok: false, error: err.message };
+    }
+}
+
+async function ensureEmbeddingsLoaded() {
+    if (cachedEmbeddings) return cachedEmbeddings;
+    const dirs = getSnapshotDirs();
+    const candidates = [dirs.cacheDir, dirs.localDevDir].filter(Boolean);
+    let binPath = null;
+    let idsPath = null;
+    for (const dir of candidates) {
+        const bp = path.join(dir, "font_embeddings.bin");
+        const ip = path.join(dir, "font_embeddings_ids.json.gz");
+        if (fs.existsSync(bp) && fs.existsSync(ip)) {
+            binPath = bp;
+            idsPath = ip;
+            break;
+        }
+    }
+
+    if ((!binPath || !idsPath) && getConfiguredSnapshotBaseUrl()) {
+        const baseUrl = getConfiguredSnapshotBaseUrl();
+        const bp = path.join(dirs.cacheDir, "font_embeddings.bin");
+        const ip = path.join(dirs.cacheDir, "font_embeddings_ids.json.gz");
+        const [binDl, idsDl] = await Promise.all([
+            fetchUrlBuffer(`${baseUrl}/font_embeddings.bin`, 90000),
+            fetchUrlBuffer(`${baseUrl}/font_embeddings_ids.json.gz`, 45000),
+        ]);
+        fs.writeFileSync(bp, binDl.buffer);
+        fs.writeFileSync(ip, idsDl.buffer);
+        binPath = bp;
+        idsPath = ip;
+    }
+
+    if (!binPath || !idsPath) return null;
+
+    const rawBin = fs.readFileSync(binPath);
+    const idsObj = readJsonOrGzip(idsPath);
+    const rows = Array.isArray(idsObj?.rows) ? idsObj.rows : [];
+    const embI8 = new Int8Array(rawBin.buffer, rawBin.byteOffset, rawBin.byteLength);
+    cachedEmbeddings = {
+        dim: Number(idsObj?.dim || visualMatcher.DESC_DIM),
+        count: Math.min(rows.length, Math.floor(embI8.length / Number(idsObj?.dim || visualMatcher.DESC_DIM))),
+        embI8,
+        rows,
+    };
+    return cachedEmbeddings;
+}
+
+async function matchFontEmbedding({ vector, script = "ALL", topK = 12 } = {}) {
+    if (!Array.isArray(vector) || vector.length !== visualMatcher.DESC_DIM) {
+        return { ok: false, error: "Invalid query embedding vector." };
+    }
+    const idxData = await ensureEmbeddingsLoaded();
+    if (!idxData) {
+        return { ok: false, error: "Visual font embeddings index has not been built or synced yet." };
+    }
+    const t0 = Date.now();
+    const qF32 = new Float32Array(vector);
+    const hits = visualMatcher.matchQueryAgainstIndex(qF32, idxData.embI8, idxData.rows, { script, topK });
+
+    const snap = loadSnapshotData(false);
+    const downloadsState = loadDownloadsState();
+    const matches = [];
+    for (const h of hits) {
+        const cid = h.meta.c;
+        const cf = snap?.canonicalById?.get(cid);
+        const similarityPct = Math.max(0, Math.min(99, Math.round(((h.score + 1) / 2) * 100)));
+        if (cf) {
+            matches.push({
+                canonicalId: cid,
+                id: `v8_${cid}`,
+                score: Number(h.score.toFixed(4)),
+                similarityPct,
+                cosine: Number(h.score.toFixed(4)),
+                family: projectSnapshotFontForRenderer(cf, downloadsState[cid] || null, null),
+            });
+        }
+    }
+    return {
+        ok: true,
+        latencyMs: Date.now() - t0,
+        totalIndexed: idxData.count,
+        matches,
+    };
+}
+
 module.exports = {
     loadSnapshotData,
     invalidateSnapshotCache,
@@ -874,6 +975,8 @@ module.exports = {
     getDiscoverBootPayload,
     getSlimCatalogIndexJson,
     getFontDetails,
+    getCnnWeightsJson,
+    matchFontEmbedding,
     downloadMirrorForFont,
     syncSnapshotsFromRemote,
     getFontMirrors,

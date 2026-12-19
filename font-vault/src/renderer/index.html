@@ -763,18 +763,92 @@
             </main>
             </div> <!-- /#view-library.workspace -->
 
-            <!-- TAB 3: FONT IDENTIFIER WORKSPACE (Phase 3 ready) -->
+            <!-- TAB 3: HYBRID FONT IDENTIFIER WORKSPACE -->
             <section id="view-identifier" class="identifier-view hidden">
                 <div id="identifier-stage" class="identifier-stage">
-                    <div class="identifier-center-card">
-                        <div class="identifier-icon">⌕</div>
-                        <h2 class="identifier-title">Font Identifier</h2>
-                        <p class="identifier-desc">Paste an image (`Ctrl+V`) or drop a screenshot of any Arabic or Latin typography to crop a word and match against 70,000+ indexed fonts.</p>
-                        <div class="identifier-actions-row">
-                            <button id="btn-ident-pick" class="btn-primary" type="button">Choose Image…</button>
-                            <button id="btn-ident-whatfontis" class="btn-outline" type="button">Open WhatTheFont ↗</button>
+                    <div id="identifier-tool-card" class="identifier-center-card">
+                        <!-- Initial Empty / Paste Drop Prompt -->
+                        <div id="ident-drop-zone" class="ident-drop-zone">
+                            <div class="identifier-icon">⌕</div>
+                            <h2 class="identifier-title">Font Identifier</h2>
+                            <p class="identifier-desc">Paste an image (<code>Ctrl+V</code>) or drop a screenshot of any Arabic or Latin typography to crop a word and identify its closest fonts locally.</p>
+                            <input id="ident-file-input" type="file" accept="image/*" class="hidden" />
+                            <div class="identifier-actions-row">
+                                <button id="btn-ident-pick" class="btn-primary" type="button">Choose Image…</button>
+                                <button id="btn-ident-whatfontis" class="btn-outline" type="button">Open WhatTheFont ↗</button>
+                            </div>
                         </div>
-                        <span class="identifier-phase-note">Offline visual embedding matcher activates in Phase 3.</span>
+
+                        <!-- Interactive Cropper + Preprocessing Bar (Revealed once image loaded) -->
+                        <div id="ident-workspace" class="ident-workspace hidden">
+                            <div class="ident-ws-header">
+                                <div>
+                                    <span class="ident-ws-title">Crop Word or Headline</span>
+                                    <span id="ident-img-dims" class="discover-meta-label">Drag selection handles to isolate text</span>
+                                </div>
+                                <div class="ident-ws-hdr-actions">
+                                    <button id="btn-ident-change-img" class="btn-outline btn-xs" type="button">New Image…</button>
+                                    <button id="btn-ident-clear" class="btn-outline btn-xs" type="button">Reset</button>
+                                </div>
+                            </div>
+
+                            <div id="ident-crop-wrap" class="ident-crop-wrap">
+                                <canvas id="ident-crop-canvas"></canvas>
+                            </div>
+
+                            <div class="ident-controls-bar">
+                                <div class="ident-prep-group">
+                                    <div class="ident-mask-box" title="Normalized 224x64 ink mask seen by the matcher">
+                                        <span class="ident-mini-lbl">Neural Mask</span>
+                                        <canvas id="ident-prep-preview" width="224" height="64"></canvas>
+                                    </div>
+                                    <div class="ident-sliders-col">
+                                        <div class="ident-ctrl-row">
+                                            <span class="ident-mini-lbl">Script</span>
+                                            <div id="ident-script-pills" class="seg-pill-group">
+                                                <button class="seg-pill active" data-iscript="ALL" type="button">All</button>
+                                                <button class="seg-pill" data-iscript="AR" type="button">Arabic</button>
+                                                <button class="seg-pill" data-iscript="EN" type="button">Latin</button>
+                                            </div>
+                                            <label class="cap-check mf-check" style="margin-left:8px;">
+                                                <input id="ident-invert-chk" type="checkbox" />
+                                                <span>Invert Colors</span>
+                                            </label>
+                                        </div>
+                                        <div class="ident-ctrl-row">
+                                            <label class="ident-slider-lbl">
+                                                <span>Threshold</span>
+                                                <input id="ident-thresh-slider" type="range" min="-0.25" max="0.25" step="0.02" value="0" />
+                                            </label>
+                                            <label class="ident-slider-lbl">
+                                                <span>Tilt</span>
+                                                <input id="ident-tilt-slider" type="range" min="-15" max="15" step="1" value="0" />
+                                                <span id="ident-tilt-val" class="slider-val">0°</span>
+                                            </label>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="ident-run-col">
+                                    <button id="btn-ident-run" class="btn-primary ident-run-btn" type="button">Identify Font</button>
+                                    <div class="ident-ext-row">
+                                        <button id="btn-ident-ext-wtf" class="btn-outline btn-xs" type="button" title="Copy crop &amp; open WhatTheFont">WhatTheFont ↗</button>
+                                        <button id="btn-ident-ext-wfi" class="btn-outline btn-xs" type="button" title="Copy crop &amp; open WhatFontIs">WhatFontIs ↗</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Animated Results List (Slides downward with opacity reveal) -->
+                    <div id="identifier-results-panel" class="identifier-results-panel">
+                        <div class="ident-results-header">
+                            <div>
+                                <h3 class="ident-results-title">Closest Typographic Matches</h3>
+                                <span id="ident-results-meta" class="discover-meta-label">Matched across 58,000+ offline embeddings</span>
+                            </div>
+                        </div>
+                        <div id="ident-results-list" class="ident-results-list"></div>
                     </div>
                 </div>
             </section>
@@ -1599,6 +1673,7 @@
 
     <div id="toast-container" class="toast-container"></div>
 
+    <script src="../shared/visualDescriptor.js"></script>
     <script src="./typographicAnalyzer.js"></script>
     <script src="./app.js"></script>
 </body>
