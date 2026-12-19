@@ -1539,73 +1539,15 @@
         preview.dir = fam.supports_arabic ? "rtl" : "ltr";
         preview.textContent = fam.supports_arabic ? "أبجد هوز · حروفي" : "Handgloves";
 
-        const isDownloadedFamily = Boolean(fam.downloaded || fam.localVaultId || !fam.isSnapshotCatalog);
         const axesBox = $("af-tester-axes");
         const axesHost = $("af-axes-container");
-        const copyCssBtn = $("af-copy-css-btn");
-        axesHost.innerHTML = "";
-        const axisVals = {};
-        // Only show Variable Axes sliders when the font actually supports variable properties;
-        // if undownloaded, grey out & disable the slider because snapshot previews are static weights
-        if (fam.isVariable || fam.capabilities?.isVariable || hasVariableFace) {
-            axesBox.classList.remove("hidden");
-            axesBox.classList.toggle("is-disabled", !isDownloadedFamily);
-            const wMin = Number(fam.weightMin || 100);
-            const wMax = Number(fam.weightMax || 900);
-            axisVals.wght = Math.max(wMin, Math.min(wMax, 400));
-            const row = document.createElement("label");
-            row.className = "af-rail-field";
-            row.innerHTML = `<span>Weight (<span id="af-ax-w-val">${axisVals.wght}</span>)</span><input type="range" min="${wMin}" max="${wMax}" step="10" value="${axisVals.wght}" ${isDownloadedFamily ? "" : "disabled"} />`;
-            const inp = row.querySelector("input");
-            let rafId = 0;
-            inp.oninput = () => {
-                if (!isDownloadedFamily) return;
-                axisVals.wght = Number(inp.value);
-                $("af-ax-w-val").textContent = String(axisVals.wght);
-                if (rafId) return;
-                rafId = requestAnimationFrame(() => {
-                    rafId = 0;
-                    const w = axisVals.wght;
-                    if (hasVariableFace) {
-                        preview.style.fontFamily = alias ? `"${alias}", sans-serif` : "";
-                        preview.style.fontWeight = String(w);
-                        preview.style.fontVariationSettings = `"wght" ${w}`;
-                    } else {
-                        // Downloaded archive has static weight files: snap to nearest downloaded face
-                        const withFiles = faces.filter((fc) => fc.file_path && !/italic/i.test(fc.style || ""));
-                        const pool = withFiles.length ? withFiles : faces.filter((fc) => fc.file_path);
-                        if (pool.length) {
-                            const nearest = pool.reduce((best, cur) =>
-                                Math.abs((cur.weightClass || 400) - w) < Math.abs((best.weightClass || 400) - w) ? cur : best
-                            );
-                            const nAlias = ensureFontFace(nearest.file_path, `${fam.canonicalId || fam.id}_${nearest.style || "reg"}`, false);
-                            if (nAlias) preview.style.fontFamily = `"${nAlias}", sans-serif`;
-                        }
-                        preview.style.fontWeight = String(w);
-                        preview.style.fontVariationSettings = `"wght" ${w}`;
-                    }
-                });
-            };
-            axesHost.appendChild(row);
-            if (!isDownloadedFamily) {
-                const hint = document.createElement("div");
-                hint.className = "af-axes-lock-hint";
-                hint.textContent = "Download font to unlock variable axes";
-                axesHost.appendChild(hint);
-            }
-            if (copyCssBtn) {
-                copyCssBtn.disabled = !isDownloadedFamily;
-                copyCssBtn.onclick = async () => {
-                    const css = `font-variation-settings: "wght" ${axisVals.wght}; font-weight: ${axisVals.wght};`;
-                    await navigator.clipboard.writeText(css).catch(() => {});
-                    toast(`Copied ${css}`);
-                };
-            }
-        } else {
+        if (axesHost) axesHost.innerHTML = "";
+        if (axesBox) {
             axesBox.classList.add("hidden");
             axesBox.classList.remove("is-disabled");
         }
 
+        const isDownloadedFamily = Boolean(fam.downloaded || fam.localVaultId || !fam.isSnapshotCatalog);
         // Weights list: for undownloaded fonts, keep all ready-to-preview weights (e.g. Light, Regular, Bold)
         // unblurred on TOP; blur & lock all remaining weights below with "Download to preview"
         const wList = $("af-weights-list");
@@ -2053,12 +1995,14 @@
             e.currentTarget.classList.toggle("active", state.techVar);
             state.page = 1;
             renderBrowsePage();
+            document.querySelector(".af-browse-main")?.scrollTo({ top: 0 });
         });
         $("flt-tech-color")?.addEventListener("click", (e) => {
             state.techColor = !state.techColor;
             e.currentTarget.classList.toggle("active", state.techColor);
             state.page = 1;
             renderBrowsePage();
+            document.querySelector(".af-browse-main")?.scrollTo({ top: 0 });
         });
         $("btn-clear-filters")?.addEventListener("click", () => { clearAllFilters(); renderBrowsePage(); });
 
