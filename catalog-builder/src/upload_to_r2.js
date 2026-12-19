@@ -103,7 +103,7 @@ async function uploadSnapshotDirToR2(snapshotDir) {
         }
     }
 
-    for (const gzName of ["catalog_master.json.gz", "popularity_and_packs.json.gz", "foundry_db.json.gz"]) {
+    for (const gzName of ["catalog_master.json.gz", "popularity_and_packs.json.gz", "foundry_db.json.gz", "font_embeddings_ids.json.gz"]) {
         const p = path.join(snapshotDir, gzName);
         if (!fs.existsSync(p)) continue;
         await putObjectR2({
@@ -114,6 +114,19 @@ async function uploadSnapshotDirToR2(snapshotDir) {
             key: `${prefix}/${gzName}`,
             body: fs.readFileSync(p),
             contentType: "application/gzip",
+        });
+    }
+
+    const embBinPath = path.join(snapshotDir, "font_embeddings.bin");
+    if (fs.existsSync(embBinPath)) {
+        await putObjectR2({
+            accountId,
+            accessKeyId,
+            secretAccessKey,
+            bucket,
+            key: `${prefix}/font_embeddings.bin`,
+            body: fs.readFileSync(embBinPath),
+            contentType: "application/octet-stream",
         });
     }
 

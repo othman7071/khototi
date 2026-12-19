@@ -657,18 +657,34 @@ function createWindow(forceShow = null) {
                                     const identifierVisible = !document.getElementById("view-identifier")?.classList.contains("hidden");
                                     const v8IdentTest = await (async () => {
                                         if (typeof window.__identTestIdentifyDataUrl !== "function") return null;
-                                        const cv = document.createElement("canvas");
-                                        cv.width = 460; cv.height = 110;
-                                        const ctx = cv.getContext("2d");
-                                        ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, 460, 110);
-                                        ctx.fillStyle = "#111111"; ctx.font = "bold 46px sans-serif";
-                                        ctx.textBaseline = "middle"; ctx.textAlign = "center";
-                                        ctx.fillText("TYPOGRAPHY", 230, 55);
-                                        const enRes = await window.__identTestIdentifyDataUrl(cv.toDataURL("image/png"), "EN");
+                                        const renderFontImg = async (woffUrl, text, isRtl) => {
+                                            const alias = "SmokeTest_" + Math.random().toString(36).slice(2, 8);
+                                            const ff = new FontFace(alias, 'url("' + woffUrl + '")');
+                                            await ff.load();
+                                            document.fonts.add(ff);
+                                            const cv = document.createElement("canvas");
+                                            cv.width = 480; cv.height = 120;
+                                            const ctx = cv.getContext("2d");
+                                            ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, 480, 120);
+                                            ctx.fillStyle = "#000000";
+                                            ctx.font = '52px "' + alias + '", sans-serif';
+                                            ctx.textBaseline = "middle"; ctx.textAlign = "center";
+                                            ctx.direction = isRtl ? "rtl" : "ltr";
+                                            ctx.fillText(text, 240, 60);
+                                            document.fonts.delete(ff);
+                                            return cv.toDataURL("image/png");
+                                        };
+                                        const detAlex = await window.fontVault.v8GetFontDetails("alexandria");
+                                        const arImg = await renderFontImg(detAlex.family.previewWoff2Url, "تصميم مطبعي عربي حديث", true);
+                                        const arRes = await window.__identTestIdentifyDataUrl(arImg, "AR");
+                                        const detMont = await window.fontVault.v8GetFontDetails("montserrat");
+                                        const enImg = await renderFontImg(detMont.family.previewWoff2Url, "BRAND STUDIO 1984", false);
+                                        const enRes = await window.__identTestIdentifyDataUrl(enImg, "EN");
                                         return {
                                             hasCnnBridge: typeof window.fontVault.v8GetCnnWeights === "function" && typeof window.fontVault.v8MatchFontEmbedding === "function",
-                                            cropCanvasW: document.getElementById("ident-crop-canvas")?.width || 0,
-                                            ...enRes,
+                                            weightManifestFixedCount: (detMont.family.faces || []).filter((x) => Boolean(x.file_path)).length,
+                                            arQuery: arRes,
+                                            enQuery: enRes,
                                         };
                                     })();
                                     document.getElementById("btn-tab-discover")?.click();

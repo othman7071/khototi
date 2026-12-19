@@ -160,6 +160,16 @@ function loadSnapshotData(forceReload = false) {
     const localPreviewsUrlPrefix = dirs.localDevDir ? toFileUrl(path.join(dirs.localDevDir, "previews")) + "/" : "";
     const cachePreviewsUrlPrefix = toFileUrl(dirs.previewsCacheDir) + "/";
 
+    const resolvePreviewUrl = (relOrUrl) => {
+        if (!relOrUrl) return "";
+        if (/^https?:\/\//i.test(relOrUrl)) return relOrUrl;
+        const baseName = path.basename(relOrUrl);
+        if (previewFilesCache.has(baseName)) return cachePreviewsUrlPrefix + baseName;
+        if (previewFilesLocal.has(baseName)) return localPreviewsUrlPrefix + baseName;
+        if (baseUrl) return `${baseUrl}/${relOrUrl.replace(/^\/+/, "")}`;
+        return "";
+    };
+
     const canonicalById = new Map();
     const rawFonts = Array.isArray(catalogRaw?.fonts) ? catalogRaw.fonts : [];
     for (const f of rawFonts) {
@@ -176,17 +186,7 @@ function loadSnapshotData(forceReload = false) {
             thumbUrl = f.posterUrlFallback;
         }
 
-        let previewUrl = "";
-        if (f.previewWoff2) {
-            if (/^https?:\/\//i.test(f.previewWoff2)) {
-                previewUrl = f.previewWoff2;
-            } else {
-                const baseName = path.basename(f.previewWoff2);
-                if (previewFilesCache.has(baseName)) previewUrl = cachePreviewsUrlPrefix + baseName;
-                else if (previewFilesLocal.has(baseName)) previewUrl = localPreviewsUrlPrefix + baseName;
-                else if (baseUrl) previewUrl = `${baseUrl}/${f.previewWoff2.replace(/^\/+/, "")}`;
-            }
-        }
+        const previewUrl = resolvePreviewUrl(f.previewWoff2);
 
         canonicalById.set(f.canonicalId, {
             ...f,
@@ -203,6 +203,7 @@ function loadSnapshotData(forceReload = false) {
         popularity: popRaw || { shelves: {}, packs: [] },
         foundryDb: foundryRaw || { totalFoundries: 0, foundries: [] },
         canonicalById,
+        resolvePreviewUrl,
     };
     return memoryCache;
 }
@@ -247,14 +248,13 @@ function projectSnapshotFontForRenderer(f, dlRec = null, localMatch = null) {
         faces = localMatch.faces;
     } else if (Array.isArray(f.weightManifest) && f.weightManifest.length > 0) {
         const fallbackPreview = f._previewUrl || "";
+        const resolver = memoryCache?.resolvePreviewUrl;
         faces = f.weightManifest.map((wm) => ({
             ps: `${f.slug}-${wm.weight || 400}`,
             style: wm.style || "Regular",
             weightClass: Number(wm.weight || 400),
             opticalWeight: Number(wm.weight || 400),
-            file_path: wm.previewWoff2
-                ? (/^https?:\/\//i.test(wm.previewWoff2) ? wm.previewWoff2 : "")
-                : fallbackPreview,
+            file_path: (wm.previewWoff2 && resolver ? resolver(wm.previewWoff2) : "") || fallbackPreview,
         }));
     } else if (f._previewUrl) {
         faces = [

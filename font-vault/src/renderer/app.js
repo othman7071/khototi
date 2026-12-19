@@ -5134,8 +5134,12 @@
         if (foundryPageSource) foundryPageSource.classList.add("hidden");
         if (btnFoundryExt) btnFoundryExt.classList.add("hidden");
 
-        // Build Related style chips from this foundry's fonts
-        const matchingFams = [...(state.families || []), ...(state.expFamilies || [])].filter(
+        if (state.activeTab !== "library") switchPrimaryTab("library");
+        // Build Related style chips from this foundry's fonts across unified catalog
+        const searchPool = state.unifiedPool && state.unifiedPool.length > 0
+            ? state.unifiedPool
+            : [...(state.families || []), ...(state.expFamilies || [])];
+        const matchingFams = searchPool.filter(
             (f) => (f.foundry || "").toLowerCase() === foundryName.toLowerCase()
         );
         if (foundryPageCount) foundryPageCount.textContent = `${matchingFams.length} ${matchingFams.length === 1 ? "family" : "families"}`;
