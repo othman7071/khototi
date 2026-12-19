@@ -148,12 +148,15 @@
 
     function isCleanFoundryName(raw) {
         const name = String(raw || "").trim();
-        if (!name || name.length < 2 || name.length > 38) return false;
-        // Must start with a clean letter (Latin or Arabic)
-        if (!/^[A-Za-z\u0600-\u06FF]/.test(name)) return false;
-        // Reject noisy release-title artifacts
-        if (/[|[\](){}"'`]/.test(name)) return false;
-        if (/\b(complete\s+family|upgrade|version|ver\.?\s*\d|beta|styles?|designed|by$|pro\s+family|bundle|collection|\d+x|ttf|otf|woff|font\s*\/|шрифт)\b/i.test(name)) {
+        if (!name || name.length < 2 || name.length > 55) return false;
+        if (/^(unknown|__designer__|designer)$/i.test(name)) return false;
+        // Must start with a letter or digit (Latin, Arabic, or numeric studio name like 177Studio)
+        if (!/^[A-Za-z0-9\u0600-\u06FF]/.test(name)) return false;
+        // Reject emails, octal escapes, conversation-like sentences, or release-title artifacts
+        if (/\S+@\S+\.\S+|\\251/.test(name)) return false;
+        if (name.split(/\s+/).length >= 6) return false;
+        if (/[?!|[\]{}]|\.\.\.|:\s/.test(name) || /^["'`]/.test(name)) return false;
+        if (/\b(complete\s+family|upgrade|ver\.?\s*\d|beta\s*v?\d|a\s+big\s+pile|gift\s+for|thank\s+you|please|anyone|looking\s+for|help\s+me|free\s+for|pro\s+family|\d+x\s|ttf|otf|woff|font\s*\/|шрифт)\b/i.test(name)) {
             return false;
         }
         return true;
@@ -271,9 +274,11 @@
             if (!state.showImages && stage.classList.contains("af-fc-stage")) return;
             const prevImg = stage.querySelector("img");
             if (prevImg) prevImg.remove();
+            const spec = stage.querySelector(".af-fc-specimen");
             const img = document.createElement("img");
             img.loading = "lazy";
             img.decoding = "async";
+            img.style.background = "var(--bg)";
             // Slide 0..N-1 are posters; last slide (index === urls.length) is the live text specimen
             let slide = 0;
             const totalSlides = urls.length + 1;
@@ -281,14 +286,19 @@
                 if (slide < urls.length) {
                     img.style.display = "block";
                     img.src = toFileUrl(urls[slide]);
+                    if (spec) spec.style.display = "none";
                 } else {
                     img.style.display = "none";
+                    if (spec) spec.style.display = "";
                 }
             };
             img.onerror = () => {
                 slide++;
                 if (slide < urls.length) img.src = toFileUrl(urls[slide]);
-                else img.style.display = "none";
+                else {
+                    img.style.display = "none";
+                    if (spec) spec.style.display = "";
+                }
             };
             updateSlide();
             stage.insertBefore(img, stage.firstChild);
@@ -453,6 +463,7 @@
             const img = document.createElement("img");
             img.loading = "lazy";
             img.decoding = "async";
+            img.style.background = "var(--bg)";
             img.style.visibility = "hidden";
             img.onload = () => { img.style.visibility = "visible"; };
             let slide = 0;
@@ -461,14 +472,19 @@
                 if (slide < thumbs.length) {
                     img.style.display = "block";
                     img.src = toFileUrl(thumbs[slide]);
+                    spec.style.display = "none";
                 } else {
                     img.style.display = "none";
+                    spec.style.display = "";
                 }
             };
             img.onerror = () => {
                 slide++;
                 if (slide < thumbs.length) img.src = toFileUrl(thumbs[slide]);
-                else img.style.display = "none";
+                else {
+                    img.style.display = "none";
+                    spec.style.display = "";
+                }
             };
             updateSlide();
             stage.insertBefore(img, spec);
@@ -1196,6 +1212,7 @@
 
         const dirList = [...map.values()]
             .filter((r) => {
+                if (!isCleanFoundryName(r.name)) return false;
                 if (!state.foundryLetter || state.foundryLetter === "ALL") return true;
                 return getFoundryMonogram(r.name) === state.foundryLetter;
             })
@@ -1203,14 +1220,12 @@
                 const aVer = a.verified ? 1 : 0;
                 const bVer = b.verified ? 1 : 0;
                 if (bVer !== aVer) return bVer - aVer;
-                const aClean = isCleanFoundryName(a.name) ? 1 : 0;
-                const bClean = isCleanFoundryName(b.name) ? 1 : 0;
-                if (bClean !== aClean) return bClean - aClean;
                 return sortMode === "popular" ? b.count - a.count : a.name.localeCompare(b.name);
             });
         dirGrid.innerHTML = "";
         const frag = document.createDocumentFragment();
-        for (const r of dirList.slice(0, 240)) {
+        const visibleDir = (state.foundryLetter && state.foundryLetter !== "ALL") ? dirList : dirList.slice(0, 400);
+        for (const r of visibleDir) {
             const c = document.createElement("button");
             c.type = "button";
             c.className = "af-dir-card";
@@ -1490,22 +1505,27 @@
         preview.dir = fam.supports_arabic ? "rtl" : "ltr";
         preview.textContent = fam.supports_arabic ? "أبجد هوز · حروفي" : "Handgloves";
 
+        const isDownloadedFamily = Boolean(fam.downloaded || fam.localVaultId || !fam.isSnapshotCatalog);
         const axesBox = $("af-tester-axes");
         const axesHost = $("af-axes-container");
+        const copyCssBtn = $("af-copy-css-btn");
         axesHost.innerHTML = "";
         const axisVals = {};
-        // Only show Variable Axes sliders when the font actually supports variable properties
+        // Only show Variable Axes sliders when the font actually supports variable properties;
+        // if undownloaded, grey out & disable the slider because snapshot previews are static weights
         if (fam.isVariable || fam.capabilities?.isVariable) {
             axesBox.classList.remove("hidden");
+            axesBox.classList.toggle("is-disabled", !isDownloadedFamily);
             const wMin = Number(fam.weightMin || 100);
             const wMax = Number(fam.weightMax || 900);
             axisVals.wght = Math.max(wMin, Math.min(wMax, 400));
             const row = document.createElement("label");
             row.className = "af-rail-field";
-            row.innerHTML = `<span>Weight (<span id="af-ax-w-val">${axisVals.wght}</span>)</span><input type="range" min="${wMin}" max="${wMax}" step="10" value="${axisVals.wght}" />`;
+            row.innerHTML = `<span>Weight (<span id="af-ax-w-val">${axisVals.wght}</span>)</span><input type="range" min="${wMin}" max="${wMax}" step="10" value="${axisVals.wght}" ${isDownloadedFamily ? "" : "disabled"} />`;
             const inp = row.querySelector("input");
             let rafId = 0;
             inp.oninput = () => {
+                if (!isDownloadedFamily) return;
                 axisVals.wght = Number(inp.value);
                 $("af-ax-w-val").textContent = String(axisVals.wght);
                 if (rafId) return;
@@ -1517,25 +1537,39 @@
                 });
             };
             axesHost.appendChild(row);
-            $("af-copy-css-btn").onclick = async () => {
-                const css = `font-variation-settings: "wght" ${axisVals.wght}; font-weight: ${axisVals.wght};`;
-                await navigator.clipboard.writeText(css).catch(() => {});
-                toast(`Copied ${css}`);
-            };
+            if (!isDownloadedFamily) {
+                const hint = document.createElement("div");
+                hint.className = "af-axes-lock-hint";
+                hint.textContent = "Download font to unlock variable axes";
+                axesHost.appendChild(hint);
+            }
+            if (copyCssBtn) {
+                copyCssBtn.disabled = !isDownloadedFamily;
+                copyCssBtn.onclick = async () => {
+                    const css = `font-variation-settings: "wght" ${axisVals.wght}; font-weight: ${axisVals.wght};`;
+                    await navigator.clipboard.writeText(css).catch(() => {});
+                    toast(`Copied ${css}`);
+                };
+            }
         } else {
             axesBox.classList.add("hidden");
+            axesBox.classList.remove("is-disabled");
         }
 
-        // Weights list: active preview faces on TOP; undownloaded faces blurred & locked below
+        // Weights list: for undownloaded fonts, only the single primary preview weight is active on TOP;
+        // all other weights are blurred & locked below with "Download to preview"
         const wList = $("af-weights-list");
         wList.innerHTML = "";
-        const isDownloadedFamily = Boolean(fam.downloaded || fam.localVaultId || !fam.isSnapshotCatalog);
-        const activeFaces = isDownloadedFamily
-            ? faces
-            : faces.filter((fc) => Boolean(fc?.file_path || fc?.previewUrl));
-        const lockedFaces = isDownloadedFamily
-            ? []
-            : faces.filter((fc) => !(fc?.file_path || fc?.previewUrl));
+        let activeFaces = faces;
+        let lockedFaces = [];
+        if (!isDownloadedFamily) {
+            const primaryFace =
+                faces.find((fc) => /^(regular|normal|roman)$/i.test(fc.style || "") && (fc.file_path || fc.previewUrl)) ||
+                faces.find((fc) => Boolean(fc?.file_path || fc?.previewUrl)) ||
+                faces[0];
+            activeFaces = primaryFace ? [primaryFace] : [];
+            lockedFaces = faces.filter((fc) => fc !== primaryFace);
+        }
 
         const renderWeightRow = (fc, locked) => {
             const r = document.createElement("div");
@@ -1730,7 +1764,6 @@
         const cleanFoundries = [...foundryCounts.entries()]
             .filter(([name]) => isCleanFoundryName(name))
             .sort((a, b) => b[1] - a[1])
-            .slice(0, 180)
             .map(([name]) => name);
 
         const comboInput = $("flt-foundry-input");
@@ -1739,7 +1772,7 @@
         if (comboInput && comboMenu) {
             const renderComboOptions = (filterText = "") => {
                 const q = String(filterText || "").trim().toLowerCase();
-                const list = cleanFoundries.filter((n) => !q || n.toLowerCase().includes(q)).slice(0, 60);
+                const list = cleanFoundries.filter((n) => !q || n.toLowerCase().includes(q)).slice(0, 80);
                 comboMenu.innerHTML = "";
                 const addOpt = (val, label) => {
                     const b = document.createElement("button");
