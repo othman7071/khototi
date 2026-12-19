@@ -1436,7 +1436,8 @@ body.light-theme .cap-check.mf-check input[type="checkbox"]:checked::before,
 }
 .carousel-btn.prev { left: 8px; }
 .carousel-btn.next { right: 8px; }
-.card-stage:hover .carousel-btn {
+.card-stage:hover .carousel-btn,
+.dfc-stage:hover .carousel-btn {
     opacity: 1;
 }
 .carousel-btn:hover {
@@ -3652,6 +3653,12 @@ body.light-theme .cap-check.mf-check input[type="checkbox"]:checked::before,
 }
 .dfc-stage.show-live-hover:hover .card-hover-live {
     opacity: 1;
+}
+.dfc-stage .carousel-btn {
+    z-index: 6;
+}
+.dfc-stage .carousel-dots {
+    z-index: 6;
 }
 .dfc-specimen {
     font-size: 28px;

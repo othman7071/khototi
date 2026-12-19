@@ -244,10 +244,10 @@ function projectSnapshotFontForRenderer(f, dlRec = null, localMatch = null) {
     if (dlRec?.thumbnails?.length) {
         for (const t of dlRec.thumbnails) pushThumb(t);
     }
-    if (f._thumbUrl) pushThumb(f._thumbUrl);
-    if (Array.isArray(f.posterUrls)) {
+    if (Array.isArray(f.posterUrls) && f.posterUrls.length > 0) {
         for (const u of f.posterUrls) pushThumb(u);
     }
+    if (f._thumbUrl) pushThumb(f._thumbUrl);
 
     let faces = null;
     if (dlRec?.faces?.length) {
