@@ -496,6 +496,81 @@
                 <div id="af-vault-cards" class="af-cards-grid"></div>
             </section>
 
+            <!-- ==================== ROUTE: DEDICATED FONT PACK DETAIL PAGE ==================== -->
+            <section id="page-pack" class="af-page hidden">
+                <div class="af-pack-hero" id="af-pack-hero">
+                    <button id="af-pack-back" class="af-pack-back-btn" type="button">← Font packs</button>
+                    <div id="af-pack-hero-title" class="af-pack-hero-wordmark"></div>
+                    <div id="af-pack-tiles" class="af-pack-tiles"></div>
+                </div>
+                <div class="af-pack-intro">
+                    <h1 id="af-pack-title" class="af-pack-detail-h1"></h1>
+                    <div id="af-pack-curator" class="af-pack-curator">Curated by Khototi Fonts</div>
+                    <p id="af-pack-desc" class="af-pack-desc"></p>
+                </div>
+                <div class="af-pack-body">
+                    <div class="af-pack-body-head">
+                        <h2>Fonts in this pack</h2>
+                        <button id="af-pack-download-all" class="af-pill-solid" type="button">Download font pack</button>
+                    </div>
+                    <div class="af-pack-toolbar">
+                        <div class="af-view-seg">
+                            <button id="pk-mode-list" type="button" class="active">List</button>
+                            <button id="pk-mode-grid" type="button">Grid</button>
+                        </div>
+                        <input id="pk-sample-input" type="text" class="af-sample-input" value="The quick brown fox jumps over the lazy dog" placeholder="Sample text…" />
+                        <label class="af-size-inline">
+                            <span>Text Size</span>
+                            <input id="pk-size-slider" type="range" min="16" max="72" value="32" />
+                            <span id="pk-size-val">32</span>
+                        </label>
+                        <span id="pk-count-lbl" class="af-results-count"></span>
+                    </div>
+                    <div id="af-pack-fonts-list" class="af-pack-fonts-list"></div>
+                </div>
+            </section>
+
+            <!-- ==================== ROUTE: DEDICATED FOUNDRY DETAIL PAGE ==================== -->
+            <section id="page-foundry" class="af-page hidden">
+                <div class="af-foundry-wrap">
+                    <button id="af-foundry-back" class="af-back-link" type="button">
+                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3L5 8l5 5"/></svg>
+                        <span>Foundries</span>
+                    </button>
+                    <div class="af-foundry-header-grid">
+                        <div class="af-foundry-bio-col">
+                            <h1 id="af-foundry-title" class="af-foundry-h1"></h1>
+                            <p id="af-foundry-bio" class="af-foundry-bio-p"></p>
+                            <button id="af-foundry-web-link" class="af-blue-link hidden" type="button"></button>
+                        </div>
+                        <div class="af-foundry-meta-col">
+                            <div class="af-foundry-meta-lbl">CATALOG</div>
+                            <div id="af-foundry-meta-count" class="af-foundry-meta-val"></div>
+                            <div class="af-foundry-meta-lbl" style="margin-top:16px;">STATUS</div>
+                            <div id="af-foundry-meta-status" class="af-foundry-meta-val"></div>
+                        </div>
+                    </div>
+                    <div class="af-foundry-toolbar">
+                        <div class="af-view-seg">
+                            <button id="fn-mode-list" type="button">List</button>
+                            <button id="fn-mode-grid" type="button" class="active">Grid</button>
+                        </div>
+                        <input id="fn-sample-input" type="text" class="af-sample-input" value="The quick brown fox jumps over the lazy dog" placeholder="Sample text…" />
+                        <label class="af-size-inline">
+                            <span>Text Size</span>
+                            <input id="fn-size-slider" type="range" min="16" max="72" value="30" />
+                            <span id="fn-size-val">30</span>
+                        </label>
+                        <select id="fn-sort-dd" class="af-sort-dd">
+                            <option value="featured">Featured</option>
+                            <option value="az">Alphabetical</option>
+                            <option value="styles">Most styles</option>
+                        </select>
+                    </div>
+                    <div id="af-foundry-cards" class="af-cards-grid"></div>
+                </div>
+            </section>
+
             <!-- ==================== ROUTE: FULL-PAGE FONT FAMILY VIEW ==================== -->
             <section id="page-family" class="af-page hidden">
                 <div class="af-fam-wrap">

@@ -170,21 +170,94 @@ function saveFoundryCache(cache) {
 
 function stripHtmlPreserveParagraphs(html) {
     return String(html || "")
+        .replace(/<!--[\s\S]*?-->/g, " ")
         .replace(/<script[\s\S]*?<\/script>/gi, " ")
         .replace(/<style[\s\S]*?<\/style>/gi, " ")
+        .replace(/<nav[\s\S]*?<\/nav>/gi, " ")
+        .replace(/<footer[\s\S]*?<\/footer>/gi, " ")
+        .replace(/<header[\s\S]*?<\/header>/gi, " ")
         .replace(/<br\s*\/?>/gi, "\n")
         .replace(/<\/(?:p|div|li|h[1-6])>/gi, "\n\n")
         .replace(/<[^>]+>/g, " ")
-        .replace(/&nbsp;/g, " ")
-        .replace(/&amp;/g, "&")
-        .replace(/&quot;/g, '"')
-        .replace(/&#39;|&#039;/g, "'")
-        .replace(/&mdash;/g, "—")
-        .replace(/&ndash;/g, "–")
+        .replace(/&nbsp;/gi, " ")
+        .replace(/&amp;/gi, "&")
+        .replace(/&quot;/gi, '"')
+        .replace(/&apos;|&#x27;|&#0*39;/gi, "'")
+        .replace(/&rsquo;|&#8217;|&#x2019;/gi, "’")
+        .replace(/&lsquo;|&#8216;|&#x2018;/gi, "‘")
+        .replace(/&rdquo;|&#8221;|&#x201d;/gi, "”")
+        .replace(/&ldquo;|&#8220;|&#x201c;/gi, "“")
+        .replace(/&mdash;|&#8212;|&#x2014;/gi, "—")
+        .replace(/&ndash;|&#8211;|&#x2013;/gi, "–")
+        .replace(/&#x([0-9a-f]+);/gi, (_, hex) => {
+            const cp = parseInt(hex, 16);
+            return Number.isFinite(cp) && cp >= 32 ? String.fromCodePoint(cp) : "";
+        })
+        .replace(/&#(\d+);/g, (_, dec) => {
+            const cp = parseInt(dec, 10);
+            return Number.isFinite(cp) && cp >= 32 ? String.fromCodePoint(cp) : "";
+        })
+        .replace(/-->|<!--/g, " ")
         .replace(/[ \t]+/g, " ")
         .replace(/[ \t]*\n[ \t]*/g, "\n")
         .replace(/\n{2,}/g, "\n\n")
         .trim();
+}
+
+function isBadScrapedBio(text, targetName = "", { requireNameMatch = false } = {}) {
+    const t = String(text || "").trim();
+    if (!t || t.length < 40) return true;
+    // Reject known site-wide boilerplate, footers, manifestos, truncated search snippets, and broken HTML comments
+    if (
+        /fonts in use is a collaborative project|uploading tool makes it simple|back in february 2009|our courses and membership|may well cost you a million dollars|published in the google fonts open-source library|…\s*read more|\.\.\.\s*read more|cookies?|privacy\s+policy|terms\s+of\s+use|newsletter|subscribe|all\s+rights\s+reserved|skip\s+to\s+content|shopping\s+bag|add\s+to\s+cart|-->|<!--|&#x[0-9a-f]+;/i.test(
+            t
+        )
+    ) {
+        return true;
+    }
+    // Reject nav-menu / bullet dumps (e.g. many short lines without sentence punctuation)
+    const lines = t.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+    if (lines.length >= 4) {
+        const shortNoPunct = lines.filter((l) => l.length < 36 && !/[.!?]$/.test(l)).length;
+        if (shortNoPunct / lines.length >= 0.55) return true;
+    }
+    // Require real prose (at least one sentence period or > 90 chars with spaces)
+    if (!/[.!?]/.test(t) && t.length < 110) return true;
+    if (requireNameMatch && targetName) {
+        const norm = String(targetName).toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, " ").trim();
+        const words = norm.split(/\s+/).filter((w) => w.length >= 3);
+        const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const hasWhole = (w) => new RegExp(`(?:^|[^a-z0-9\\u0600-\\u06ff])${esc(w)}(?:$|[^a-z0-9\\u0600-\\u06ff])`, "i").test(t);
+        if (words.length > 0 && !hasWhole(norm) && !words.some(hasWhole)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+async function fetchGoogleFontsOfficialDescription(familyName) {
+    const slug = String(familyName || "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+    if (!slug || slug.length < 2) return null;
+    for (const dir of ["ofl", "apache", "ufl"]) {
+        try {
+            const url = `https://raw.githubusercontent.com/google/fonts/main/${dir}/${slug}/DESCRIPTION.en_us.html`;
+            const res = await fetch(url, {
+                headers: { "User-Agent": USER_AGENT },
+                signal: AbortSignal.timeout(4500),
+            });
+            if (!res.ok) continue;
+            const raw = await res.text();
+            const clean = stripHtmlPreserveParagraphs(raw);
+            if (clean && clean.length >= 60 && !isBadScrapedBio(clean, familyName, { requireNameMatch: false })) {
+                return {
+                    description: clean.slice(0, 6000),
+                    source: "Google Fonts Official",
+                    url: `https://fonts.google.com/specimen/${encodeURIComponent(familyName.replace(/\s+/g, "+"))}`,
+                };
+            }
+        } catch {}
+    }
+    return null;
 }
 
 function slugifyHandle(name) {
@@ -410,6 +483,7 @@ async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
         !forceWeb &&
         cached &&
         TRUSTED_WEB_SOURCES.has(cached.source) &&
+        !isBadScrapedBio(cached.description, clean, { requireNameMatch: false }) &&
         String(cached.description || "").length >= 120
     ) {
         return { ok: true, profile: cached };
@@ -425,7 +499,7 @@ async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
 
     // 2. FontsInUse commercial & indie foundry profile
     const fiu = await fetchFontsInUseBio(clean, "foundry");
-    if (fiu) {
+    if (fiu && !isBadScrapedBio(fiu.description, clean, { requireNameMatch: false })) {
         cache.foundries[key] = {
             name: clean,
             description: fiu.description,
@@ -473,7 +547,7 @@ async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
     };
 }
 
-async function fetchOfficialPageFullBio(pageUrl, sourceLabel = "Official Foundry") {
+async function fetchOfficialPageFullBio(pageUrl, sourceLabel = "Official Foundry", targetName = "") {
     if (!pageUrl || !/^https?:\/\//i.test(pageUrl)) return null;
     try {
         const res = await fetch(pageUrl, {
@@ -485,13 +559,7 @@ async function fetchOfficialPageFullBio(pageUrl, sourceLabel = "Official Foundry
         if (!html) return null;
         const paragraphs = (html.match(/<p[^>]*>[\s\S]{45,2400}?<\/p>/gi) || [])
             .map((p) => stripHtmlPreserveParagraphs(p))
-            .filter(
-                (t) =>
-                    t.length >= 45 &&
-                    !/cookies?|privacy\s+policy|terms\s+of\s+use|newsletter|subscribe|all\s+rights\s+reserved|sign\s+in|log\s+in|add\s+to\s+cart|shopping\s+bag/i.test(
-                        t
-                    )
-            );
+            .filter((t) => !isBadScrapedBio(t, targetName, { requireNameMatch: false }));
         // Dedupe repeated paragraphs
         const unique = [];
         const seen = new Set();
@@ -500,7 +568,7 @@ async function fetchOfficialPageFullBio(pageUrl, sourceLabel = "Official Foundry
             if (seen.has(k)) continue;
             seen.add(k);
             unique.push(p);
-            if (unique.length >= 8) break;
+            if (unique.length >= 6) break;
         }
         const metaDesc = stripHtmlPreserveParagraphs(
             html.match(/<meta[^>]+(?:name=["']description["']|property=["']og:description["'])[^>]+content=["']([^"']+)["']/i)?.[1] || ""
@@ -508,13 +576,13 @@ async function fetchOfficialPageFullBio(pageUrl, sourceLabel = "Official Foundry
         const fullText = unique.length > 0 ? unique.join("\n\n") : metaDesc;
         if (
             fullText &&
-            fullText.length >= 60 &&
+            !isBadScrapedBio(fullText, targetName, { requireNameMatch: Boolean(targetName) }) &&
             /\b(font|fonts|typeface|typography|type\s+design|foundry|glyph|letterform|sans-serif|serif|italic|variable\s+font|arabic\s+type|calligraph)/i.test(
                 fullText
             )
         ) {
             return {
-                description: fullText.slice(0, 8000),
+                description: fullText.slice(0, 6000),
                 source: sourceLabel,
                 url: pageUrl,
             };
@@ -534,7 +602,13 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
     const cache = loadFoundryCache();
 
     // If family already has a substantial trusted web bio saved directly on its DB record, return immediately
-    if (!forceWeb && fam.fontDescription && TRUSTED_WEB_SOURCES.has(fam.fontDescriptionSource) && fam.fontDescription.length >= 160) {
+    if (
+        !forceWeb &&
+        fam.fontDescription &&
+        TRUSTED_WEB_SOURCES.has(fam.fontDescriptionSource) &&
+        !isBadScrapedBio(fam.fontDescription, familyName, { requireNameMatch: true }) &&
+        fam.fontDescription.length >= 160
+    ) {
         return {
             ok: true,
             description: fam.fontDescription,
@@ -544,14 +618,26 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
     }
 
     const cached = cache.fonts[key];
-    const isGoogleBoilerplate = cached && /published in the Google Fonts open-source library/i.test(String(cached.description || ""));
-    if (!forceWeb && cached && !isGoogleBoilerplate && TRUSTED_WEB_SOURCES.has(cached.source) && String(cached.description || "").length >= 60) {
+    if (
+        !forceWeb &&
+        cached &&
+        !isBadScrapedBio(cached.description, familyName, { requireNameMatch: true }) &&
+        String(cached.description || "").length >= 60
+    ) {
         return { ok: true, ...cached };
     }
 
-    // 1. Direct official foundry / Behance / FontsInUse URL if attached to the font
+    // 0. Official Google Fonts DESCRIPTION.en_us.html (rich, designer-written prose for ~1,700 families)
+    const gfOfficial = await fetchGoogleFontsOfficialDescription(familyName);
+    if (gfOfficial) {
+        cache.fonts[key] = { ...gfOfficial, fetchedAt: new Date().toISOString() };
+        saveFoundryCache(cache);
+        return { ok: true, ...cache.fonts[key] };
+    }
+
+    // 1. Direct official FontsInUse typeface URL if attached to the font
     if (fam.fontsInUseUrl && /fontsinuse\.com\/typefaces\/\d+\//i.test(fam.fontsInUseUrl)) {
-        const directFiu = await fetchOfficialPageFullBio(fam.fontsInUseUrl, "FontsInUse");
+        const directFiu = await fetchOfficialPageFullBio(fam.fontsInUseUrl, "FontsInUse", familyName);
         if (directFiu && directFiu.description.length >= 100) {
             cache.fonts[key] = { ...directFiu, fetchedAt: new Date().toISOString() };
             saveFoundryCache(cache);
@@ -562,7 +648,7 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
     // 2. MyFonts full collection description
     if (!skipSlowMyFonts) {
         const mf = await fetchMyFontsFontBio(familyName, fam.foundry || "", cache);
-        if (mf) {
+        if (mf && !isBadScrapedBio(mf.description, familyName, { requireNameMatch: true })) {
             cache.fonts[key] = { ...mf, fetchedAt: new Date().toISOString() };
             saveFoundryCache(cache);
             return { ok: true, ...cache.fonts[key] };
@@ -571,7 +657,7 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
 
     // 3. FontsInUse typeface page full prose
     const fiu = await fetchFontsInUseBio(familyName, "typeface");
-    if (fiu) {
+    if (fiu && !isBadScrapedBio(fiu.description, familyName, { requireNameMatch: true })) {
         cache.fonts[key] = { description: fiu.description, source: "FontsInUse", url: fiu.url, fetchedAt: new Date().toISOString() };
         saveFoundryCache(cache);
         return { ok: true, ...cache.fonts[key] };
@@ -579,15 +665,21 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
 
     // 4. Wikipedia Full Extract API (intro prose up to 8000 chars)
     const wiki = await fetchWikipediaFullBio(`${familyName} typeface`);
-    if (wiki) {
+    if (wiki && !isBadScrapedBio(wiki.description, familyName, { requireNameMatch: true })) {
         cache.fonts[key] = { description: wiki.description, source: "Wikipedia", url: wiki.url, fetchedAt: new Date().toISOString() };
         saveFoundryCache(cache);
         return { ok: true, ...cache.fonts[key] };
     }
 
-    // 5. Official foundry website full paragraphs (excluding social/aggregator links)
-    if (fam.foundryUrl && !/fontsinuse\.com|instagram\.com|facebook\.com|vk\.com|vk\.ru|twitter\.com|x\.com/i.test(fam.foundryUrl)) {
-        const official = await fetchOfficialPageFullBio(fam.foundryUrl, "Official Foundry");
+    // 5. Official font-specific page ONLY if URL contains the font's slug (never scrape foundry homepages for a font bio!)
+    const famSlug = slugifyHandle(familyName);
+    if (
+        fam.foundryUrl &&
+        famSlug &&
+        fam.foundryUrl.toLowerCase().includes(famSlug) &&
+        !/fontsinuse\.com|instagram\.com|facebook\.com|vk\.com|vk\.ru|twitter\.com|x\.com/i.test(fam.foundryUrl)
+    ) {
+        const official = await fetchOfficialPageFullBio(fam.foundryUrl, "Official Foundry", familyName);
         if (official && official.description.length >= 80) {
             cache.fonts[key] = { ...official, fetchedAt: new Date().toISOString() };
             saveFoundryCache(cache);

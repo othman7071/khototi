@@ -421,16 +421,17 @@
 
     // ==================== ROUTING ====================
     function navigate(route, opts = {}) {
-        const valid = ["home", "browse", "packs", "foundries", "recommendations", "about", "family"];
+        const valid = ["home", "browse", "packs", "foundries", "recommendations", "about", "family", "pack", "foundry"];
         if (!valid.includes(route)) route = "browse";
-        if (route !== "family") state.prevRoute = route;
+        if (route !== "family" && route !== "pack" && route !== "foundry") state.prevRoute = route;
         state.route = route;
 
         document.querySelectorAll(".af-page").forEach((el) => el.classList.add("hidden"));
         $(`page-${route}`)?.classList.remove("hidden");
 
+        const navKey = route === "family" ? state.prevRoute : route === "pack" ? "packs" : route === "foundry" ? "foundries" : route;
         document.querySelectorAll(".af-nav-link").forEach((btn) => {
-            btn.classList.toggle("active", btn.dataset.route === (route === "family" ? state.prevRoute : route));
+            btn.classList.toggle("active", btn.dataset.route === navKey);
         });
 
         if (route === "home") renderHomePage();
@@ -438,6 +439,8 @@
         if (route === "packs") renderPacksPage();
         if (route === "foundries") renderFoundriesPage();
         if (route === "about") renderVaultPage();
+        if (route === "pack" && opts.pack) openPackPage(opts.pack, opts.idx || 0);
+        if (route === "foundry" && opts.foundry) openFoundryPage(opts.foundry);
         if (route === "family" && opts.family) openFamilyPage(opts.family);
     }
 
@@ -1012,9 +1015,7 @@
             const card = document.createElement("div");
             card.className = "af-pack-card";
             card.onclick = () => {
-                clearAllFilters();
-                state.packId = pk.id;
-                navigate("browse");
+                navigate("pack", { pack: pk, idx });
             };
 
             const banner = document.createElement("div");
@@ -1160,9 +1161,7 @@
             rm.className = "af-blue-link";
             rm.textContent = "Read more";
             rm.onclick = () => {
-                clearAllFilters();
-                state.foundry = item.name;
-                navigate("browse");
+                navigate("foundry", { foundry: item.name });
             };
             const vb = document.createElement("button");
             vb.type = "button";
@@ -1259,14 +1258,212 @@
             c.type = "button";
             c.className = "af-dir-card";
             c.onclick = () => {
-                clearAllFilters();
-                state.foundry = r.name;
-                navigate("browse");
+                navigate("foundry", { foundry: r.name });
             };
             c.innerHTML = `<div class="af-dir-avatar">${getFoundryMonogram(r.name)}</div><div style="min-width:0"><div class="af-dir-name">${r.name}</div><div class="af-dir-cnt">${r.count} ${r.count === 1 ? "font family" : "font families"}</div></div>`;
             frag.appendChild(c);
         }
         dirGrid.appendChild(frag);
+    }
+
+    // ==================== DEDICATED FONT PACK DETAIL PAGE ====================
+    function openPackPage(pk, idx = 0) {
+        const th = PACK_THEMES[idx % PACK_THEMES.length];
+        const hero = $("af-pack-hero");
+        if (hero) {
+            hero.style.background = th.bg;
+            hero.style.color = th.fg;
+        }
+        if ($("af-pack-back")) $("af-pack-back").onclick = () => navigate("packs");
+        if ($("af-pack-hero-title")) $("af-pack-hero-title").textContent = pk.title || pk.name || "Font Pack";
+        if ($("af-pack-title")) $("af-pack-title").textContent = pk.title || pk.name || "Font Pack";
+        if ($("af-pack-curator")) $("af-pack-curator").textContent = `Curated by ${pk.curator || "Khototi Fonts"}`;
+        if ($("af-pack-desc")) {
+            $("af-pack-desc").textContent =
+                pk.description ||
+                pk.subtitle ||
+                "A curated collection of typefaces selected for cohesive editorial, branding, and display pairing.";
+        }
+
+        const idSet = new Set((pk.fontIds || []).map(String));
+        const packFonts = state.families.filter((f) => idSet.has(f.canonicalId) || idSet.has(f.slug) || idSet.has(f.id));
+
+        const tilesHost = $("af-pack-tiles");
+        if (tilesHost) {
+            tilesHost.innerHTML = "";
+            packFonts.slice(0, 14).forEach((f) => {
+                const tile = document.createElement("button");
+                tile.type = "button";
+                tile.className = "af-pack-ag-tile";
+                tile.onclick = () => navigate("family", { family: f });
+                const alias = ensureFontFace(getPrimaryPreviewUrl(f), f.canonicalId || f.id, f.isVariable);
+                const glyph = document.createElement("div");
+                glyph.className = "af-pack-ag-glyph";
+                if (alias) glyph.style.fontFamily = `"${alias}", sans-serif`;
+                glyph.textContent = f.supports_arabic && f.script === "AR" ? "أب" : "Ag";
+                const nm = document.createElement("div");
+                nm.className = "af-pack-ag-name";
+                nm.textContent = f.family;
+                const st = document.createElement("div");
+                st.className = "af-pack-ag-style";
+                st.textContent = f.foundry || "Regular";
+                tile.appendChild(glyph);
+                tile.appendChild(nm);
+                tile.appendChild(st);
+                tilesHost.appendChild(tile);
+            });
+        }
+
+        if ($("pk-count-lbl")) $("pk-count-lbl").textContent = `${packFonts.length} ${packFonts.length === 1 ? "font" : "fonts"}`;
+        let pkMode = "list";
+        const renderPackList = () => {
+            const host = $("af-pack-fonts-list");
+            if (!host) return;
+            const sampleTxt = $("pk-sample-input")?.value || "The quick brown fox jumps over the lazy dog";
+            const sz = Number($("pk-size-slider")?.value || 32);
+            if ($("pk-size-val")) $("pk-size-val").textContent = String(sz);
+            host.innerHTML = "";
+            if (pkMode === "grid") {
+                host.className = "af-cards-grid";
+                const frag = document.createDocumentFragment();
+                packFonts.forEach((f) => frag.appendChild(buildFontCard(f)));
+                host.appendChild(frag);
+            } else {
+                host.className = "af-pack-fonts-list";
+                const frag = document.createDocumentFragment();
+                packFonts.forEach((f) => {
+                    const row = document.createElement("div");
+                    row.className = "af-pack-spec-row";
+                    row.onclick = () => navigate("family", { family: f });
+                    const alias = ensureFontFace(getPrimaryPreviewUrl(f), f.canonicalId || f.id, f.isVariable);
+                    const isAr = f.supports_arabic || f.script === "AR" || f.script === "AR/EN";
+                    const txt = isAr && !hasArabic(sampleTxt) ? "على غرار الكلمات والجمل، تتميز أشكال الأحرف بأسلوب" : sampleTxt;
+                    row.innerHTML = `<div class="af-pack-spec-meta"><strong>${f.family}</strong><span>${f.foundry || ""}</span><span class="af-blue-link">View family</span></div><div class="af-pack-spec-sample" style="${alias ? `font-family:'${alias}', sans-serif;` : ""}font-size:${sz}px" dir="${isAr ? "rtl" : "ltr"}">${txt}</div>`;
+                    frag.appendChild(row);
+                });
+                host.appendChild(frag);
+            }
+        };
+
+        if ($("pk-mode-list")) {
+            $("pk-mode-list").onclick = () => {
+                pkMode = "list";
+                $("pk-mode-list").classList.add("active");
+                $("pk-mode-grid")?.classList.remove("active");
+                renderPackList();
+            };
+        }
+        if ($("pk-mode-grid")) {
+            $("pk-mode-grid").onclick = () => {
+                pkMode = "grid";
+                $("pk-mode-grid").classList.add("active");
+                $("pk-mode-list")?.classList.remove("active");
+                renderPackList();
+            };
+        }
+        if ($("pk-sample-input")) $("pk-sample-input").oninput = renderPackList;
+        if ($("pk-size-slider")) $("pk-size-slider").oninput = renderPackList;
+        if ($("af-pack-download-all")) {
+            $("af-pack-download-all").onclick = async () => {
+                if (!window.fontVault?.v8DownloadMirror) return;
+                const btn = $("af-pack-download-all");
+                btn.disabled = true;
+                let ok = 0;
+                for (const f of packFonts) {
+                    if (f.downloaded) { ok++; continue; }
+                    btn.textContent = `Downloading ${ok + 1}/${packFonts.length}…`;
+                    const r = await window.fontVault.v8DownloadMirror({ familyId: f.canonicalId || f.id, activateAfter: false }).catch(() => null);
+                    if (r?.ok) {
+                        if (r.family) Object.assign(f, r.family);
+                        f.downloaded = true;
+                        ok++;
+                    }
+                }
+                btn.disabled = false;
+                btn.textContent = "Download font pack";
+                toast(`Downloaded ${ok} of ${packFonts.length} fonts in pack`);
+            };
+        }
+        renderPackList();
+    }
+
+    // ==================== DEDICATED FOUNDRY DETAIL PAGE ====================
+    function openFoundryPage(foundryName) {
+        const clean = String(foundryName || "").trim();
+        if (!clean) return;
+        if ($("af-foundry-back")) $("af-foundry-back").onclick = () => navigate("foundries");
+        if ($("af-foundry-title")) $("af-foundry-title").textContent = clean;
+
+        const fnFonts = state.families.filter((f) => String(f.foundry || "").toLowerCase() === clean.toLowerCase());
+        const isVerified = fnFonts.some((f) => f.verifiedFoundry);
+        if ($("af-foundry-meta-count")) $("af-foundry-meta-count").textContent = `${fnFonts.length} ${fnFonts.length === 1 ? "font family" : "font families"}`;
+        if ($("af-foundry-meta-status")) $("af-foundry-meta-status").textContent = isVerified ? "Verified Foundry" : "Independent Studio";
+
+        const bioEl = $("af-foundry-bio");
+        const webLink = $("af-foundry-web-link");
+        if (bioEl) bioEl.textContent = `${clean} publishes ${fnFonts.length} font ${fnFonts.length === 1 ? "family" : "families"} in your Khototi catalog.`;
+        if (webLink) webLink.classList.add("hidden");
+
+        window.fontVault?.getFoundryProfile?.(clean).then((r) => {
+            if (r?.ok && r.profile) {
+                if (bioEl && r.profile.description) bioEl.textContent = r.profile.description;
+                if (webLink && r.profile.url) {
+                    webLink.textContent = `Visit the ${clean} website ›`;
+                    webLink.classList.remove("hidden");
+                    webLink.onclick = () => window.fontVault.openExternalUrl(r.profile.url);
+                }
+            }
+        }).catch(() => {});
+
+        let fnMode = "grid";
+        const renderFoundryGrid = () => {
+            const host = $("af-foundry-cards");
+            if (!host) return;
+            const sortVal = $("fn-sort-dd")?.value || "featured";
+            const sorted = fnFonts.slice().sort((a, b) => {
+                if (sortVal === "az") return String(a.family || "").localeCompare(String(b.family || ""));
+                if (sortVal === "styles") return (b.stylesCount || 1) - (a.stylesCount || 1);
+                return (b.popScore || 0) - (a.popScore || 0);
+            });
+            const prevMode = state.viewMode;
+            const prevSample = state.sampleText;
+            const prevSize = state.fontSize;
+            state.viewMode = fnMode;
+            if ($("fn-sample-input")?.value) state.sampleText = $("fn-sample-input").value;
+            if ($("fn-size-slider")?.value) {
+                state.fontSize = Number($("fn-size-slider").value);
+                if ($("fn-size-val")) $("fn-size-val").textContent = String(state.fontSize);
+            }
+            host.classList.toggle("is-list", fnMode === "list");
+            host.innerHTML = "";
+            const frag = document.createDocumentFragment();
+            sorted.slice(0, 120).forEach((f) => frag.appendChild(buildFontCard(f)));
+            host.appendChild(frag);
+            state.viewMode = prevMode;
+            state.sampleText = prevSample;
+            state.fontSize = prevSize;
+        };
+
+        if ($("fn-mode-list")) {
+            $("fn-mode-list").onclick = () => {
+                fnMode = "list";
+                $("fn-mode-list").classList.add("active");
+                $("fn-mode-grid")?.classList.remove("active");
+                renderFoundryGrid();
+            };
+        }
+        if ($("fn-mode-grid")) {
+            $("fn-mode-grid").onclick = () => {
+                fnMode = "grid";
+                $("fn-mode-grid").classList.add("active");
+                $("fn-mode-list")?.classList.remove("active");
+                renderFoundryGrid();
+            };
+        }
+        if ($("fn-sample-input")) $("fn-sample-input").oninput = renderFoundryGrid;
+        if ($("fn-size-slider")) $("fn-size-slider").oninput = renderFoundryGrid;
+        if ($("fn-sort-dd")) $("fn-sort-dd").onchange = renderFoundryGrid;
+        renderFoundryGrid();
     }
 
     // ==================== ROUTE 6: VAULT ====================
@@ -1307,7 +1504,11 @@
     };
 
     const GLYPH_CATEGORIES = [
-        { name: "Arabic", arOnly: true, chars: "ابتثجحخدذرزسشصضطظعغفقكلمنهويىةءآأؤإئپچژگکڤ٠١٢٣٤٥٦٧٨٩" },
+        {
+            name: "Arabic",
+            arOnly: true,
+            chars: "ءآأؤإئابةتثجحخدذرزسشصضطظعغفقكلمنهوىيپچڈڑژگکڤںہۂۃےۓ٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹،؛؟٪٫٬٭﷼۞ـًٌٍَُِّْﻻﻷﻹﻵﷲ",
+        },
         { name: "Uppercase", chars: "ABCDEFGHIJKLMNOPQRSTUVWXYZ" },
         { name: "Uppercase Extended", chars: "ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞĀĂĄĆĈĊČĎĐĒĔĖĘĚĜĞĠĢĤĦĨĪĬĮİĲĴĶĹĻĽĿŁŃŅŇŌŎŐŒŔŖŘŚŜŞŠŢŤŦŨŪŬŮŰŲŴŶŸŹŻŽ" },
         { name: "Lowercase", chars: "abcdefghijklmnopqrstuvwxyz" },
@@ -1325,6 +1526,13 @@
         { name: "Geometric Shapes", chars: "■□▪▫▲△▼▽◆◇○●◎◊" },
         { name: "Miscellaneous Symbols & Dingbats", chars: "★☆♠♣♥♦♪♫✓✔✕✖" },
         { name: "Armenian", chars: "ԱԲԳԴԵԶԷԸԹԺԻԼԽԾԿՀՁՂՃՄՅՆՇՈՉՊՋՌՍՎՏՐՑՒՓՔՕՖ" },
+        {
+            name: "OpenType feature glyphs",
+            collapsible: true,
+            initialCount: 36,
+            chars: "ﬀﬁﬂﬃﬄﬅﬆag®ª0123456789.,:;-()[]{}«»<>@áăâäàāąåãğĝġģíĭîïìīįĩł",
+            arChars: "ﺏﺐﺑﺒﺕﺖﺗﺘﺙﺚﺛﺜﺝﺞﺟﺠﺡﺢﺣﺤﺥﺦﺧﺨﺩﺪﺫﺬﺭﺮﺯﺰﺱﺲﺳﺴﺵﺶﺷﺸﺹﺺﺻﺼﺽﺾﺿﻀﻁﻂﻃﻄﻅﻆﻇﻈﻉﻊﻋﻌﻍﻎﻏﻐﻑﻒﻓﻔﻕﻖﻗﻘﻙﻚﻛﻜﻝﻞﻟﻠﻡﻢﻣﻤﻥﻦﻧﻨﻩﻪﻫﻬﻭﻮﻯﻰﻱﻲﻳﻴﻵﻶﻷﻸﻹﻺﻻﻼﷲ",
+        },
     ];
 
     function renderGlyphMapForFamily(fam, availableFaces) {
@@ -1363,7 +1571,8 @@
             const fa = ensureFontFace(fc?.file_path || fc?.previewUrl || getPrimaryPreviewUrl(fam), `${fam.canonicalId || fam.id}_gm_${idx}`, fam.isVariable);
             cellsHost.innerHTML = "";
             const frag = document.createDocumentFragment();
-            const cats = GLYPH_CATEGORIES.filter((c) => !c.arOnly || fam.supports_arabic);
+            const isArFam = Boolean(fam.supports_arabic || fam.script === "AR" || fam.script === "AR/EN");
+            const cats = GLYPH_CATEGORIES.filter((c) => !c.arOnly || isArFam);
             cats.forEach((cat) => {
                 const block = document.createElement("div");
                 block.className = "af-glyph-cat-block";
@@ -1372,21 +1581,41 @@
                 h.textContent = cat.name;
                 const grid = document.createElement("div");
                 grid.className = "af-glyph-grid";
-                for (const ch of [...cat.chars]) {
-                    const btn = document.createElement("button");
-                    btn.type = "button";
-                    btn.className = "af-glyph-cell" + (ch === selectedChar ? " active" : "");
-                    if (fa) btn.style.fontFamily = `'${fa}', sans-serif`;
-                    btn.textContent = ch;
-                    btn.onclick = () => {
-                        cellsHost.querySelectorAll(".af-glyph-cell.active").forEach((x) => x.classList.remove("active"));
-                        btn.classList.add("active");
-                        updateInspector(ch, fa);
-                    };
-                    grid.appendChild(btn);
-                }
+                const allChars = [...(cat.chars + (isArFam && cat.arChars ? cat.arChars : ""))];
+                let expanded = !cat.collapsible;
+                const drawGrid = () => {
+                    grid.innerHTML = "";
+                    const slice = expanded ? allChars : allChars.slice(0, cat.initialCount || 36);
+                    for (const ch of slice) {
+                        const btn = document.createElement("button");
+                        btn.type = "button";
+                        btn.className = "af-glyph-cell" + (ch === selectedChar ? " active" : "");
+                        if (fa) btn.style.fontFamily = `'${fa}', sans-serif`;
+                        if (cat.collapsible) btn.style.fontFeatureSettings = '"liga" 1, "dlig" 1, "calt" 1, "ss01" 1';
+                        btn.textContent = ch;
+                        btn.onclick = () => {
+                            cellsHost.querySelectorAll(".af-glyph-cell.active").forEach((x) => x.classList.remove("active"));
+                            btn.classList.add("active");
+                            updateInspector(ch, fa);
+                        };
+                        grid.appendChild(btn);
+                    }
+                };
+                drawGrid();
                 block.appendChild(h);
                 block.appendChild(grid);
+                if (cat.collapsible && allChars.length > (cat.initialCount || 36)) {
+                    const toggleBtn = document.createElement("button");
+                    toggleBtn.type = "button";
+                    toggleBtn.className = "af-glyph-show-more";
+                    toggleBtn.textContent = "⌄ Show all";
+                    toggleBtn.onclick = () => {
+                        expanded = !expanded;
+                        toggleBtn.textContent = expanded ? "⌃ Show less" : "⌄ Show all";
+                        drawGrid();
+                    };
+                    block.appendChild(toggleBtn);
+                }
                 frag.appendChild(block);
             });
             cellsHost.appendChild(frag);
@@ -1437,9 +1666,7 @@
         fl.textContent = fam.foundry ? `From ${fam.foundry}` : "";
         fl.onclick = () => {
             if (!fam.foundry) return;
-            clearAllFilters();
-            state.foundry = fam.foundry;
-            navigate("browse");
+            navigate("foundry", { foundry: fam.foundry });
         };
         const stCount = fam.isVariable
             ? Math.max(fam.stylesCount || 1, Array.isArray(fam.faces) ? fam.faces.length : 0)
@@ -1551,8 +1778,13 @@
         const copyCssBtn = $("af-copy-css-btn");
         if (axesHost) axesHost.innerHTML = "";
         const axisVals = {};
-        // Show Variable Axes slider ONLY when the font supports variable properties; hide for non-variable fonts
-        if (fam.isVariable || fam.capabilities?.isVariable || hasVariableFace) {
+        // Show Variable Axes slider ONLY for real variable fonts:
+        // - If downloaded: ONLY when an actual variable font file (fvar) exists in faces (never fake with static weights!)
+        // - If undownloaded: show greyed-out disabled slider only when catalog marks it variable
+        const showVariableAxes = isDownloadedFamily
+            ? hasVariableFace
+            : Boolean(fam.isVariable || fam.capabilities?.isVariable);
+        if (showVariableAxes) {
             axesBox?.classList.remove("hidden");
             axesBox?.classList.toggle("is-disabled", !isDownloadedFamily);
             const varFaceObj = faces.find((fc) => fc.isVariable && Array.isArray(fc.variableAxes));
@@ -1577,23 +1809,9 @@
                 rafId = requestAnimationFrame(() => {
                     rafId = 0;
                     const w = axisVals.wght;
-                    if (hasVariableFace) {
-                        preview.style.fontFamily = alias ? `"${alias}", sans-serif` : "";
-                        preview.style.fontWeight = String(w);
-                        preview.style.fontVariationSettings = `"wght" ${w}`;
-                    } else {
-                        const withFiles = faces.filter((fc) => fc.file_path && !/italic/i.test(fc.style || ""));
-                        const pool = withFiles.length ? withFiles : faces.filter((fc) => fc.file_path);
-                        if (pool.length) {
-                            const nearest = pool.reduce((best, cur) =>
-                                Math.abs((cur.weightClass || 400) - w) < Math.abs((best.weightClass || 400) - w) ? cur : best
-                            );
-                            const nAlias = ensureFontFace(nearest.file_path, `${fam.canonicalId || fam.id}_w_${nearest.style || "reg"}`, false);
-                            if (nAlias) preview.style.fontFamily = `"${nAlias}", sans-serif`;
-                        }
-                        preview.style.fontWeight = String(w);
-                        preview.style.fontVariationSettings = `"wght" ${w}`;
-                    }
+                    preview.style.fontFamily = alias ? `"${alias}", sans-serif` : "";
+                    preview.style.fontWeight = String(w);
+                    preview.style.fontVariationSettings = `"wght" ${w}`;
                 });
             };
             axesHost?.appendChild(row);
