@@ -44,7 +44,7 @@ function ensureCacheLoaded() {
         cachePath = path.join(app.getPath("userData"), "poster_cache.json");
         if (fs.existsSync(cachePath)) {
             const parsed = JSON.parse(fs.readFileSync(cachePath, "utf8"));
-            if (parsed && typeof parsed === "object" && parsed.entries) {
+            if (parsed && typeof parsed === "object" && parsed.version === 2 && parsed.entries) {
                 cacheData = parsed;
                 return cacheData;
             }
@@ -52,7 +52,7 @@ function ensureCacheLoaded() {
     } catch {
         // ignore corrupted cache
     }
-    cacheData = { version: 1, entries: {} };
+    cacheData = { version: 2, entries: {} };
     return cacheData;
 }
 
@@ -157,21 +157,7 @@ function extractFiuPageImages(html, slugNorm, famNorm, limit = GOAL_COUNT) {
     if (!html) return [];
     const results = [];
 
-    // 1) Official specimen sample ONLY when filename stem matches font slug/family strictly
-    const sampleRe = /https:\/\/assets\.fontsinuse\.com\/static\/samples\/[^"'\s)]+\.(?:png|jpg|jpeg|webp)/gi;
-    const seenSamples = new Set();
-    for (const m of html.matchAll(sampleRe)) {
-        const url = m[0];
-        if (isBadImageUrl(url)) continue;
-        const stem = normalizeKey(path.basename(url.split("?")[0]).replace(/\.(png|jpg|jpeg|webp)$/i, ""));
-        if (stem && (stem === slugNorm || stem === famNorm) && !seenSamples.has(stem)) {
-            seenSamples.add(stem);
-            results.push(url);
-            break;
-        }
-    }
-
-    // 2) Unique editorial use-media-items strictly deduped by <bucket>/<mediaId>
+    // 1) Prefer colorful editorial use-media-items strictly deduped by <bucket>/<mediaId>
     const byMediaId = new Map();
     const mediaRe =
         /https:\/\/assets\.fontsinuse\.com\/static\/use-media-items\/(\d+)\/(\d+)\/[^"'\s)]+\.(?:jpg|jpeg|png|webp)/gi;
@@ -193,6 +179,23 @@ function extractFiuPageImages(html, slugNorm, famNorm, limit = GOAL_COUNT) {
         if (results.length >= limit) break;
         results.push(item.url);
     }
+
+    // 2) Only fall back to B&W specimen sample PNG if zero colorful editorial posters exist
+    if (results.length === 0) {
+        const sampleRe = /https:\/\/assets\.fontsinuse\.com\/static\/samples\/[^"'\s)]+\.(?:png|jpg|jpeg|webp)/gi;
+        const seenSamples = new Set();
+        for (const m of html.matchAll(sampleRe)) {
+            const url = m[0];
+            if (isBadImageUrl(url)) continue;
+            const stem = normalizeKey(path.basename(url.split("?")[0]).replace(/\.(png|jpg|jpeg|webp)$/i, ""));
+            if (stem && (stem === slugNorm || stem === famNorm) && !seenSamples.has(stem)) {
+                seenSamples.add(stem);
+                results.push(url);
+                break;
+            }
+        }
+    }
+
     return results.slice(0, limit);
 }
 

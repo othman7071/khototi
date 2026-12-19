@@ -630,25 +630,33 @@
             .replace(/-\d+x\d+$/i, "");
     }
 
+    function isLikelyBwUrl(u) {
+        return /\/static\/samples\//i.test(String(u || ""));
+    }
+
     function mergeVerifiedPostersIntoFamily(fam, newUrls) {
         const existing = getFamilyThumbnails(fam);
-        const merged = [];
+        const colorUrls = [];
+        const bwUrls = [];
         const seen = new Set();
         const add = (u) => {
             if (!u) return;
             const k = /^https?:\/\//i.test(u) ? getPosterUrlStem(u) : String(u).toLowerCase();
             if (!k || seen.has(k)) return;
             seen.add(k);
-            merged.push(u);
+            if (isLikelyBwUrl(u)) bwUrls.push(u);
+            else colorUrls.push(u);
         };
         for (const u of newUrls || []) add(u);
         for (const u of existing) add(u);
-        const capped = merged.slice(0, 6);
+        // Prefer colorful posters exclusively; only keep B&W sample URLs if no color posters exist
+        const prioritized = colorUrls.length > 0 ? colorUrls : bwUrls;
+        const capped = prioritized.slice(0, 6);
         const changed =
             capped.length !== existing.length || capped.some((u, i) => u !== existing[i]);
         if (changed) {
             fam.thumbnails = capped;
-            if (!fam.posterUrls) fam.posterUrls = [...newUrls];
+            fam.posterUrls = [...capped];
         }
         return changed;
     }
@@ -6852,7 +6860,7 @@
             features: r.fe || [],
             tags: r.tg || [],
             popularity: { score: r.p || 0, trendingScore: r.tr || 0, badges: [] },
-            thumbnails: Array.from(new Set([thumbUrl, ...(Array.isArray(r.pu) ? r.pu : [])].filter(Boolean))),
+            thumbnails: Array.from(new Set([...(Array.isArray(r.pu) ? r.pu : []), thumbUrl].filter(Boolean))),
             previewWoff2Url: prevUrl,
             faces: [{ ps: r.s, style: "Regular", weightClass: r.w0 || 400, file_path: prevUrl }],
             _hasDirectMirror: Boolean(r.dm),

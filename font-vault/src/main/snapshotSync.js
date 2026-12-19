@@ -241,13 +241,11 @@ function projectSnapshotFontForRenderer(f, dlRec = null, localMatch = null) {
         seenThumbSet.add(u);
         thumbs.push(u);
     };
+    // Switch off snapshot .webp thumbnails & pre-baked posterUrls for now;
+    // rely on user-downloaded/local thumbs and lazy client-side poster fetching.
     if (dlRec?.thumbnails?.length) {
         for (const t of dlRec.thumbnails) pushThumb(t);
     }
-    if (Array.isArray(f.posterUrls) && f.posterUrls.length > 0) {
-        for (const u of f.posterUrls) pushThumb(u);
-    }
-    if (f._thumbUrl) pushThumb(f._thumbUrl);
 
     let faces = null;
     if (dlRec?.faces?.length) {
@@ -413,13 +411,8 @@ function getSlimCatalogIndexJson(forceRebuild = false) {
     const rows = [];
     for (const f of snap.canonicalById.values()) {
         const dlRec = downloadsState[f.canonicalId] || null;
-        let thumbRef = "";
-        if (f._thumbUrl) {
-            if (localThumbsPrefix && f._thumbUrl.startsWith(localThumbsPrefix)) thumbRef = "L:" + f._thumbUrl.slice(localThumbsPrefix.length);
-            else if (cacheThumbsPrefix && f._thumbUrl.startsWith(cacheThumbsPrefix)) thumbRef = "C:" + f._thumbUrl.slice(cacheThumbsPrefix.length);
-            else if (r2ThumbsPrefix && f._thumbUrl.startsWith(r2ThumbsPrefix)) thumbRef = "R:" + f._thumbUrl.slice(r2ThumbsPrefix.length);
-            else thumbRef = f._thumbUrl;
-        }
+        // Snapshot .webp thumbnails disabled for now — only use client-side poster fetching
+        const thumbRef = "";
         let previewRef = "";
         if (f._previewUrl) {
             if (localPreviewsPrefix && f._previewUrl.startsWith(localPreviewsPrefix)) previewRef = "L:" + f._previewUrl.slice(localPreviewsPrefix.length);
@@ -463,9 +456,7 @@ function getSlimCatalogIndexJson(forceRebuild = false) {
             mc: Array.isArray(f.mirrors) ? f.mirrors.length : 0,
             dl: dlRec?.faces?.length ? 1 : 0,
         };
-        if (Array.isArray(f.posterUrls) && f.posterUrls.length > 0) {
-            rowObj.pu = f.posterUrls;
-        }
+        // Pre-baked posterUrls omitted while client-side poster fetching is active
         rows.push(rowObj);
     }
 
