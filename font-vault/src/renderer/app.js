@@ -673,6 +673,7 @@
             const isDiscover = card.classList.contains("discover-font-card");
 
             let img = stage.querySelector("img.dfc-thumb, img.card-poster-img");
+            let curSlideIdx = 0;
             if (!img) {
                 const spec = stage.querySelector(".dfc-specimen, .card-generated-specimen");
                 if (spec) spec.remove();
@@ -683,12 +684,24 @@
                 stage.insertBefore(img, stage.firstChild);
                 stage.classList.add("show-live-hover");
             }
+            const failedSet = new Set();
+            img.onerror = () => {
+                failedSet.add(curSlideIdx);
+                const nextGood = thumbs.findIndex((_, i) => !failedSet.has(i));
+                if (nextGood !== -1) {
+                    curSlideIdx = nextGood;
+                    img.src = toFileUrl(thumbs[nextGood]);
+                } else {
+                    img.remove();
+                    stage.classList.remove("show-live-hover");
+                    stage.querySelectorAll(".carousel-btn, .carousel-dots").forEach((el) => el.remove());
+                }
+            };
             img.src = toFileUrl(thumbs[0]);
 
             // Rebuild carousel arrows/dots cleanly
             stage.querySelectorAll(".carousel-btn, .carousel-dots").forEach((el) => el.remove());
             if (thumbs.length > 1) {
-                let idx = 0;
                 const dotsWrap = document.createElement("div");
                 dotsWrap.className = "carousel-dots";
                 const dotEls = thumbs.map((_, dIdx) => {
@@ -698,10 +711,10 @@
                     return dot;
                 });
                 const updateSlide = (nextIdx) => {
-                    idx = (nextIdx + thumbs.length) % thumbs.length;
-                    if (!isDiscover) state.carouselIndexByFamily.set(fam.id, idx);
-                    img.src = toFileUrl(thumbs[idx]);
-                    dotEls.forEach((d, i) => d.classList.toggle("active", i === idx));
+                    curSlideIdx = (nextIdx + thumbs.length) % thumbs.length;
+                    if (!isDiscover) state.carouselIndexByFamily.set(fam.id, curSlideIdx);
+                    img.src = toFileUrl(thumbs[curSlideIdx]);
+                    dotEls.forEach((d, i) => d.classList.toggle("active", i === curSlideIdx));
                 };
                 const prevBtn = document.createElement("button");
                 prevBtn.type = "button";
@@ -709,7 +722,7 @@
                 prevBtn.textContent = "‹";
                 prevBtn.addEventListener("mouseenter", () => stage.classList.remove("show-live-hover"));
                 prevBtn.addEventListener("mouseleave", () => stage.classList.add("show-live-hover"));
-                prevBtn.addEventListener("click", (ev) => { ev.stopPropagation(); updateSlide(idx - 1); });
+                prevBtn.addEventListener("click", (ev) => { ev.stopPropagation(); updateSlide(curSlideIdx - 1); });
 
                 const nextBtn = document.createElement("button");
                 nextBtn.type = "button";
@@ -717,7 +730,7 @@
                 nextBtn.textContent = "›";
                 nextBtn.addEventListener("mouseenter", () => stage.classList.remove("show-live-hover"));
                 nextBtn.addEventListener("mouseleave", () => stage.classList.add("show-live-hover"));
-                nextBtn.addEventListener("click", (ev) => { ev.stopPropagation(); updateSlide(idx + 1); });
+                nextBtn.addEventListener("click", (ev) => { ev.stopPropagation(); updateSlide(curSlideIdx + 1); });
 
                 stage.appendChild(prevBtn);
                 stage.appendChild(nextBtn);
@@ -759,6 +772,9 @@
                     id: fam.id,
                     family: fam.family,
                     slug: fam.slug || fam.canonicalId || "",
+                    foundry: fam.foundry || "",
+                    foundryUrl: fam.foundryUrl || "",
+                    script: fam.script || "",
                     fontsInUseUrl: fam.fontsInUseUrl || "",
                 })
                 .then((res) => {
