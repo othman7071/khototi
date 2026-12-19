@@ -62,6 +62,8 @@ const {
     getFontDetails,
     getCnnWeightsJson,
     matchFontEmbedding,
+    getSimilarFonts,
+    getFoundriesDirectory,
     downloadMirrorForFont,
     syncSnapshotsFromRemote,
     getFontMirrors,
@@ -1560,6 +1562,14 @@ ipcMain.handle("v8:match-font-embedding", async (_ev, payload) => {
 
 ipcMain.handle("v8:fetch-font-posters", async (_ev, payload) => {
     return await fetchVerifiedPostersForFont(payload || {});
+});
+
+ipcMain.handle("v8:get-similar-fonts", async (_ev, { familyId, limit = 12 }) => {
+    return getSimilarFonts(familyId, limit);
+});
+
+ipcMain.handle("v8:get-foundries-directory", async (_ev, limit = 400) => {
+    return getFoundriesDirectory(limit);
 });
 
 ipcMain.handle("adobe:activate-batch", async (_ev, { familyIds = [], deactivateOthers = false }) => {

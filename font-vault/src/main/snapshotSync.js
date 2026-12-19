@@ -962,6 +962,92 @@ async function matchFontEmbedding({ vector, script = "ALL", topK = 12 } = {}) {
     };
 }
 
+function getSimilarFonts(canonicalIdRaw, limit = 12) {
+    const cid = String(canonicalIdRaw || "").replace(/^v8_/, "");
+    const snap = loadSnapshotData(false);
+    if (!snap || !snap.catalog?.fonts) return { ok: false, matches: [] };
+    const target = snap.canonicalById?.get(cid);
+    if (!target) return { ok: false, matches: [] };
+
+    const tScripts = new Set((target.scripts || []).map((s) => String(s).toLowerCase()));
+    const tCats = new Set((target.categories || []).map((c) => String(c).toLowerCase()));
+    const tTags = new Set((target.tags || []).map((t) => String(t).toLowerCase()));
+    const tFeats = new Set((target.features || []).map((f) => String(f).toLowerCase()));
+    const tVar = Boolean(target.isVariable);
+    const tFoundry = String(target.foundry || "").toLowerCase();
+    const downloadsState = loadDownloadsState();
+
+    const scored = [];
+    for (const f of snap.catalog.fonts) {
+        if (!f || f.canonicalId === cid) continue;
+        let score = 0;
+        let scriptMatch = false;
+        for (const s of f.scripts || []) {
+            if (tScripts.has(String(s).toLowerCase())) {
+                scriptMatch = true;
+                score += 6;
+                break;
+            }
+        }
+        if (tScripts.size > 0 && !scriptMatch) continue;
+        for (const c of f.categories || []) {
+            if (tCats.has(String(c).toLowerCase())) score += 8;
+        }
+        for (const t of f.tags || []) {
+            if (tTags.has(String(t).toLowerCase())) score += 4;
+        }
+        for (const fe of f.features || []) {
+            if (tFeats.has(String(fe).toLowerCase())) score += 1;
+        }
+        if (tVar && f.isVariable) score += 4;
+        if (tFoundry && String(f.foundry || "").toLowerCase() === tFoundry) score += 2;
+        if (score <= 6) continue;
+        score += Math.min(6, (f.popularity?.score || 0) / 25);
+        scored.push({ f, score });
+    }
+
+    scored.sort((a, b) => b.score - a.score);
+    const matches = scored.slice(0, limit).map(({ f, score }) => ({
+        canonicalId: f.canonicalId,
+        id: `v8_${f.canonicalId}`,
+        score: Number(score.toFixed(2)),
+        family: projectSnapshotFontForRenderer(f, downloadsState[f.canonicalId] || null, null),
+    }));
+    return { ok: true, matches };
+}
+
+function getFoundriesDirectory(limit = 400) {
+    const snap = loadSnapshotData(false);
+    if (!snap || !snap.catalog?.fonts) return { ok: false, foundries: [] };
+    const map = new Map();
+    for (const f of snap.catalog.fonts) {
+        const name = String(f.foundry || "").trim();
+        if (!name || /^unknown$/i.test(name)) continue;
+        const key = name.toLowerCase();
+        let entry = map.get(key);
+        if (!entry) {
+            entry = {
+                name,
+                count: 0,
+                verified: false,
+                tier: 0,
+                url: "",
+                sampleFamilies: [],
+            };
+            map.set(key, entry);
+        }
+        entry.count++;
+        if (f.verifiedFoundry) entry.verified = true;
+        if ((f.foundryTier || 0) > entry.tier) entry.tier = f.foundryTier || 0;
+        if (!entry.url && f.foundryUrl && !/fontsinuse\.com/i.test(f.foundryUrl)) entry.url = f.foundryUrl;
+        if (entry.sampleFamilies.length < 3 && f.family) entry.sampleFamilies.push(f.family);
+    }
+    const foundries = [...map.values()]
+        .sort((a, b) => (b.verified - a.verified) || (b.count - a.count))
+        .slice(0, limit);
+    return { ok: true, total: map.size, foundries };
+}
+
 module.exports = {
     loadSnapshotData,
     invalidateSnapshotCache,
@@ -971,6 +1057,8 @@ module.exports = {
     getFontDetails,
     getCnnWeightsJson,
     matchFontEmbedding,
+    getSimilarFonts,
+    getFoundriesDirectory,
     downloadMirrorForFont,
     syncSnapshotsFromRemote,
     getFontMirrors,

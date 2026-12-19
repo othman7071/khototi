@@ -21,6 +21,7 @@
     <title>Khototi v8.0 — Discovery &amp; Typeface Specimen Browser</title>
     <style id="vault-font-faces"></style>
     <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./adobe.css" />
 </head>
 <body>
     <div id="app" class="app-shell">
@@ -49,6 +50,9 @@
                 <span class="search-icon">⌕</span>
                 <input id="global-search" type="text" placeholder="Search fonts, styles, or keywords… (Ctrl+K)" spellcheck="false" />
                 <button id="btn-clear-search" class="icon-clear hidden" title="Clear search">×</button>
+                <button id="btn-af-visual-search" class="af-cam-search-btn" type="button" title="Visual font identification (upload an image)">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                </button>
             </div>
 
             <div class="topbar-actions">
@@ -220,6 +224,7 @@
                     <h1 class="af-subpage-title">Foundries</h1>
                     <p class="af-subpage-sub">Browse verified type foundries and independent designers across the catalog.</p>
                 </div>
+                <div id="af-featured-foundry-box" class="af-featured-foundry hidden"></div>
                 <div class="af-foundries-toolbar">
                     <input id="af-foundries-search" class="af-foundries-search" type="text" placeholder="Filter foundries…" spellcheck="false" />
                     <span id="af-foundries-count" class="discover-meta-label"></span>
@@ -891,7 +896,9 @@
                 <!-- Adobe Fonts Sticky Family Sub-Nav Tabs -->
                 <nav id="af-family-subnav" class="af-family-subnav" aria-label="Font Family Sections">
                     <button class="af-subnav-tab active" data-section="fonts" type="button">Fonts</button>
+                    <button class="af-subnav-tab" data-section="recommendations" type="button">Recommendations</button>
                     <button class="af-subnav-tab" data-section="about" type="button">About</button>
+                    <button class="af-subnav-tab" data-section="details" type="button">Details</button>
                     <button class="af-subnav-tab" data-section="glyphs" type="button">Glyph map</button>
                     <button class="af-subnav-tab" data-section="opentype" type="button">OpenType features</button>
                 </nav>
@@ -1109,6 +1116,24 @@
                             <div id="drawer-glyphs-features" class="drawer-glyphs"></div>
                         </div>
                     </div>
+
+                    <!-- Adobe Fonts Similar Fonts / Recommendations -->
+                    <section id="af-family-recs-section" class="af-family-extra-section">
+                        <h2 class="af-section-heading">Recommendations</h2>
+                        <div id="af-family-recs-row" class="af-recs-row"></div>
+                    </section>
+
+                    <!-- Adobe Fonts Details & Language Support -->
+                    <section id="af-family-details-section" class="af-family-extra-section">
+                        <h2 class="af-section-heading">Language Support</h2>
+                        <div id="af-family-langs-grid" class="af-lang-pills-grid"></div>
+                    </section>
+
+                    <!-- Adobe Fonts OpenType Before -> After Feature Cards -->
+                    <section id="af-family-ot-section" class="af-family-extra-section">
+                        <h2 class="af-section-heading">OpenType features</h2>
+                        <div id="af-family-ot-grid" class="af-ot-cards-grid"></div>
+                    </section>
                 </div>
             </aside>
         </div>

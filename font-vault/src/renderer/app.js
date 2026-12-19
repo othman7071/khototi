@@ -3175,6 +3175,7 @@
             }
         }
         populateDrawerMirrorsDropdown(fam);
+        populateAfFamilyExtras(fam);
         queueLazyPosterFetch(fam.id, true);
         if (fam.isSnapshotCatalog && !fam._detailsLoaded && window.fontVault.v8GetFontDetails) {
             const curCid = fam.canonicalId || fam.id;
@@ -6466,6 +6467,15 @@
             .sort((a, b) => b[1] - a[1]);
 
         if (countEl) countEl.textContent = `${sorted.length.toLocaleString()} foundries`;
+        const featBox = $("af-featured-foundry-box");
+        if (featBox && sorted.length > 0 && !q) {
+            const [topName, topCnt] = sorted[0];
+            featBox.classList.remove("hidden");
+            featBox.innerHTML = `<div class="af-ff-banner"><div class="af-ff-sample">${topName}</div></div><div><div class="af-ff-eyebrow">Featured Foundry</div><h2 class="af-ff-name">${topName}</h2><p class="af-ff-desc">Explore ${topCnt.toLocaleString()} font families from ${topName} indexed in your Khototi catalog.</p><button id="btn-af-visit-featured-foundry" class="af-ff-btn" type="button">Visit foundry</button></div>`;
+            $("btn-af-visit-featured-foundry")?.addEventListener("click", () => openFoundryPage(topName));
+        } else if (featBox) {
+            featBox.classList.add("hidden");
+        }
         grid.innerHTML = "";
         const frag = document.createDocumentFragment();
         for (const [name, cnt] of sorted.slice(0, 160)) {
@@ -6534,14 +6544,123 @@
                     ? ($("drawer-font-desc") && !$("drawer-font-desc").classList.contains("hidden")
                         ? $("drawer-font-desc")
                         : $("drawer-thumbs-wrap"))
-                    : sec === "glyphs"
-                      ? $("drawer-glyphs-section")
-                      : sec === "opentype"
-                        ? $("drawer-glyphs-features")
-                        : $("drawer-specimen-controls");
+                    : sec === "recommendations"
+                      ? $("af-family-recs-section")
+                      : sec === "details"
+                        ? $("af-family-details-section")
+                        : sec === "glyphs"
+                          ? $("drawer-glyphs-section")
+                          : sec === "opentype"
+                            ? $("af-family-ot-section")
+                            : $("drawer-specimen-controls");
             if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
         });
     });
+
+    // Camera visual search button inside top search pill -> opens Recommendations / Font Identifier
+    $("btn-af-visual-search")?.addEventListener("click", () => switchPrimaryTab("identifier"));
+
+    // Adobe Fonts OpenType Before -> After metadata map
+    const AF_OT_FEATURE_MAP = {
+        liga: { label: "Standard Ligatures", before: "fi fl", after: "ﬁ ﬂ" },
+        dlig: { label: "Discretionary Ligatures", before: "ct st", after: "ct st" },
+        calt: { label: "Contextual Alternates", before: "a-b", after: "a–b" },
+        smcp: { label: "Small Caps", before: "Abcd", after: "ᴀʙᴄᴅ" },
+        c2sc: { label: "Caps to Small Caps", before: "ABCD", after: "ᴀʙᴄᴅ" },
+        onum: { label: "Oldstyle Figures", before: "1234", after: "1234" },
+        lnum: { label: "Lining Figures", before: "1234", after: "1234" },
+        tnum: { label: "Tabular Figures", before: "11 88", after: "11 88" },
+        frac: { label: "Fractions", before: "1/2 3/4", after: "½ ¾" },
+        swsh: { label: "Swashes", before: "A Q R", after: "A Q R" },
+        kern: { label: "Kerning", before: "AV To", after: "AV To" },
+        ss01: { label: "Stylistic Set 1", before: "a g", after: "ɑ g" },
+        ss: { label: "Stylistic Sets", before: "y Y", after: "y Y" },
+    };
+
+    function populateAfFamilyExtras(fam) {
+        // 1) Language Support pills
+        const langsGrid = $("af-family-langs-grid");
+        if (langsGrid) {
+            langsGrid.innerHTML = "";
+            const langs = Array.isArray(fam.languages) ? fam.languages : [];
+            const displayLangs = langs.length > 0 ? langs : (fam.supports_arabic ? ["Arabic", "Latin"] : ["Latin"]);
+            for (const l of displayLangs) {
+                const pill = document.createElement("span");
+                pill.className = "af-lang-pill";
+                pill.textContent = String(l);
+                langsGrid.appendChild(pill);
+            }
+        }
+
+        // 2) OpenType Before -> After green transformation cards
+        const otGrid = $("af-family-ot-grid");
+        const otSection = $("af-family-ot-section");
+        if (otGrid && otSection) {
+            otGrid.innerHTML = "";
+            const feats = Array.isArray(fam.features) ? fam.features.map((f) => String(f).toLowerCase()) : [];
+            const uniqueFeats = [...new Set(feats)].filter((f) => AF_OT_FEATURE_MAP[f]);
+            otSection.classList.toggle("hidden", uniqueFeats.length === 0);
+            for (const tag of uniqueFeats) {
+                const info = AF_OT_FEATURE_MAP[tag];
+                const card = document.createElement("div");
+                card.className = "af-ot-card";
+                card.innerHTML = `<div class="af-ot-card-head"><span>${info.label}</span><span class="af-ot-tag">${tag}</span></div><div class="af-ot-preview"><span>${info.before}</span><span style="opacity:.4;font-size:16px;">→</span><span class="af-ot-after" style="font-feature-settings:'${tag}' 1;">${info.after}</span></div>`;
+                otGrid.appendChild(card);
+            }
+        }
+
+        // 3) Similar Fonts / Recommendations carousel (via backend v8GetSimilarFonts)
+        const recsRow = $("af-family-recs-row");
+        const recsSection = $("af-family-recs-section");
+        if (recsRow && recsSection) {
+            recsRow.innerHTML = "";
+            const cid = fam.canonicalId || String(fam.id || "").replace(/^v8_/, "");
+            if (window.fontVault?.v8GetSimilarFonts && cid) {
+                recsSection.classList.remove("hidden");
+                window.fontVault.v8GetSimilarFonts({ familyId: cid, limit: 12 }).then((res) => {
+                    if (state.selectedFamilyId !== fam.id) return;
+                    if (!res?.ok || !Array.isArray(res.matches) || res.matches.length === 0) {
+                        recsSection.classList.add("hidden");
+                        return;
+                    }
+                    recsRow.innerHTML = "";
+                    for (const m of res.matches) {
+                        const mf = m.family;
+                        if (!mf) continue;
+                        if (!state.v8ByCanonicalId.has(mf.canonicalId)) state.v8ByCanonicalId.set(mf.canonicalId, mf);
+                        const card = document.createElement("button");
+                        card.type = "button";
+                        card.className = "af-rec-card";
+                        card.addEventListener("click", () => openDetailDrawer(mf.id));
+
+                        const spec = document.createElement("div");
+                        spec.className = "af-rec-specimen";
+                        spec.textContent = mf.supports_arabic ? "أبجد هوز" : "Ag Bb Rr";
+                        const primaryFace = getPrimaryFace(mf);
+                        if (primaryFace) {
+                            const alias = ensureFontFaceLoaded(primaryFace, mf.family);
+                            spec.style.fontFamily = `"${alias}", sans-serif`;
+                        }
+                        if (mf.supports_arabic) spec.dir = "rtl";
+
+                        const n = document.createElement("div");
+                        n.className = "af-rec-name";
+                        n.textContent = mf.family;
+                        const fn = document.createElement("div");
+                        fn.className = "af-rec-foundry";
+                        fn.textContent = mf.foundry || "Independent";
+
+                        card.appendChild(spec);
+                        card.appendChild(n);
+                        card.appendChild(fn);
+                        recsRow.appendChild(card);
+                    }
+                }).catch(() => recsSection.classList.add("hidden"));
+            } else {
+                recsSection.classList.add("hidden");
+            }
+        }
+    }
 
     if (btnTabDiscover) btnTabDiscover.addEventListener("click", () => switchPrimaryTab("discover"));
     if (btnTabLibrary) btnTabLibrary.addEventListener("click", () => switchPrimaryTab("library"));

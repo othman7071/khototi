@@ -1,0 +1,546 @@
+/* =====================================================================
+   Khototi v8.0 — Full Adobe Fonts UI Rebuild (Spectrum-Inspired)
+   Loaded on branch: exp/v8-adobe-ui-rebuild
+   Supports both Light (Adobe Fonts default) & Dark themes cleanly.
+   ===================================================================== */
+
+:root {
+    --af-bg: #fafafa;
+    --af-surface: #ffffff;
+    --af-subtle: #f5f5f5;
+    --af-hover: #eaeaea;
+    --af-border: #e1e1e1;
+    --af-border-strong: #c8c8c8;
+    --af-border-hover: #2c2c2c;
+    --af-ink: #2c2c2c;
+    --af-ink-muted: #6e6e6e;
+    --af-accent: #1473e6;
+    --af-accent-hover: #0d66d0;
+    --af-green: #12805c;
+    --af-pill-bg: #2c2c2c;
+    --af-pill-ink: #ffffff;
+}
+
+html[data-theme="dark"] {
+    --af-bg: #141416;
+    --af-surface: #1d1d20;
+    --af-subtle: #252529;
+    --af-hover: #2e2e33;
+    --af-border: #323238;
+    --af-border-strong: #4a4a52;
+    --af-border-hover: #e4e4e7;
+    --af-ink: #f4f4f5;
+    --af-ink-muted: #a1a1aa;
+    --af-accent: #3b82f6;
+    --af-accent-hover: #60a5fa;
+    --af-green: #34d399;
+    --af-pill-bg: #f4f4f5;
+    --af-pill-ink: #18181b;
+}
+
+body {
+    background: var(--af-bg) !important;
+    color: var(--af-ink) !important;
+    font-family: "adobe-clean", "Source Sans 3", "Inter", "Segoe UI", -apple-system, BlinkMacSystemFont, "Cairo", "Noto Sans Arabic", sans-serif !important;
+}
+
+/* --- 56px Adobe Fonts Sticky Top Bar --- */
+.topbar {
+    height: 56px !important;
+    min-height: 56px !important;
+    padding: 0 20px !important;
+    background: var(--af-surface) !important;
+    border-bottom: 1px solid var(--af-border) !important;
+    gap: 16px !important;
+}
+.brand-logo {
+    width: 30px !important;
+    height: 30px !important;
+    border-radius: 6px !important;
+    background: var(--af-ink) !important;
+    color: var(--af-surface) !important;
+    font-size: 16px !important;
+}
+.brand-title {
+    font-size: 14px !important;
+    font-weight: 700 !important;
+    color: var(--af-ink) !important;
+    letter-spacing: -0.01em !important;
+}
+.brand-sub {
+    display: none !important;
+}
+.primary-tab-nav {
+    background: transparent !important;
+    border: none !important;
+    padding: 0 !important;
+    gap: 4px !important;
+    height: 56px !important;
+    align-items: stretch !important;
+}
+.primary-tab-btn {
+    position: relative;
+    height: 56px !important;
+    padding: 0 12px !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    color: var(--af-ink-muted) !important;
+    font-size: 13px !important;
+    font-weight: 500 !important;
+    border: none !important;
+}
+.primary-tab-btn:hover {
+    color: var(--af-ink) !important;
+    background: transparent !important;
+}
+.primary-tab-btn.active {
+    color: var(--af-ink) !important;
+    font-weight: 700 !important;
+}
+.primary-tab-btn.active::after {
+    content: "";
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    bottom: 0;
+    height: 2px;
+    background: var(--af-ink);
+}
+
+/* Full-pill Adobe Fonts Top Search Bar */
+.search-bar-wrap {
+    border-radius: 9999px !important;
+    height: 34px !important;
+    border: 1px solid var(--af-border-strong) !important;
+    background: var(--af-surface) !important;
+    max-width: 380px !important;
+    padding: 0 12px !important;
+}
+.search-bar-wrap:focus-within {
+    border-color: var(--af-accent) !important;
+    box-shadow: 0 0 0 1px var(--af-accent) !important;
+}
+.af-cam-search-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border: none;
+    border-left: 1px solid var(--af-border);
+    padding-left: 8px;
+    margin-left: 4px;
+    background: transparent;
+    color: var(--af-ink-muted);
+    cursor: pointer;
+}
+.af-cam-search-btn:hover {
+    color: var(--af-ink);
+}
+
+/* --- Discover / Home Bento Hero (Adobe Fonts Gradient Cards) --- */
+#view-discover {
+    background: var(--af-bg) !important;
+    padding: 24px 32px 64px !important;
+}
+.af-bento-hero {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.85fr);
+    gap: 20px;
+    max-width: 1320px;
+    margin: 0 auto 32px;
+}
+.af-hero-primary {
+    min-height: 280px;
+    padding: 40px 32px;
+    border-radius: 12px;
+    border: none;
+    background: linear-gradient(135deg, #e34850 0%, #c9252d 32%, #9a30a8 72%, #3f51b5 100%);
+    color: #ffffff;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.08);
+}
+.af-hero-eyebrow {
+    color: rgba(255, 255, 255, 0.9);
+    font-size: 13px;
+    font-weight: 500;
+}
+.af-hero-headline {
+    color: #ffffff;
+    font-size: 40px;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+}
+.af-hero-search-pill {
+    max-width: 500px;
+    height: 44px;
+    background: #ffffff;
+    border: none;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+}
+.af-hero-search-pill input {
+    color: #1f2937;
+}
+.af-hero-search-btn {
+    background: #1473e6;
+    color: #ffffff;
+    height: 36px;
+    padding: 0 22px;
+}
+.af-hero-search-btn:hover {
+    background: #0d66d0;
+    opacity: 1;
+}
+.af-promo-card {
+    border-radius: 12px;
+    border: 1px solid var(--af-border);
+    padding: 22px 24px;
+}
+.af-promo-card:first-child {
+    background: linear-gradient(135deg, #00c4cc 0%, #3b82f6 52%, #facc15 120%);
+    border: none;
+    color: #0f172a;
+}
+.af-promo-card:first-child .af-promo-eyebrow {
+    color: rgba(15, 23, 42, 0.78);
+}
+.af-promo-card:first-child .af-promo-title {
+    color: #0f172a;
+}
+.af-promo-card:first-child .af-promo-cta {
+    display: inline-flex;
+    align-items: center;
+    height: 30px;
+    padding: 0 14px;
+    border-radius: 9999px;
+    background: #2c2c2c;
+    color: #ffffff;
+    margin-top: 8px;
+}
+.af-promo-card-muted {
+    background: var(--af-surface);
+    color: var(--af-ink);
+}
+.af-promo-card-muted .af-promo-cta {
+    display: inline-flex;
+    align-items: center;
+    height: 30px;
+    padding: 0 14px;
+    border-radius: 9999px;
+    background: #2c2c2c;
+    color: #ffffff;
+    margin-top: 8px;
+}
+html[data-theme="dark"] .af-promo-card-muted .af-promo-cta {
+    background: #f4f4f5;
+    color: #18181b;
+}
+
+/* Discover Horizontal Shelves */
+.discover-toolbar,
+.discover-section {
+    max-width: 1320px;
+    margin-left: auto;
+    margin-right: auto;
+}
+.discover-section-title {
+    font-size: 20px !important;
+    font-weight: 700 !important;
+    letter-spacing: -0.015em !important;
+    color: var(--af-ink) !important;
+}
+.discover-font-card {
+    width: 300px !important;
+    min-width: 300px !important;
+    border-radius: 8px !important;
+    border: 1px solid var(--af-border) !important;
+    background: var(--af-surface) !important;
+}
+.discover-font-card:hover {
+    border-color: var(--af-border-hover) !important;
+}
+.dfc-stage {
+    height: 170px !important;
+    background: var(--af-subtle) !important;
+    border-bottom: 1px solid var(--af-border) !important;
+}
+.dfc-body {
+    padding: 12px 14px !important;
+}
+.dfc-name {
+    font-size: 14px !important;
+    font-weight: 700 !important;
+    color: var(--af-ink) !important;
+}
+.shelf-arrow-btn {
+    width: 36px !important;
+    height: 36px !important;
+    border-radius: 9999px !important;
+    border: 1px solid var(--af-border) !important;
+    background: var(--af-surface) !important;
+    color: var(--af-ink) !important;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08) !important;
+}
+
+/* --- Browse All Workspace (Sidebar + 2-Row Results Bar + Cards) --- */
+#view-library .sidebar {
+    background: var(--af-surface) !important;
+    border-right: 1px solid var(--af-border) !important;
+}
+.font-card {
+    border-radius: 8px !important;
+    border: 1px solid var(--af-border) !important;
+    background: var(--af-surface) !important;
+}
+.font-card:hover {
+    border-color: var(--af-border-hover) !important;
+}
+.font-card .card-stage {
+    background: var(--af-subtle) !important;
+    border-bottom: 1px solid var(--af-border) !important;
+}
+.tester-row {
+    border-radius: 8px !important;
+    border: 1px solid var(--af-border) !important;
+    background: var(--af-surface) !important;
+}
+.tester-row:hover {
+    border-color: var(--af-border-hover) !important;
+}
+.btn-activate {
+    border-radius: 9999px !important;
+    border: 1px solid var(--af-border-strong) !important;
+    background: transparent !important;
+    color: var(--af-ink) !important;
+    font-weight: 600 !important;
+}
+.btn-activate:hover {
+    border-color: var(--af-ink) !important;
+}
+.btn-activate.is-active {
+    background: var(--af-pill-bg) !important;
+    color: var(--af-pill-ink) !important;
+    border-color: var(--af-pill-bg) !important;
+}
+
+/* Favorite Heart Icon on Cards */
+.af-fav-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 9999px;
+    border: none;
+    background: transparent;
+    color: var(--af-ink-muted);
+    font-size: 15px;
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease;
+}
+.af-fav-btn:hover {
+    background: var(--af-hover);
+    color: var(--af-ink);
+}
+.af-fav-btn.is-fav {
+    color: #e34850;
+}
+
+/* --- Full-Page Font Family Detail View (Adobe Fonts Copycat) --- */
+#detail-drawer.detail-drawer {
+    background: var(--af-bg) !important;
+}
+#detail-drawer #drawer-family-name {
+    font-size: 40px !important;
+    font-weight: 300 !important;
+    letter-spacing: -0.025em !important;
+    color: var(--af-ink) !important;
+}
+#detail-drawer .drawer-foundry-btn {
+    color: var(--af-accent) !important;
+    font-weight: 500 !important;
+}
+#detail-drawer .drawer-master-actions .btn-primary {
+    background: var(--af-pill-bg) !important;
+    color: var(--af-pill-ink) !important;
+    border: none !important;
+    height: 36px !important;
+    padding: 0 24px !important;
+    font-weight: 600 !important;
+}
+
+/* Adobe Fonts Family Extra Sections (Recommendations, Details/Languages, OpenType Cards) */
+.af-family-extra-section {
+    margin-top: 32px;
+    padding-top: 24px;
+    border-top: 1px solid var(--af-border);
+}
+.af-section-heading {
+    margin: 0 0 16px;
+    font-size: 24px;
+    font-weight: 300;
+    letter-spacing: -0.015em;
+    color: var(--af-ink);
+}
+.af-recs-row {
+    display: flex;
+    gap: 16px;
+    overflow-x: auto;
+    padding-bottom: 10px;
+    scrollbar-width: none;
+}
+.af-recs-row::-webkit-scrollbar {
+    display: none;
+}
+.af-rec-card {
+    flex: 0 0 240px;
+    display: flex;
+    flex-direction: column;
+    border-radius: 8px;
+    border: 1px solid var(--af-border);
+    background: var(--af-surface);
+    padding: 16px;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 140ms ease;
+}
+.af-rec-card:hover {
+    border-color: var(--af-border-hover);
+}
+.af-rec-specimen {
+    font-size: 24px;
+    min-height: 44px;
+    color: var(--af-ink);
+    margin-bottom: 10px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.af-rec-name {
+    font-size: 13.5px;
+    font-weight: 700;
+    color: var(--af-ink);
+}
+.af-rec-foundry {
+    font-size: 12px;
+    color: var(--af-ink-muted);
+}
+
+.af-lang-pills-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+.af-lang-pill {
+    padding: 5px 12px;
+    border-radius: 9999px;
+    border: 1px solid var(--af-border);
+    background: var(--af-surface);
+    color: var(--af-ink);
+    font-size: 12px;
+}
+
+.af-ot-cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 14px;
+}
+.af-ot-card {
+    border-radius: 10px;
+    border: 1px solid var(--af-border);
+    background: var(--af-surface);
+    overflow: hidden;
+}
+.af-ot-card-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 14px;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--af-ink);
+}
+.af-ot-tag {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px;
+    color: var(--af-ink-muted);
+}
+.af-ot-preview {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    height: 78px;
+    background: var(--af-subtle);
+    font-size: 26px;
+    color: var(--af-ink);
+}
+.af-ot-after {
+    color: var(--af-green);
+    font-weight: 600;
+}
+
+/* Featured Foundries Split Showcase */
+.af-featured-foundry {
+    display: grid;
+    grid-template-columns: minmax(280px, 420px) 1fr;
+    gap: 28px;
+    max-width: 1280px;
+    margin: 0 auto 36px;
+    padding: 28px;
+    border-radius: 12px;
+    border: 1px solid var(--af-border);
+    background: var(--af-surface);
+    align-items: center;
+}
+.af-ff-banner {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    height: 196px;
+    border-radius: 8px;
+    background: var(--af-subtle);
+    border: 1px solid var(--af-border);
+    padding: 20px;
+    text-align: center;
+}
+.af-ff-sample {
+    font-size: 38px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--af-ink);
+}
+.af-ff-eyebrow {
+    font-size: 11px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--af-ink-muted);
+    margin-bottom: 6px;
+}
+.af-ff-name {
+    font-size: 28px;
+    font-weight: 300;
+    margin: 0 0 10px;
+    color: var(--af-ink);
+}
+.af-ff-desc {
+    font-size: 14px;
+    line-height: 1.6;
+    color: var(--af-ink-muted);
+    margin: 0 0 16px;
+}
+.af-ff-btn {
+    height: 34px;
+    padding: 0 18px;
+    border-radius: 9999px;
+    border: 1px solid var(--af-ink);
+    background: transparent;
+    color: var(--af-ink);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+}
+.af-ff-btn:hover {
+    background: var(--af-hover);
+}
