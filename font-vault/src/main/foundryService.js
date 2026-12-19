@@ -283,7 +283,7 @@ async function fetchMyFontsFontBio(familyName, foundryName, cache) {
                 const fMatch = h.match(/-font-(.+)$/i);
                 const inferredFoundry = fMatch ? fMatch[1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "";
                 return {
-                    description: bio.slice(0, 3500),
+                    description: bio.slice(0, 8000),
                     foundry: foundryName || inferredFoundry,
                     source: "MyFonts",
                     url: `https://www.myfonts.com/collections/${h}`,
@@ -327,10 +327,10 @@ async function fetchFontsInUseBio(query, kind = "foundry") {
             pageHtml.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i)?.[1] || ""
         ).replace(/^Fonts from the foundry [“"][^”"]+[”"] in use\.?\s*/i, "");
 
-        const fullBio = pTags.length > 0 ? pTags.slice(0, 3).join("\n\n") : metaDesc;
+        const fullBio = pTags.length > 0 ? pTags.slice(0, 8).join("\n\n") : metaDesc;
         if (fullBio && fullBio.length >= 30) {
             return {
-                description: fullBio.slice(0, 3500),
+                description: fullBio.slice(0, 8000),
                 source: "FontsInUse",
                 url: `https://fontsinuse.com${bestPath}`,
             };
@@ -367,7 +367,7 @@ async function fetchWikipediaFullBio(query) {
         if (text.length >= 40 && /type|font|foundry|letter|design|script/i.test(text)) {
             return {
                 title: page.title,
-                description: text.slice(0, 3500),
+                description: text.slice(0, 8000),
                 logoUrl: page.thumbnail?.source || null,
                 source: "Wikipedia",
                 url: page.fullurl || `https://en.wikipedia.org/wiki/${encodeURIComponent(match.title.replace(/ /g, "_"))}`,
@@ -473,6 +473,50 @@ async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
     };
 }
 
+async function fetchOfficialPageFullBio(pageUrl, sourceLabel = "Official Foundry") {
+    if (!pageUrl || !/^https?:\/\//i.test(pageUrl)) return null;
+    try {
+        const res = await fetch(pageUrl, {
+            headers: { "User-Agent": USER_AGENT, Accept: "text/html,*/*" },
+            signal: AbortSignal.timeout(7000),
+        });
+        if (!res.ok) return null;
+        const html = await res.text();
+        if (!html) return null;
+        const paragraphs = (html.match(/<p[^>]*>[\s\S]{45,2400}?<\/p>/gi) || [])
+            .map((p) => stripHtmlPreserveParagraphs(p))
+            .filter(
+                (t) =>
+                    t.length >= 45 &&
+                    !/cookies?|privacy\s+policy|terms\s+of\s+use|newsletter|subscribe|all\s+rights\s+reserved|sign\s+in|log\s+in|add\s+to\s+cart|shopping\s+bag/i.test(
+                        t
+                    )
+            );
+        // Dedupe repeated paragraphs
+        const unique = [];
+        const seen = new Set();
+        for (const p of paragraphs) {
+            const k = p.toLowerCase().slice(0, 80);
+            if (seen.has(k)) continue;
+            seen.add(k);
+            unique.push(p);
+            if (unique.length >= 8) break;
+        }
+        const metaDesc = stripHtmlPreserveParagraphs(
+            html.match(/<meta[^>]+(?:name=["']description["']|property=["']og:description["'])[^>]+content=["']([^"']+)["']/i)?.[1] || ""
+        );
+        const fullText = unique.length > 0 ? unique.join("\n\n") : metaDesc;
+        if (fullText && fullText.length >= 50) {
+            return {
+                description: fullText.slice(0, 8000),
+                source: sourceLabel,
+                url: pageUrl,
+            };
+        }
+    } catch {}
+    return null;
+}
+
 /**
  * Fetches & caches full font description preferring trusted web sources BEFORE falling back to local headers.
  */
@@ -483,8 +527,8 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
     const key = familyName.toLowerCase();
     const cache = loadFoundryCache();
 
-    // If family already has a trusted web bio saved directly on its DB record, return immediately
-    if (!forceWeb && fam.fontDescription && TRUSTED_WEB_SOURCES.has(fam.fontDescriptionSource) && fam.fontDescription.length >= 60) {
+    // If family already has a substantial trusted web bio saved directly on its DB record, return immediately
+    if (!forceWeb && fam.fontDescription && TRUSTED_WEB_SOURCES.has(fam.fontDescriptionSource) && fam.fontDescription.length >= 160) {
         return {
             ok: true,
             description: fam.fontDescription,
@@ -494,11 +538,21 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
     }
 
     const cached = cache.fonts[key];
-    if (!forceWeb && cached && TRUSTED_WEB_SOURCES.has(cached.source) && String(cached.description || "").length >= 60) {
+    if (!forceWeb && cached && TRUSTED_WEB_SOURCES.has(cached.source) && String(cached.description || "").length >= 160) {
         return { ok: true, ...cached };
     }
 
-    // 1. MyFonts font collection description
+    // 1. Direct official foundry / Behance / FontsInUse URL if attached to the font
+    if (fam.fontsInUseUrl && /fontsinuse\.com\/typefaces\/\d+\//i.test(fam.fontsInUseUrl)) {
+        const directFiu = await fetchOfficialPageFullBio(fam.fontsInUseUrl, "FontsInUse");
+        if (directFiu && directFiu.description.length >= 100) {
+            cache.fonts[key] = { ...directFiu, fetchedAt: new Date().toISOString() };
+            saveFoundryCache(cache);
+            return { ok: true, ...cache.fonts[key] };
+        }
+    }
+
+    // 2. MyFonts full collection description
     if (!skipSlowMyFonts) {
         const mf = await fetchMyFontsFontBio(familyName, fam.foundry || "", cache);
         if (mf) {
@@ -508,7 +562,7 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
         }
     }
 
-    // 2. FontsInUse typeface page bio
+    // 3. FontsInUse typeface page full prose
     const fiu = await fetchFontsInUseBio(familyName, "typeface");
     if (fiu) {
         cache.fonts[key] = { description: fiu.description, source: "FontsInUse", url: fiu.url, fetchedAt: new Date().toISOString() };
@@ -516,7 +570,7 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
         return { ok: true, ...cache.fonts[key] };
     }
 
-    // 3. Wikipedia Full Extract API
+    // 4. Wikipedia Full Extract API (intro prose up to 8000 chars)
     const wiki = await fetchWikipediaFullBio(`${familyName} typeface`);
     if (wiki) {
         cache.fonts[key] = { description: wiki.description, source: "Wikipedia", url: wiki.url, fetchedAt: new Date().toISOString() };
@@ -524,7 +578,17 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
         return { ok: true, ...cache.fonts[key] };
     }
 
-    // 4. Google Fonts catalog metadata (for open-source fonts)
+    // 5. Official foundry website full paragraphs (excluding social/aggregator links)
+    if (fam.foundryUrl && !/fontsinuse\.com|instagram\.com|facebook\.com|vk\.com|vk\.ru|twitter\.com|x\.com/i.test(fam.foundryUrl)) {
+        const official = await fetchOfficialPageFullBio(fam.foundryUrl, "Official Foundry");
+        if (official && official.description.length >= 80) {
+            cache.fonts[key] = { ...official, fetchedAt: new Date().toISOString() };
+            saveFoundryCache(cache);
+            return { ok: true, ...cache.fonts[key] };
+        }
+    }
+
+    // 6. Google Fonts catalog metadata (for open-source fonts)
     const gfList = await loadGoogleMetadataOnce();
     if (gfList) {
         const gf = gfList.find((g) => String(g.family || "").toLowerCase() === key);

@@ -6358,8 +6358,17 @@
     ];
 
     function switchPrimaryTab(tabName) {
-        const clean = ["discover", "library", "identifier"].includes(tabName) ? tabName : "discover";
+        const clean = ["discover", "library", "packs", "foundries", "identifier"].includes(tabName) ? tabName : "discover";
         state.activeTab = clean;
+        // Close full-page font view when navigating via top tabs (matching Adobe Fonts)
+        if (detailDrawer && !detailDrawer.classList.contains("hidden")) {
+            detailDrawer.classList.add("hidden");
+        }
+        const btnTabPacks = $("btn-tab-packs");
+        const btnTabFoundries = $("btn-tab-foundries");
+        const viewPacksEl = $("view-packs");
+        const viewFoundriesEl = $("view-foundries");
+
         if (btnTabDiscover) {
             btnTabDiscover.classList.toggle("active", clean === "discover");
             btnTabDiscover.setAttribute("aria-selected", String(clean === "discover"));
@@ -6368,14 +6377,171 @@
             btnTabLibrary.classList.toggle("active", clean === "library");
             btnTabLibrary.setAttribute("aria-selected", String(clean === "library"));
         }
+        if (btnTabPacks) {
+            btnTabPacks.classList.toggle("active", clean === "packs");
+            btnTabPacks.setAttribute("aria-selected", String(clean === "packs"));
+        }
+        if (btnTabFoundries) {
+            btnTabFoundries.classList.toggle("active", clean === "foundries");
+            btnTabFoundries.setAttribute("aria-selected", String(clean === "foundries"));
+        }
         if (btnTabIdentifier) {
             btnTabIdentifier.classList.toggle("active", clean === "identifier");
             btnTabIdentifier.setAttribute("aria-selected", String(clean === "identifier"));
         }
         if (viewDiscoverEl) viewDiscoverEl.classList.toggle("hidden", clean !== "discover");
         if (viewLibraryEl) viewLibraryEl.classList.toggle("hidden", clean !== "library");
+        if (viewPacksEl) viewPacksEl.classList.toggle("hidden", clean !== "packs");
+        if (viewFoundriesEl) viewFoundriesEl.classList.toggle("hidden", clean !== "foundries");
         if (viewIdentifierEl) viewIdentifierEl.classList.toggle("hidden", clean !== "identifier");
+
+        if (clean === "packs") renderAfPacksPage();
+        if (clean === "foundries") renderAfFoundriesPage($("af-foundries-search")?.value || "");
     }
+
+    function renderAfPacksPage() {
+        const grid = $("af-packs-grid");
+        if (!grid) return;
+        const packs = state.v8Discover?.packs || [];
+        grid.innerHTML = "";
+        if (packs.length === 0) {
+            grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--text-muted);padding:48px;">No curated font packs loaded yet.</div>`;
+            return;
+        }
+        for (const pack of packs) {
+            const card = document.createElement("div");
+            card.className = "af-pack-card";
+            card.addEventListener("click", () => openPackInLibrary(pack));
+
+            const banner = document.createElement("div");
+            banner.className = "af-pack-banner";
+            banner.textContent = pack.title || "Font Pack";
+            if (/[\u0600-\u06FF]/.test(pack.title || "")) banner.dir = "rtl";
+
+            const body = document.createElement("div");
+            body.className = "af-pack-body";
+            const title = document.createElement("div");
+            title.className = "af-pack-title";
+            title.textContent = pack.title || "Font Pack";
+            const desc = document.createElement("div");
+            desc.className = "af-pack-desc";
+            desc.textContent = pack.subtitle || pack.description || "Curated typeface pairing for Creative Cloud.";
+            const count = document.createElement("div");
+            count.className = "af-pack-count";
+            const n = Array.isArray(pack.fontIds) ? pack.fontIds.length : (pack.count || 0);
+            count.textContent = `${n} ${n === 1 ? "font" : "fonts"}`;
+            body.appendChild(title);
+            body.appendChild(desc);
+            body.appendChild(count);
+
+            const footer = document.createElement("div");
+            footer.className = "af-pack-footer";
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "af-pack-btn";
+            btn.textContent = "View Pack";
+            footer.appendChild(btn);
+
+            card.appendChild(banner);
+            card.appendChild(body);
+            card.appendChild(footer);
+            grid.appendChild(card);
+        }
+    }
+
+    function renderAfFoundriesPage(filterQuery = "") {
+        const grid = $("af-foundries-grid");
+        const countEl = $("af-foundries-count");
+        if (!grid) return;
+        const pool = state.unifiedPool && state.unifiedPool.length > 0 ? state.unifiedPool : state.families;
+        const counts = new Map();
+        for (const f of pool) {
+            const name = String(f.foundry || "").trim();
+            if (!name || /^unknown$/i.test(name)) continue;
+            counts.set(name, (counts.get(name) || 0) + 1);
+        }
+        const q = String(filterQuery || "").trim().toLowerCase();
+        const sorted = [...counts.entries()]
+            .filter(([name]) => !q || name.toLowerCase().includes(q))
+            .sort((a, b) => b[1] - a[1]);
+
+        if (countEl) countEl.textContent = `${sorted.length.toLocaleString()} foundries`;
+        grid.innerHTML = "";
+        const frag = document.createDocumentFragment();
+        for (const [name, cnt] of sorted.slice(0, 160)) {
+            const card = document.createElement("button");
+            card.type = "button";
+            card.className = "af-foundry-card";
+            card.addEventListener("click", () => openFoundryPage(name));
+
+            const mono = document.createElement("div");
+            mono.className = "af-foundry-monogram";
+            const words = name.split(/\s+/).filter(Boolean);
+            mono.textContent = (words.length >= 2 ? words[0][0] + words[1][0] : name.slice(0, 2)).toUpperCase();
+
+            const meta = document.createElement("div");
+            meta.className = "af-foundry-meta";
+            const nEl = document.createElement("div");
+            nEl.className = "af-foundry-name";
+            nEl.textContent = name;
+            const cEl = document.createElement("div");
+            cEl.className = "af-foundry-count";
+            cEl.textContent = `${cnt} ${cnt === 1 ? "font family" : "font families"}`;
+            meta.appendChild(nEl);
+            meta.appendChild(cEl);
+
+            card.appendChild(mono);
+            card.appendChild(meta);
+            frag.appendChild(card);
+        }
+        grid.appendChild(frag);
+    }
+
+    const btnTabPacks = $("btn-tab-packs");
+    const btnTabFoundries = $("btn-tab-foundries");
+    if (btnTabPacks) btnTabPacks.addEventListener("click", () => switchPrimaryTab("packs"));
+    if (btnTabFoundries) btnTabFoundries.addEventListener("click", () => switchPrimaryTab("foundries"));
+
+    const afFoundriesSearch = $("af-foundries-search");
+    if (afFoundriesSearch) {
+        afFoundriesSearch.addEventListener("input", debounce(() => renderAfFoundriesPage(afFoundriesSearch.value), 120));
+    }
+
+    const afHeroSearchForm = $("af-hero-search-form");
+    const afHeroSearchInput = $("af-hero-search-input");
+    if (afHeroSearchForm && afHeroSearchInput) {
+        afHeroSearchForm.addEventListener("submit", (ev) => {
+            ev.preventDefault();
+            const q = afHeroSearchInput.value.trim();
+            state.searchQuery = q;
+            if (globalSearchEl) globalSearchEl.value = q;
+            if (btnClearSearch) btnClearSearch.classList.toggle("hidden", !q);
+            switchPrimaryTab("library");
+            renderMainViewport();
+        });
+    }
+    $("af-hero-visual-card")?.addEventListener("click", () => switchPrimaryTab("identifier"));
+    $("af-hero-browse-card")?.addEventListener("click", () => switchPrimaryTab("library"));
+
+    // Adobe Fonts Sticky Family Sub-Nav Tab smooth-scrolling
+    document.querySelectorAll("#af-family-subnav .af-subnav-tab").forEach((tabBtn) => {
+        tabBtn.addEventListener("click", () => {
+            document.querySelectorAll("#af-family-subnav .af-subnav-tab").forEach((b) => b.classList.remove("active"));
+            tabBtn.classList.add("active");
+            const sec = tabBtn.dataset.section;
+            const target =
+                sec === "about"
+                    ? ($("drawer-font-desc") && !$("drawer-font-desc").classList.contains("hidden")
+                        ? $("drawer-font-desc")
+                        : $("drawer-thumbs-wrap"))
+                    : sec === "glyphs"
+                      ? $("drawer-glyphs-section")
+                      : sec === "opentype"
+                        ? $("drawer-glyphs-features")
+                        : $("drawer-specimen-controls");
+            if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+        });
+    });
 
     if (btnTabDiscover) btnTabDiscover.addEventListener("click", () => switchPrimaryTab("discover"));
     if (btnTabLibrary) btnTabLibrary.addEventListener("click", () => switchPrimaryTab("library"));

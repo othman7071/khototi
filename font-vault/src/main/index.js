@@ -1393,6 +1393,9 @@ ipcMain.handle("vault:get-font-bio", async (_ev, familyId) => {
                 family: cf.family,
                 foundry: cf.foundry,
                 designer: cf.designer,
+                foundryUrl: cf.foundryUrl || "",
+                fontsInUseUrl: cf.fontsInUseUrl || "",
+                behanceUrl: cf.behanceUrl || "",
                 fontDescription: cf.fontDescription || "",
                 fontDescriptionSource: cf.foundrySource || "",
             };

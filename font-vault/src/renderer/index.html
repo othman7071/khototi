@@ -39,8 +39,10 @@
 
             <nav id="primary-tab-nav" class="primary-tab-nav" role="tablist" aria-label="Workspace Navigation">
                 <button id="btn-tab-discover" class="primary-tab-btn active" data-tab="discover" role="tab" aria-selected="true" type="button">Discover</button>
-                <button id="btn-tab-library" class="primary-tab-btn" data-tab="library" role="tab" aria-selected="false" type="button">Library</button>
-                <button id="btn-tab-identifier" class="primary-tab-btn" data-tab="identifier" role="tab" aria-selected="false" type="button">Font Identifier</button>
+                <button id="btn-tab-library" class="primary-tab-btn" data-tab="library" role="tab" aria-selected="false" type="button">Browse all</button>
+                <button id="btn-tab-packs" class="primary-tab-btn" data-tab="packs" role="tab" aria-selected="false" type="button">Font packs</button>
+                <button id="btn-tab-foundries" class="primary-tab-btn" data-tab="foundries" role="tab" aria-selected="false" type="button">Foundries</button>
+                <button id="btn-tab-identifier" class="primary-tab-btn" data-tab="identifier" role="tab" aria-selected="false" type="button">Recommendations</button>
             </nav>
 
             <div class="search-bar-wrap">
@@ -147,8 +149,31 @@
 
         <!-- Main Stage (Discover | Library | Font Identifier + Shared Detail Drawer) -->
         <div class="app-main-stage">
-            <!-- TAB 1 (Default): DISCOVER VIEW -->
+            <!-- TAB 1 (Default): DISCOVER VIEW (Adobe Fonts Bento Home + Horizontal Shelves) -->
             <section id="view-discover" class="discover-view">
+                <div class="af-bento-hero">
+                    <div class="af-hero-primary">
+                        <span class="af-hero-eyebrow">Every font you need, everywhere you need it</span>
+                        <h1 class="af-hero-headline">Find the perfect font</h1>
+                        <form id="af-hero-search-form" class="af-hero-search-pill">
+                            <input id="af-hero-search-input" type="text" placeholder="Describe or search a font, foundry, or script…" spellcheck="false" />
+                            <button id="af-hero-search-btn" class="af-hero-search-btn" type="submit">Search</button>
+                        </form>
+                    </div>
+                    <div class="af-hero-side">
+                        <button id="af-hero-visual-card" class="af-promo-card" type="button">
+                            <span class="af-promo-eyebrow">Visual Recommendations</span>
+                            <strong class="af-promo-title">Turn your images into typographic inspiration</strong>
+                            <span class="af-promo-cta">Identify a font →</span>
+                        </button>
+                        <button id="af-hero-browse-card" class="af-promo-card af-promo-card-muted" type="button">
+                            <span class="af-promo-eyebrow">Complete Catalog</span>
+                            <strong class="af-promo-title">Browse 70,000+ Arabic &amp; Latin typefaces</strong>
+                            <span class="af-promo-cta">Explore library →</span>
+                        </button>
+                    </div>
+                </div>
+
                 <div class="discover-toolbar">
                     <div class="discover-toolbar-left">
                         <div id="discover-script-pills" class="seg-pill-group" role="group" aria-label="Discover Script Filter">
@@ -178,6 +203,28 @@
 
                 <!-- Dedicated Horizontal Popular & Category Shelves -->
                 <div id="discover-shelves-container" class="discover-shelves-container"></div>
+            </section>
+
+            <!-- TAB 3: FONT PACKS PAGE (Adobe Fonts /collections layout) -->
+            <section id="view-packs" class="af-subpage hidden">
+                <div class="af-subpage-header">
+                    <h1 class="af-subpage-title">Font Packs</h1>
+                    <p class="af-subpage-sub">Curated editorial type pairings ready to activate in Adobe Creative Cloud.</p>
+                </div>
+                <div id="af-packs-grid" class="af-packs-grid"></div>
+            </section>
+
+            <!-- TAB 4: FOUNDRIES DIRECTORY (Adobe Fonts /foundries layout) -->
+            <section id="view-foundries" class="af-subpage hidden">
+                <div class="af-subpage-header">
+                    <h1 class="af-subpage-title">Foundries</h1>
+                    <p class="af-subpage-sub">Browse verified type foundries and independent designers across the catalog.</p>
+                </div>
+                <div class="af-foundries-toolbar">
+                    <input id="af-foundries-search" class="af-foundries-search" type="text" placeholder="Filter foundries…" spellcheck="false" />
+                    <span id="af-foundries-count" class="discover-meta-label"></span>
+                </div>
+                <div id="af-foundries-grid" class="af-foundries-grid"></div>
             </section>
 
             <!-- TAB 2: LIBRARY WORKSPACE -->
@@ -835,8 +882,19 @@
                             <button id="drawer-behance-link" class="drawer-ext-chip hidden" type="button" title="View showcase on Behance">Behance ↗</button>
                         </div>
                     </div>
-                    <button id="btn-close-drawer" class="icon-btn" title="Close">×</button>
+                    <button id="btn-close-drawer" class="af-back-btn" type="button" title="Back to browsing">
+                        <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 3L5 8l5 5"/></svg>
+                        <span>Back</span>
+                    </button>
                 </div>
+
+                <!-- Adobe Fonts Sticky Family Sub-Nav Tabs -->
+                <nav id="af-family-subnav" class="af-family-subnav" aria-label="Font Family Sections">
+                    <button class="af-subnav-tab active" data-section="fonts" type="button">Fonts</button>
+                    <button class="af-subnav-tab" data-section="about" type="button">About</button>
+                    <button class="af-subnav-tab" data-section="glyphs" type="button">Glyph map</button>
+                    <button class="af-subnav-tab" data-section="opentype" type="button">OpenType features</button>
+                </nav>
 
                 <div class="drawer-master-actions">
                     <button id="btn-drawer-activate-all" class="btn-primary flex-1">Activate Family</button>
