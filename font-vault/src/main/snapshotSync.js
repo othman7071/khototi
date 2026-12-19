@@ -246,13 +246,24 @@ function projectSnapshotFontForRenderer(f, dlRec = null, localMatch = null) {
     } else if (Array.isArray(f.weightManifest) && f.weightManifest.length > 0) {
         const fallbackPreview = f._previewUrl || "";
         const resolver = memoryCache?.resolvePreviewUrl;
-        faces = f.weightManifest.map((wm) => ({
-            ps: `${f.slug}-${wm.weight || 400}`,
-            style: wm.style || "Regular",
-            weightClass: Number(wm.weight || 400),
-            opticalWeight: Number(wm.weight || 400),
-            file_path: (wm.previewWoff2 && resolver ? resolver(wm.previewWoff2) : "") || fallbackPreview,
-        }));
+        faces = f.weightManifest.map((wm) => {
+            const ownPreview = wm.previewWoff2 && resolver ? resolver(wm.previewWoff2) : "";
+            return {
+                ps: `${f.slug}-${wm.weight || 400}`,
+                style: wm.style || "Regular",
+                weightClass: Number(wm.weight || 400),
+                opticalWeight: Number(wm.weight || 400),
+                file_path: ownPreview,
+                isPreviewReady: Boolean(ownPreview),
+            };
+        });
+        if (!faces.some((fc) => fc.file_path) && fallbackPreview) {
+            const reg = faces.find((fc) => /^(regular|normal|roman)$/i.test(fc.style || "")) || faces[0];
+            if (reg) {
+                reg.file_path = fallbackPreview;
+                reg.isPreviewReady = true;
+            }
+        }
     } else if (f._previewUrl) {
         faces = [
             {
@@ -321,7 +332,7 @@ function projectSnapshotFontForRenderer(f, dlRec = null, localMatch = null) {
         tags: Array.isArray(f.tags) ? f.tags : [],
         popularity: f.popularity || { score: 0, trendingScore: 0, badges: [] },
         thumbnails: thumbs,
-        previewWoff2Url: f._previewUrl || "",
+        previewWoff2Url: (dlRec?.faces?.length || localMatch?.faces?.length) ? "" : (f._previewUrl || ""),
         weightManifest: Array.isArray(f.weightManifest) ? f.weightManifest : [],
         mirrors: Array.isArray(f.mirrors) ? f.mirrors : [],
         faces,

@@ -46,7 +46,7 @@
         favorites: new Set(),
         currentFamily: null,
         spotlightIdx: 0,
-        registeredFonts: new Set(),
+        registeredFonts: new Map(),
         fontStyleNodes: new Map(),
         posterCacheById: new Map(),
     };
@@ -103,24 +103,49 @@
         if (!urlOrPath) return "";
         const safeKey = String(key || "font").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
         const alias = `AFFont_${safeKey}`;
-        if (state.registeredFonts.has(alias)) return alias;
-        state.registeredFonts.add(alias);
-
         const url = toFileUrl(urlOrPath);
-        const fmt = /\.woff2(\?.*)?$/i.test(url) ? ' format("woff2")' : "";
+        if (state.registeredFonts.get(alias) === url) return alias;
+        state.registeredFonts.set(alias, url);
+
+        const fmt = /\.woff2(\?.*)?$/i.test(url)
+            ? ' format("woff2")'
+            : /\.woff(\?.*)?$/i.test(url)
+              ? ' format("woff")'
+              : /\.ttf(\?.*)?$/i.test(url)
+                ? ' format("truetype")'
+                : /\.otf(\?.*)?$/i.test(url)
+                  ? ' format("opentype")'
+                  : "";
         const varCss = isVar ? " font-weight: 100 900; font-stretch: 50% 200%;" : "";
-        const node = document.createElement("style");
-        node.textContent = `@font-face { font-family: "${alias}"; src: url("${url}")${fmt};${varCss} font-display: swap; }`;
-        $("af-dynamic-fonts")?.appendChild(node);
-        state.fontStyleNodes.set(alias, node);
+        const cssRule = `@font-face { font-family: "${alias}"; src: url("${url}")${fmt};${varCss} font-display: swap; }`;
+        const existingNode = state.fontStyleNodes.get(alias);
+        if (existingNode) {
+            existingNode.textContent = cssRule;
+        } else {
+            const node = document.createElement("style");
+            node.textContent = cssRule;
+            $("af-dynamic-fonts")?.appendChild(node);
+            state.fontStyleNodes.set(alias, node);
+        }
         return alias;
     }
 
     function getPrimaryPreviewUrl(fam) {
         if (!fam) return "";
+        const isDownloaded = Boolean(fam.downloaded || fam.localVaultId || !fam.isSnapshotCatalog);
+        if (isDownloaded && Array.isArray(fam.faces) && fam.faces.length > 0) {
+            const varFace = fam.faces.find((f) => f.isVariable && f.file_path);
+            if (varFace) return varFace.file_path;
+            const regFace = fam.faces.find((f) => /regular|normal|roman/i.test(f.style || "") && f.file_path);
+            if (regFace) return regFace.file_path;
+            const anyFace = fam.faces.find((f) => f.file_path);
+            if (anyFace) return anyFace.file_path;
+        }
         if (fam.previewWoff2Url) return fam.previewWoff2Url;
         if (Array.isArray(fam.faces) && fam.faces.length > 0) {
-            const pref = fam.faces.find((f) => /regular|normal|roman/i.test(f.style || "")) || fam.faces[0];
+            const pref = fam.faces.find((f) => /regular|normal|roman/i.test(f.style || "") && (f.file_path || f.previewUrl))
+                || fam.faces.find((f) => f.file_path || f.previewUrl)
+                || fam.faces[0];
             return pref?.file_path || pref?.previewUrl || "";
         }
         return "";
@@ -1459,9 +1484,15 @@
                 });
                 dlBtn.disabled = false;
                 if (res?.ok) {
-                    fam.downloaded = true;
-                    fam.localVaultId = res.vaultFamilyId || fam.localVaultId;
-                    if (res.faces) fam.faces = res.faces;
+                    if (res.family && typeof res.family === "object") {
+                        Object.assign(fam, res.family);
+                    } else {
+                        fam.downloaded = true;
+                        fam.localVaultId = res.vaultFamily?.id || res.vaultFamilyId || fam.localVaultId;
+                        if (res.faces) fam.faces = res.faces;
+                    }
+                    fam.previewWoff2Url = "";
+                    if (res.activationMap) state.activationMap = res.activationMap;
                     toast(`Downloaded ${fam.family} — ready to activate`);
                     openFamilyPage(fam);
                 } else {
@@ -1499,9 +1530,12 @@
         // Interactive Type Tester + Variable/Weight Slider (smooth for Arabic & working for English)
         const preview = $("af-tester-preview");
         const faces = Array.isArray(fam.faces) && fam.faces.length > 0 ? fam.faces : [{ style: "Regular", weightClass: fam.weightMin || 400, file_path: getPrimaryPreviewUrl(fam) }];
-        const alias = ensureFontFace(getPrimaryPreviewUrl(fam), fam.canonicalId || fam.id, fam.isVariable);
+        const hasVariableFace = faces.some((fc) => fc.isVariable && fc.file_path);
+        const alias = ensureFontFace(getPrimaryPreviewUrl(fam), fam.canonicalId || fam.id, Boolean(fam.isVariable || hasVariableFace));
         preview.style.fontFamily = alias ? `"${alias}", sans-serif` : "";
         preview.style.fontSize = `${$("af-tester-size").value}px`;
+        preview.style.fontWeight = "";
+        preview.style.fontVariationSettings = "";
         preview.dir = fam.supports_arabic ? "rtl" : "ltr";
         preview.textContent = fam.supports_arabic ? "أبجد هوز · حروفي" : "Handgloves";
 
@@ -1513,7 +1547,7 @@
         const axisVals = {};
         // Only show Variable Axes sliders when the font actually supports variable properties;
         // if undownloaded, grey out & disable the slider because snapshot previews are static weights
-        if (fam.isVariable || fam.capabilities?.isVariable) {
+        if (fam.isVariable || fam.capabilities?.isVariable || hasVariableFace) {
             axesBox.classList.remove("hidden");
             axesBox.classList.toggle("is-disabled", !isDownloadedFamily);
             const wMin = Number(fam.weightMin || 100);
@@ -1532,8 +1566,24 @@
                 rafId = requestAnimationFrame(() => {
                     rafId = 0;
                     const w = axisVals.wght;
-                    preview.style.fontWeight = String(w);
-                    preview.style.fontVariationSettings = `"wght" ${w}`;
+                    if (hasVariableFace) {
+                        preview.style.fontFamily = alias ? `"${alias}", sans-serif` : "";
+                        preview.style.fontWeight = String(w);
+                        preview.style.fontVariationSettings = `"wght" ${w}`;
+                    } else {
+                        // Downloaded archive has static weight files: snap to nearest downloaded face
+                        const withFiles = faces.filter((fc) => fc.file_path && !/italic/i.test(fc.style || ""));
+                        const pool = withFiles.length ? withFiles : faces.filter((fc) => fc.file_path);
+                        if (pool.length) {
+                            const nearest = pool.reduce((best, cur) =>
+                                Math.abs((cur.weightClass || 400) - w) < Math.abs((best.weightClass || 400) - w) ? cur : best
+                            );
+                            const nAlias = ensureFontFace(nearest.file_path, `${fam.canonicalId || fam.id}_${nearest.style || "reg"}`, false);
+                            if (nAlias) preview.style.fontFamily = `"${nAlias}", sans-serif`;
+                        }
+                        preview.style.fontWeight = String(w);
+                        preview.style.fontVariationSettings = `"wght" ${w}`;
+                    }
                 });
             };
             axesHost.appendChild(row);
@@ -1556,19 +1606,23 @@
             axesBox.classList.remove("is-disabled");
         }
 
-        // Weights list: for undownloaded fonts, only the single primary preview weight is active on TOP;
-        // all other weights are blurred & locked below with "Download to preview"
+        // Weights list: for undownloaded fonts, keep all ready-to-preview weights (e.g. Light, Regular, Bold)
+        // unblurred on TOP; blur & lock all remaining weights below with "Download to preview"
         const wList = $("af-weights-list");
         wList.innerHTML = "";
         let activeFaces = faces;
         let lockedFaces = [];
         if (!isDownloadedFamily) {
-            const primaryFace =
-                faces.find((fc) => /^(regular|normal|roman)$/i.test(fc.style || "") && (fc.file_path || fc.previewUrl)) ||
-                faces.find((fc) => Boolean(fc?.file_path || fc?.previewUrl)) ||
-                faces[0];
-            activeFaces = primaryFace ? [primaryFace] : [];
-            lockedFaces = faces.filter((fc) => fc !== primaryFace);
+            activeFaces = faces.filter((fc) => fc && fc.isPreviewReady !== false && Boolean(fc.file_path || fc.previewUrl));
+            if (activeFaces.length === 0) {
+                const primaryFace =
+                    faces.find((fc) => /^(regular|normal|roman)$/i.test(fc.style || "") && (fc.file_path || fc.previewUrl)) ||
+                    faces.find((fc) => Boolean(fc?.file_path || fc?.previewUrl)) ||
+                    faces[0];
+                activeFaces = primaryFace ? [primaryFace] : [];
+            }
+            const activeSet = new Set(activeFaces);
+            lockedFaces = faces.filter((fc) => !activeSet.has(fc));
         }
 
         const renderWeightRow = (fc, locked) => {
