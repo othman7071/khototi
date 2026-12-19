@@ -36,8 +36,8 @@ const CACHE_VERSION = 4;
 const GOAL_COUNT = 5;
 const HIT_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const MISS_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-const MAX_CONCURRENT = 4;
-const MIN_GAP_MS = 80;
+const MAX_CONCURRENT = 6;
+const MIN_GAP_MS = 40;
 
 // Tier-1 Official Font Stores, Foundries & Type Presentation Galleries
 // (FontsInUse and Typewolf are EXCLUDED because they show photos/sites *using* fonts, not font posters)

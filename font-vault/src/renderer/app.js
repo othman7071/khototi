@@ -457,7 +457,10 @@
     const typeTesterListEl = $("type-tester-list");
     const posterGalleryEl = $("poster-gallery");
     const loadMoreWrap = $("load-more-wrap");
-    const btnLoadMore = $("btn-load-more");
+    const btnPagePrev = $("btn-page-prev");
+    const btnPageNext = $("btn-page-next");
+    const paginationPagesEl = $("pagination-pages");
+    const paginationSummaryEl = $("pagination-summary");
 
     const detailDrawer = $("detail-drawer");
     const btnCloseDrawer = $("btn-close-drawer");
@@ -633,7 +636,7 @@
         queued: new Set(),
         queue: [],
         inFlight: 0,
-        maxInFlight: 4,
+        maxInFlight: 6,
         observer: null,
     };
 
@@ -890,7 +893,8 @@
         } else {
             posterLazyState.queue.push(familyId);
             // Keep queue bounded so fast scrolling only prioritizes the latest visible items
-            if (posterLazyState.queue.length > 40) {
+            // Keep queue generous so more visible & nearby fonts load concurrently without waiting
+            if (posterLazyState.queue.length > 80) {
                 const dropped = posterLazyState.queue.shift();
                 if (dropped) posterLazyState.queued.delete(dropped);
             }
@@ -913,8 +917,8 @@
                 }
             },
             {
-                // Fetch visible cards plus a smooth 420px buffer outside the viewport
-                rootMargin: "420px 420px",
+                // Pre-fetch visible cards plus a generous 900px buffer outside the viewport
+                rootMargin: "900px 900px",
                 threshold: 0.01,
             }
         );
@@ -1092,7 +1096,16 @@
     }
 
     function isIconOrSymbolFont(fam) {
-        return Boolean(fam && (fam.isIconFont || fam.script === "SYM"));
+        if (!fam) return false;
+        if (fam.isIconFont || fam.script === "SYM") return true;
+        const cats = fam.styleTokens instanceof Set
+            ? fam.styleTokens
+            : new Set((fam.categories || fam.styles || []).map((c) => String(c).toLowerCase()));
+        if (cats.has("icon") || cats.has("icons") || cats.has("dingbat") || cats.has("dingbats") || cats.has("symbol") || cats.has("symbols") || cats.has("ornament") || cats.has("ornaments")) {
+            return true;
+        }
+        const name = String(fam.family || "").toLowerCase();
+        return /\b(icons?|dingbats?|ornaments?|symbols?|emojis?|glyphicons?|webdings|wingdings|font\s*awesome|material\s*icons|feather\s*icons|lucide|ionicons|bootstrap\s*icons|phosphor)\b/i.test(name);
     }
 
     function getSampleForFont(fam, userText) {
@@ -1957,13 +1970,7 @@
     }
 
     function updateLoadMoreBanner() {
-        const remaining = state.currentFilteredList.length - state.renderedCount;
-        if (remaining > 0) {
-            loadMoreWrap.classList.remove("hidden");
-            btnLoadMore.textContent = `Load More Fonts (${remaining} remaining)`;
-        } else {
-            loadMoreWrap.classList.add("hidden");
-        }
+        // Pagination bar handles page controls directly
     }
 
     function renderMainViewport() {
@@ -2013,50 +2020,136 @@
             return;
         }
 
-        renderNextBatch();
-    }
-
-    function renderNextBatch() {
-        const list = state.currentFilteredList;
-        if (!list || state.renderedCount >= list.length) {
-            updateLoadMoreBanner();
-            return;
+        const filterSig = JSON.stringify([
+            state.scope,
+            state.scriptFilter,
+            state.searchQuery,
+            state.sortBy,
+            state.activePackId || "",
+            state.activeCollectionId || "",
+            state.capVariable,
+            state.capItalic,
+            state.capTashkeel,
+            state.capIndic,
+            state.hideSystemDefaultFonts,
+            [...state.styleFilters],
+            state.viewMode,
+        ]);
+        if (state._lastFilterSig !== filterSig) {
+            state._lastFilterSig = filterSig;
+            state.currentPage = 1;
         }
-        const slice = list.slice(state.renderedCount, state.renderedCount + PAGE_SIZE);
-        state.renderedCount += slice.length;
+        if (state.currentPage === undefined) state.currentPage = 1;
+        const totalItems = state.currentFilteredList ? state.currentFilteredList.length : 0;
+        const totalPages = Math.max(1, Math.ceil(totalItems / PAGE_SIZE));
+        if (state.currentPage > totalPages) state.currentPage = totalPages;
+        if (state.currentPage < 1) state.currentPage = 1;
 
-        const frag = document.createDocumentFragment();
-        if (state.viewMode === "grid") {
-            for (const fam of slice) frag.appendChild(buildGridCardElement(fam));
-            specimenGridEl.appendChild(frag);
-        } else if (state.viewMode === "tester") {
-            for (const fam of slice) frag.appendChild(buildTesterRowElement(fam));
-            typeTesterListEl.appendChild(frag);
-        } else {
-            for (const fam of slice) frag.appendChild(buildGalleryCardElement(fam));
-            posterGalleryEl.appendChild(frag);
-        }
-        updateLoadMoreBanner();
-        const unhydratedIds = slice
-            .filter((f) => f?.isExperimentalSource && !f.expHydrated && !state.expHydrationAttempted.has(f.id))
-            .slice(0, 9)
-            .map((f) => f.id);
-        if (unhydratedIds.length > 0) {
-            scheduleExpLazyHydration(unhydratedIds);
-        }
-    }
-
-    btnLoadMore.addEventListener("click", renderNextBatch);
-    vaultViewport.addEventListener(
-        "scroll",
-        () => {
-            if (state.renderedCount >= state.currentFilteredList.length) return;
-            if (vaultViewport.scrollTop + vaultViewport.clientHeight >= vaultViewport.scrollHeight - 450) {
-                renderNextBatch();
+        function buildPageTokenList(cur, total) {
+            if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+            const pages = new Set([1, total, cur, cur - 1, cur + 1]);
+            if (cur <= 3) { pages.add(2); pages.add(3); pages.add(4); }
+            if (cur >= total - 2) { pages.add(total - 1); pages.add(total - 2); pages.add(total - 3); }
+            const sorted = [...pages].filter((p) => p >= 1 && p <= total).sort((a, b) => a - b);
+            const out = [];
+            for (let i = 0; i < sorted.length; i++) {
+                if (i > 0 && sorted[i] - sorted[i - 1] > 1) out.push("...");
+                out.push(sorted[i]);
             }
-        },
-        { passive: true }
-    );
+            return out;
+        }
+
+        function updatePaginationControls() {
+            const total = state.currentFilteredList ? state.currentFilteredList.length : 0;
+            const tPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+            if (total <= PAGE_SIZE) {
+                loadMoreWrap.classList.add("hidden");
+                return;
+            }
+            loadMoreWrap.classList.remove("hidden");
+            const cur = state.currentPage;
+            if (btnPagePrev) btnPagePrev.disabled = cur <= 1;
+            if (btnPageNext) btnPageNext.disabled = cur >= tPages;
+            if (paginationPagesEl) {
+                paginationPagesEl.innerHTML = "";
+                for (const tok of buildPageTokenList(cur, tPages)) {
+                    if (tok === "...") {
+                        const sp = document.createElement("span");
+                        sp.className = "page-ellipsis";
+                        sp.textContent = "…";
+                        paginationPagesEl.appendChild(sp);
+                    } else {
+                        const btn = document.createElement("button");
+                        btn.type = "button";
+                        btn.className = "page-num-btn" + (tok === cur ? " active" : "");
+                        btn.textContent = String(tok);
+                        btn.addEventListener("click", () => goToPage(tok));
+                        paginationPagesEl.appendChild(btn);
+                    }
+                }
+            }
+            if (paginationSummaryEl) {
+                const startIdx = (cur - 1) * PAGE_SIZE + 1;
+                const endIdx = Math.min(total, cur * PAGE_SIZE);
+                paginationSummaryEl.textContent = `${startIdx.toLocaleString()}–${endIdx.toLocaleString()} of ${total.toLocaleString()}`;
+            }
+        }
+
+        function renderCurrentPageSlice() {
+            const list = state.currentFilteredList || [];
+            const cur = state.currentPage || 1;
+            const start = (cur - 1) * PAGE_SIZE;
+            const slice = list.slice(start, start + PAGE_SIZE);
+            state.renderedCount = slice.length;
+
+            specimenGridEl.innerHTML = "";
+            typeTesterListEl.innerHTML = "";
+            posterGalleryEl.innerHTML = "";
+
+            const frag = document.createDocumentFragment();
+            if (state.viewMode === "grid") {
+                for (const fam of slice) frag.appendChild(buildGridCardElement(fam));
+                specimenGridEl.appendChild(frag);
+            } else if (state.viewMode === "tester") {
+                for (const fam of slice) frag.appendChild(buildTesterRowElement(fam));
+                typeTesterListEl.appendChild(frag);
+            } else {
+                for (const fam of slice) frag.appendChild(buildGalleryCardElement(fam));
+                posterGalleryEl.appendChild(frag);
+            }
+            updatePaginationControls();
+            const unhydratedIds = slice
+                .filter((f) => f?.isExperimentalSource && !f.expHydrated && !state.expHydrationAttempted.has(f.id))
+                .slice(0, 9)
+                .map((f) => f.id);
+            if (unhydratedIds.length > 0) {
+                scheduleExpLazyHydration(unhydratedIds);
+            }
+        }
+
+        function goToPage(pageNum) {
+            const total = state.currentFilteredList ? state.currentFilteredList.length : 0;
+            const tPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+            const next = Math.max(1, Math.min(tPages, Number(pageNum) || 1));
+            if (next === state.currentPage && state.renderedCount > 0) return;
+            state.currentPage = next;
+            renderCurrentPageSlice();
+            vaultViewport.scrollTo({ top: 0, behavior: "instant" });
+        }
+
+        // Bind pagination controls once on initial run
+        if (!state._paginationBound) {
+            state._paginationBound = true;
+            if (btnPagePrev) btnPagePrev.addEventListener("click", () => goToPage((state.currentPage || 1) - 1));
+            if (btnPageNext) btnPageNext.addEventListener("click", () => goToPage((state.currentPage || 1) + 1));
+        }
+
+        renderCurrentPageSlice();
+    }
+
+    function updateLoadMoreBanner() {
+        // Pagination bar handles page controls directly
+    }
 
     function buildGridCardElement(fam) {
         const { face: primary, styleBadge } = getDisplayFace(fam);
@@ -3285,7 +3378,32 @@
             drawerWeightsList.appendChild(item);
         }
 
-        renderDrawerVariableAxes(fam.variableAxes || [], fam.variableInstances || []);
+        let initialAxes = Array.isArray(fam.variableAxes) ? fam.variableAxes : [];
+        if (initialAxes.length === 0 && (fam.isVariable || fam.capabilities?.isVariable)) {
+            const wMin = Number(fam.weightMin || 100);
+            const wMax = Number(fam.weightMax || 900);
+            if (wMax > wMin) {
+                initialAxes = [{
+                    tag: "wght",
+                    name: "Weight",
+                    minValue: wMin,
+                    maxValue: wMax,
+                    defaultValue: Math.max(wMin, Math.min(wMax, 400)),
+                }];
+            }
+            const wdMin = Number(fam.widthMin || 0);
+            const wdMax = Number(fam.widthMax || 0);
+            if (wdMax > wdMin && wdMax >= 50) {
+                initialAxes.push({
+                    tag: "wdth",
+                    name: "Width",
+                    minValue: wdMin,
+                    maxValue: wdMax,
+                    defaultValue: Math.max(wdMin, Math.min(wdMax, 100)),
+                });
+            }
+        }
+        renderDrawerVariableAxes(initialAxes, fam.variableInstances || []);
 
         // OpenType Feature Glyphs & Character Glyph Map (with weight/style tabs)
         const faces = fam.faces || [];

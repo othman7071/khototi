@@ -459,7 +459,52 @@ select:focus-visible {
 .load-more-wrap {
     display: flex;
     justify-content: center;
-    padding: 24px 0 12px;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 24px 0 18px;
+}
+.pagination-pages {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+.page-nav-btn,
+.page-num-btn {
+    min-width: 34px;
+    height: 32px;
+    padding: 0 10px;
+    font-size: 12px;
+    font-weight: 500;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg-surface);
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+}
+.page-nav-btn:hover:not(:disabled),
+.page-num-btn:hover:not(.active) {
+    background: var(--bg-hover);
+}
+.page-nav-btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+.page-num-btn.active {
+    background: var(--text-primary);
+    color: var(--bg-surface);
+    border-color: var(--text-primary);
+}
+.page-ellipsis {
+    padding: 0 4px;
+    font-size: 12px;
+    color: var(--text-muted);
+}
+.pagination-summary {
+    margin-left: 8px;
+    font-size: 12px;
+    color: var(--text-muted);
 }
 .status-dot {
     width: 7px;

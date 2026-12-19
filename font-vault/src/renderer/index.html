@@ -214,13 +214,13 @@
                             <span>Recently Added</span>
                             <span id="count-recent" class="nav-count">0</span>
                         </button>
-                        <button class="nav-filter" data-scope="icons" title="View Icon, Symbol, Dingbat, and Ornament fonts separately">
-                            <span>Icon Fonts</span>
-                            <span id="count-icons" class="nav-count">0</span>
-                        </button>
                         <button id="btn-scope-web-catalog" class="nav-filter" data-scope="web_catalog" title="Browse full cloud-hosted Web Catalog indexed for R2">
                             <span>Web Catalog</span>
                             <span id="count-web-catalog" class="nav-count">0</span>
+                        </button>
+                        <button id="btn-scope-icons" class="nav-filter" data-scope="icons" title="Hide regular fonts and show only Icon, Symbol, Dingbat, and Ornament fonts">
+                            <span>Show Icon Fonts Only</span>
+                            <span id="count-icons" class="nav-count">0</span>
                         </button>
                     </div>
 
@@ -704,8 +704,11 @@
                     <div id="specimen-grid" class="specimen-grid"></div>
                     <div id="type-tester-list" class="type-tester-list hidden"></div>
                     <div id="poster-gallery" class="poster-gallery hidden"></div>
-                    <div id="load-more-wrap" class="load-more-wrap hidden">
-                        <button id="btn-load-more" class="btn-outline">Load More Fonts</button>
+                    <div id="load-more-wrap" class="load-more-wrap pagination-bar hidden">
+                        <button id="btn-page-prev" type="button" class="btn-outline page-nav-btn">‹ Prev</button>
+                        <div id="pagination-pages" class="pagination-pages"></div>
+                        <button id="btn-page-next" type="button" class="btn-outline page-nav-btn">Next ›</button>
+                        <span id="pagination-summary" class="pagination-summary"></span>
                     </div>
                 </div>
             </main>
