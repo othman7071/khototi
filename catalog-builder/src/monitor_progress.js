@@ -240,11 +240,21 @@ async function snapshotOnce(prevSample, renderOpts = {}) {
     const rwFailTotal = workers.reduce((s, w) => s + (w.ok ? (w.dlFail || 0) : 0), 0);
     const rwMBTotal = workers.reduce((s, w) => s + (w.ok ? (w.dlMB || 0) : 0), 0);
     const pctRw = rwJobsTotal ? (rwCursorTotal / rwJobsTotal) * 100 : 0;
-    const isChunkMode = Boolean(heavyChunkLive && heavyChunkLive.active && rwRunning === 0 && rwRemTotal === 0 && rwBuffered === 0);
+    const isLinearMode = Boolean(heavyChunkLive && heavyChunkLive.active && heavyChunkLive.mode === "linear");
+    const isChunkMode = Boolean(heavyChunkLive && heavyChunkLive.active && !isLinearMode && rwRunning === 0 && rwRemTotal === 0 && rwBuffered === 0);
     const chunkDone = isChunkMode ? (heavyChunkLive.ok || 0) + (heavyChunkLive.fail || 0) : 0;
     const chunkPct = isChunkMode && heavyChunkLive.totalJobs ? (chunkDone / heavyChunkLive.totalJobs) * 100 : 0;
-    const chunkMbps = isChunkMode && heavyChunkLive.elapsedSec > 5 ? (heavyChunkLive.doneMB / heavyChunkLive.elapsedSec).toFixed(2) : "...";
-    const rwLines = isChunkMode
+    const active0 = heavyChunkLive?.activeFiles?.[0];
+    const chunkMbps = active0?.mbPerSec !== undefined ? Number(active0.mbPerSec).toFixed(2) : (isChunkMode && heavyChunkLive.elapsedSec > 5 ? (heavyChunkLive.doneMB / heavyChunkLive.elapsedSec).toFixed(2) : "...");
+    const rwLines = isLinearMode
+        ? [
+              `KHOTOTI V8 — RAILWAY SWARM (SHUT DOWN — $0 BILLING)  [${new Date().toLocaleTimeString()}]`,
+              `============================================================================`,
+              `Status         : ALL 4 Railway workers deleted (FontsHub + 292 heavy packs finished)`,
+              `Saved on Disk  : E:\\ vk=${vkDiskFiles.toLocaleString()} fh=${fhDiskFiles.toLocaleString()} df=${dfDiskFiles.toLocaleString()} | C:\\ ${woff2Files.toLocaleString()} .woff2`,
+              `Final Transfer : Linear resumable 5s-rolling stream running in LOCAL_HEAVY_PROGRESS.txt`,
+          ]
+        : isChunkMode
         ? [
               `KHOTOTI V8 — RAILWAY SWARM PROGRESS (HEAVY >25MB CHUNKS)  [${new Date().toLocaleTimeString()}]`,
               `============================================================================`,
