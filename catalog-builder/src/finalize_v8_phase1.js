@@ -33,16 +33,22 @@ function runStep(cmd) {
 }
 
 function main() {
-    console.log("[finalize] Step 1/4: Merging _shards into builder_state.json...");
+    console.log("[finalize] Step 1/6: Merging _shards into builder_state.json...");
     mergeShards();
 
-    console.log("[finalize] Step 2/4: Extracting deep OpenType filter metrics & recovering RAR5/long-slug .woff2 previews...");
+    console.log("[finalize] Step 2/6: Running final foundry_enrich_watcher sweep on latest downloaded packs...");
+    runStep("node src/foundry_enrich_watcher.js --workers 4");
+
+    console.log("[finalize] Step 3/6: Refreshing full 70k canonical catalog (incl. Google/Fontshare/Fontsource)...");
+    runStep("node src/cli.js --skip-thumbs --include-vault");
+
+    console.log("[finalize] Step 4/6: Extracting deep OpenType filter metrics & recovering RAR5/FontsHub .woff2 previews...");
     runStep("node src/post_process_filters.js --workers=6");
 
-    console.log("[finalize] Step 3/4: Rebuilding final gzipped R2 snapshots & manifest.json...");
-    runStep("node src/cli.js --skip-open --skip-thumbs --include-vault");
+    console.log("[finalize] Step 5/6: Writing final enriched gzipped R2 snapshots, foundry_db & manifest.json...");
+    runStep("node src/cli.js --skip-thumbs --include-vault");
 
-    console.log("[finalize] Step 4/4: Running strict SHA-256 & schema integrity verification...");
+    console.log("[finalize] Step 6/6: Running strict SHA-256 & schema integrity verification...");
     runStep("node src/verify_snapshots.js");
 }
 
