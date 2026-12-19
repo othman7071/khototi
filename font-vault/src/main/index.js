@@ -290,9 +290,21 @@ function createWindow(forceShow = null) {
                             const discoverPacksCount = document.querySelectorAll(".pack-card").length;
                             const discoverShelvesCount = document.querySelectorAll("#discover-shelves-container .discover-section").length;
                             const discoverCardsCount = document.querySelectorAll(".discover-font-card").length;
+                            const discoverThumbImgs = document.querySelectorAll(".discover-font-card .dfc-thumb").length;
+                            const discoverMultiCarouselBtns = document.querySelectorAll(".discover-font-card .carousel-btn").length;
+                            const firstDfc = document.querySelector(".discover-font-card");
+                            const firstDfcStage = firstDfc?.querySelector(".dfc-stage");
+                            const discoverCardRect = firstDfc && firstDfcStage ? { w: Math.round(firstDfc.getBoundingClientRect().width), stageH: Math.round(firstDfcStage.getBoundingClientRect().height) } : null;
                             document.querySelector('#discover-script-pills .seg-pill[data-dscript="arabic"]')?.click();
                             const discoverArabicShelvesCount = document.querySelectorAll("#discover-shelves-container .discover-section").length;
                             document.querySelector('#discover-script-pills .seg-pill[data-dscript="ALL"]')?.click();
+                            // Test clicking first Curated Pack opens full matched fonts in Library
+                            document.querySelector(".pack-card")?.click();
+                            await new Promise((r) => setTimeout(r, 80));
+                            const packVisibleLbl = document.getElementById("visible-count-label")?.textContent || "";
+                            const packMatchCount = Number((packVisibleLbl).match(/[0-9]+/)?.[0] || "0");
+                            const packActiveChip = document.getElementById("active-filter-chips")?.textContent || "";
+                            document.getElementById("btn-sidebar-reset")?.click();
 
                             // Switch to Library Tab for full Library & Facet tests
                             document.getElementById("btn-tab-library").click();
@@ -474,17 +486,10 @@ function createWindow(forceShow = null) {
                             const removePhraseBtnExists = Boolean(document.getElementById("btn-remove-phrase"));
                             const drawerRemovePhraseBtnExists = Boolean(document.getElementById("btn-drawer-remove-phrase"));
                             const removeBtnHiddenOnDefault = document.getElementById("btn-remove-phrase")?.classList.contains("hidden");
-                            const expDlFondFontExists = Boolean(document.getElementById("btn-exp-dl-fondfont"));
-                            const expDlFontsHubExists = Boolean(document.getElementById("btn-exp-dl-fontshub"));
-                            const expAccTitleEl = document.querySelector("#exp-acc-summary .mf-acc-title");
-                            if (expAccTitleEl) expAccTitleEl.click();
-                            const webCatalogBothBtnActive = document.getElementById("btn-scope-exp-web")?.classList.contains("active");
-                            const webCatalogBothChecked = Boolean(document.getElementById("chk-exp-fondfont")?.checked && document.getElementById("chk-exp-fontshub")?.checked);
-                            const webCatalogCombinedText = document.getElementById("visible-count-label")?.textContent || "";
-                            const chkFhExp = document.getElementById("chk-exp-fontshub");
-                            if (chkFhExp) chkFhExp.click();
-                            const webCatalogSingleText = document.getElementById("visible-count-label")?.textContent || "";
-                            if (chkFhExp) chkFhExp.click();
+                            const websiteLinksRemoved = !document.getElementById("chk-exp-fondfont") && !document.getElementById("chk-exp-fontshub") && !document.getElementById("btn-exp-dl-fondfont");
+                            document.getElementById("btn-scope-web-catalog")?.click();
+                            const webCatalogBtnActive = document.getElementById("btn-scope-web-catalog")?.classList.contains("active");
+                            const webCatalogText = document.getElementById("visible-count-label")?.textContent || "";
                             document.getElementById("btn-sidebar-reset")?.click();
 
                             const startedLight = document.body.classList.contains("light-theme");
@@ -622,23 +627,26 @@ function createWindow(forceShow = null) {
                                 removePhraseBtnExists,
                                 drawerRemovePhraseBtnExists,
                                 removeBtnHiddenOnDefault,
-                                expDlFondFontExists,
-                                expDlFontsHubExists,
-                                webCatalogBothBtnActive,
-                                webCatalogBothChecked,
-                                webCatalogCombinedText,
-                                webCatalogSingleText,
+                                websiteLinksRemoved,
+                                webCatalogBtnActive,
+                                webCatalogText,
                                 uncheckedCbBg,
                                 checkedCbBg,
                                 varAxesVisible,
                                 varSliderCount,
-                                // Khototi v8.0 Phase 2 Checks
+                                // Khototi v8.0 Phase 2 & 3 Checks
                                 v8Err,
                                 v8HasBridge,
                                 defaultTabIsDiscover,
                                 discoverPacksCount,
                                 discoverShelvesCount,
                                 discoverCardsCount,
+                                discoverThumbImgs,
+                                discoverMultiCarouselBtns,
+                                discoverCardRect,
+                                packMatchCount,
+                                packVisibleLbl,
+                                packActiveChip,
                                 discoverArabicShelvesCount,
                                 v8AllCount: Number(document.getElementById("count-all")?.textContent || "0"),
                                 v8QuickTagsCount: document.querySelectorAll(".quick-tag-pill").length,
@@ -680,9 +688,31 @@ function createWindow(forceShow = null) {
                                         const detMont = await window.fontVault.v8GetFontDetails("montserrat");
                                         const enImg = await renderFontImg(detMont.family.previewWoff2Url, "BRAND STUDIO 1984", false);
                                         const enRes = await window.__identTestIdentifyDataUrl(enImg, "EN");
+                                        // Test actual FileReader decoding on an image File object
+                                        const pngBlob = await new Promise((resolve) => {
+                                            const cv = document.createElement("canvas");
+                                            cv.width = 120; cv.height = 40;
+                                            const c2 = cv.getContext("2d");
+                                            c2.fillStyle = "#fff"; c2.fillRect(0, 0, 120, 40);
+                                            c2.fillStyle = "#000"; c2.fillRect(10, 10, 100, 20);
+                                            cv.toBlob(resolve, "image/png");
+                                        });
+                                        const fakeFile = new File([pngBlob], "sample_crop.png", { type: "image/png" });
+                                        const fileDecodeOk = await new Promise((resolve) => {
+                                            const rd = new FileReader();
+                                            rd.onload = () => {
+                                                const im = new Image();
+                                                im.onload = () => resolve(im.width > 10 && im.height > 10);
+                                                im.onerror = () => resolve(false);
+                                                im.src = rd.result;
+                                            };
+                                            rd.onerror = () => resolve(false);
+                                            rd.readAsDataURL(fakeFile);
+                                        });
                                         return {
                                             hasCnnBridge: typeof window.fontVault.v8GetCnnWeights === "function" && typeof window.fontVault.v8MatchFontEmbedding === "function",
                                             weightManifestFixedCount: (detMont.family.faces || []).filter((x) => Boolean(x.file_path)).length,
+                                            fileDecodeOk,
                                             arQuery: arRes,
                                             enQuery: enRes,
                                         };

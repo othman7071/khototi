@@ -235,10 +235,18 @@ function projectSnapshotFontForRenderer(f, dlRec = null, localMatch = null) {
     const contrastNum = Number(f.contrast || 0);
     const widthNum = Number(f.widthMin || 2);
     const thumbs = [];
+    const seenThumbSet = new Set();
+    const pushThumb = (u) => {
+        if (!u || seenThumbSet.has(u)) return;
+        seenThumbSet.add(u);
+        thumbs.push(u);
+    };
     if (dlRec?.thumbnails?.length) {
-        thumbs.push(...dlRec.thumbnails);
-    } else if (f._thumbUrl) {
-        thumbs.push(f._thumbUrl);
+        for (const t of dlRec.thumbnails) pushThumb(t);
+    }
+    if (f._thumbUrl) pushThumb(f._thumbUrl);
+    if (Array.isArray(f.posterUrls)) {
+        for (const u of f.posterUrls) pushThumb(u);
     }
 
     let faces = null;
@@ -421,7 +429,7 @@ function getSlimCatalogIndexJson(forceRebuild = false) {
         }
 
         const hasDirect = Array.isArray(f.mirrors) && f.mirrors.some((m) => m.downloadType === "direct_archive" && m.url);
-        rows.push({
+        const rowObj = {
             c: f.canonicalId,
             f: f.family,
             s: f.slug,
@@ -454,7 +462,11 @@ function getSlimCatalogIndexJson(forceRebuild = false) {
             dm: hasDirect ? 1 : 0,
             mc: Array.isArray(f.mirrors) ? f.mirrors.length : 0,
             dl: dlRec?.faces?.length ? 1 : 0,
-        });
+        };
+        if (Array.isArray(f.posterUrls) && f.posterUrls.length > 0) {
+            rowObj.pu = f.posterUrls;
+        }
+        rows.push(rowObj);
     }
 
     const payload = {

@@ -101,6 +101,7 @@
         v8Foundries: [],
         v8Families: [],
         v8ByCanonicalId: new Map(),
+        v8ByNormName: new Map(),
         unifiedPool: [],
         xHeightMin: 1,
         xHeightMax: 3,
@@ -326,6 +327,7 @@
     const sidebarTagsList = $("sidebar-tags-list");
     const btnShowAllTags = $("btn-show-all-tags");
     const countVaultEl = $("count-vault");
+    const countWebCatalogEl = $("count-web-catalog");
     const drawerVerifiedBadge = $("drawer-verified-badge");
     const drawerFiuLink = $("drawer-fiu-link");
     const drawerBehanceLink = $("drawer-behance-link");
@@ -973,6 +975,10 @@
             .toLowerCase();
     }
 
+    function normalizeFamilyMatchKey(name) {
+        return String(name || "").trim().toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, "");
+    }
+
     function rebuildUnifiedPool() {
         const merged = [];
         const seenCid = new Set();
@@ -980,6 +986,13 @@
         const langMap = new Map();
         const foundryMap = new Map();
         const tagMap = new Map();
+
+        if (!state.v8ByNormName) state.v8ByNormName = new Map();
+        for (const vf of state.v8Families || []) {
+            if (!vf) continue;
+            const k = normalizeFamilyMatchKey(vf.family);
+            if (k && !state.v8ByNormName.has(k)) state.v8ByNormName.set(k, vf);
+        }
 
         const recordMeta = (fam) => {
             if (!fam || isIconOrSymbolFont(fam)) return;
@@ -991,12 +1004,17 @@
 
         for (const lf of state.families || []) {
             const cid = lf.canonicalId || "";
-            const norm = String(lf.family || "").trim().toLowerCase();
-            const v8Match = (cid && state.v8ByCanonicalId.get(cid)) || null;
+            const norm = normalizeFamilyMatchKey(lf.family);
+            const v8Match = (cid && state.v8ByCanonicalId.get(cid)) || (norm && state.v8ByNormName.get(norm)) || null;
+            const mergedThumbs = Array.from(new Set([...(lf.thumbnails || []), ...(v8Match?.thumbnails || [])].filter(Boolean)));
             const enriched = v8Match
                 ? {
                       ...v8Match,
                       ...lf,
+                      canonicalId: lf.canonicalId || v8Match.canonicalId,
+                      slug: lf.slug || v8Match.slug,
+                      isSnapshotCatalog: true,
+                      thumbnails: mergedThumbs,
                       mirrors: lf.mirrors || v8Match.mirrors,
                       popularity: lf.popularity || v8Match.popularity,
                       fontsInUseCount: lf.fontsInUseCount ?? v8Match.fontsInUseCount ?? 0,
@@ -1014,7 +1032,7 @@
                   }
                 : lf;
             if (!enriched._searchStr) enriched._searchStr = buildSearchStr(enriched);
-            if (cid) seenCid.add(cid);
+            if (enriched.canonicalId) seenCid.add(enriched.canonicalId);
             if (norm) seenName.add(norm);
             merged.push(enriched);
             recordMeta(enriched);
@@ -1022,7 +1040,7 @@
 
         for (const vf of state.v8Families || []) {
             const cid = vf.canonicalId || "";
-            const norm = String(vf.family || "").trim().toLowerCase();
+            const norm = normalizeFamilyMatchKey(vf.family);
             if ((cid && seenCid.has(cid)) || (norm && seenName.has(norm))) continue;
             if (!vf._searchStr) vf._searchStr = buildSearchStr(vf);
             merged.push(vf);
@@ -1042,11 +1060,13 @@
         const includesFontsHub = isExpWeb && activeExpSources.has("fontshub");
         const basePool = isExpWeb
             ? (state.expFamilies || []).filter((f) => activeExpSources.has(f.source))
-            : state.scope === "vault"
-              ? state.families
-              : state.unifiedPool.length > 0
-                ? state.unifiedPool
-                : state.families;
+            : state.scope === "web_catalog"
+              ? (state.v8Families || [])
+              : state.scope === "vault"
+                ? state.families
+                : state.unifiedPool.length > 0
+                  ? state.unifiedPool
+                  : state.families;
 
         let packIdSet = null;
         if (state.activePackId) {
@@ -1474,6 +1494,8 @@
                         : hasFf
                           ? "Web Catalog: FondFont.com"
                           : "Web Catalog: FontsHub.pro";
+            } else if (state.scope === "web_catalog") {
+                scopeLabel = "Web Catalog (R2)";
             } else if (state.scope === "vault") {
                 scopeLabel = "My Local Vault";
             } else if (state.scope === "icons") {
@@ -1580,6 +1602,7 @@
             : visiblePool.length;
         countAllEl.textContent = String(catalogPoolLen);
         if (countVaultEl) countVaultEl.textContent = String(visiblePool.length);
+        if (countWebCatalogEl) countWebCatalogEl.textContent = String((state.v8Families || []).length);
         countActivatedEl.textContent = String(visiblePool.filter(isFamilyActivated).length);
         countSystemEl.textContent = String(visiblePool.filter((f) => Boolean(f.isSystemInstalled)).length);
         countRecentEl.textContent = String(visiblePool.filter((f) => f.source !== "local" || f.messageId).length);
@@ -4602,6 +4625,15 @@
         const fileObjs = Array.from(ev.dataTransfer?.files || []);
         if (fileObjs.length === 0) return;
 
+        // If Font Identifier tab is active and any image File/Blob is dropped, decode immediately even without a disk path
+        if (state.activeTab === "identifier") {
+            const imgFile = fileObjs.find((f) => (f.type && f.type.startsWith("image/")) || /\.(jpg|jpeg|png|webp|bmp|gif|avif|svg)$/i.test(f.name || ""));
+            if (imgFile) {
+                loadIdentifierImageFile(imgFile);
+                return;
+            }
+        }
+
         const paths = fileObjs
             .map((f) => (window.fontVault.getPathForFile ? window.fontVault.getPathForFile(f) : f.path || ""))
             .filter(Boolean);
@@ -5890,6 +5922,7 @@
         const activated = isFamilyActivated(fam);
         const thumbs = getFamilyThumbnails(fam);
         const isAr = fam.supports_arabic || fam.script === "AR" || fam.script === "AR/EN";
+        const sampleTxt = isAr ? "أبجد هوز · حروفي" : "Aa Bb Gg Rr";
 
         const card = document.createElement("div");
         card.className = "discover-font-card";
@@ -5897,18 +5930,19 @@
         card.addEventListener("click", () => openDetailDrawer(fam.id));
 
         const stage = document.createElement("div");
-        stage.className = "dfc-stage";
+        stage.className = "dfc-stage" + (thumbs.length > 0 ? " show-live-hover" : "");
 
         const renderSpecFallback = () => {
             const spec = document.createElement("div");
             spec.className = "dfc-specimen";
             spec.style.fontFamily = `"${alias}", sans-serif`;
             spec.dir = isAr ? "rtl" : "ltr";
-            spec.textContent = isAr ? "أبجد هوز · حروفي" : "Aa Bb Gg Rr";
+            spec.textContent = sampleTxt;
             return spec;
         };
 
-        if (thumbs.length > 0 && !fam.previewWoff2Url) {
+        if (thumbs.length > 0) {
+            let idx = 0;
             const img = document.createElement("img");
             img.className = "dfc-thumb";
             img.src = toFileUrl(thumbs[0]);
@@ -5916,9 +5950,52 @@
             img.decoding = "async";
             img.onerror = () => {
                 img.remove();
-                stage.appendChild(renderSpecFallback());
+                stage.classList.remove("show-live-hover");
+                stage.insertBefore(renderSpecFallback(), stage.firstChild);
             };
             stage.appendChild(img);
+
+            const hoverLive = document.createElement("div");
+            hoverLive.className = "card-hover-live";
+            hoverLive.style.fontFamily = `"${alias}", sans-serif`;
+            hoverLive.dir = isAr ? "rtl" : "ltr";
+            hoverLive.textContent = sampleTxt;
+            stage.appendChild(hoverLive);
+
+            if (thumbs.length > 1) {
+                const dotsWrap = document.createElement("div");
+                dotsWrap.className = "carousel-dots";
+                const dotEls = thumbs.map((_, dIdx) => {
+                    const dot = document.createElement("span");
+                    dot.className = "carousel-dot" + (dIdx === 0 ? " active" : "");
+                    dotsWrap.appendChild(dot);
+                    return dot;
+                });
+                const updateSlide = (nextIdx) => {
+                    idx = (nextIdx + thumbs.length) % thumbs.length;
+                    img.src = toFileUrl(thumbs[idx]);
+                    dotEls.forEach((d, i) => d.classList.toggle("active", i === idx));
+                };
+                const prevBtn = document.createElement("button");
+                prevBtn.type = "button";
+                prevBtn.className = "carousel-btn prev";
+                prevBtn.textContent = "‹";
+                prevBtn.addEventListener("mouseenter", () => stage.classList.remove("show-live-hover"));
+                prevBtn.addEventListener("mouseleave", () => stage.classList.add("show-live-hover"));
+                prevBtn.addEventListener("click", (ev) => { ev.stopPropagation(); updateSlide(idx - 1); });
+
+                const nextBtn = document.createElement("button");
+                nextBtn.type = "button";
+                nextBtn.className = "carousel-btn next";
+                nextBtn.textContent = "›";
+                nextBtn.addEventListener("mouseenter", () => stage.classList.remove("show-live-hover"));
+                nextBtn.addEventListener("mouseleave", () => stage.classList.add("show-live-hover"));
+                nextBtn.addEventListener("click", (ev) => { ev.stopPropagation(); updateSlide(idx + 1); });
+
+                stage.appendChild(prevBtn);
+                stage.appendChild(nextBtn);
+                stage.appendChild(dotsWrap);
+            }
         } else {
             stage.appendChild(renderSpecFallback());
         }
@@ -6555,7 +6632,7 @@
             features: r.fe || [],
             tags: r.tg || [],
             popularity: { score: r.p || 0, trendingScore: r.tr || 0, badges: [] },
-            thumbnails: thumbUrl ? [thumbUrl] : [],
+            thumbnails: Array.from(new Set([thumbUrl, ...(Array.isArray(r.pu) ? r.pu : [])].filter(Boolean))),
             previewWoff2Url: prevUrl,
             faces: [{ ps: r.s, style: "Regular", weightClass: r.w0 || 400, file_path: prevUrl }],
             _hasDirectMirror: Boolean(r.dm),
@@ -6568,11 +6645,14 @@
         if (!snapRes || !snapRes.ok) return;
         state.v8Manifest = snapRes.manifest || null;
         state.v8Popularity = snapRes.popularity || { shelves: {}, packs: [] };
+        if (!state.v8ByNormName) state.v8ByNormName = new Map();
         const featList = snapRes.featuredFonts || snapRes.catalogFonts || [];
         for (const f of featList) {
             if (f && f.canonicalId) {
                 f._detailsLoaded = true;
                 state.v8ByCanonicalId.set(f.canonicalId, f);
+                const nk = normalizeFamilyMatchKey(f.family);
+                if (nk) state.v8ByNormName.set(nk, f);
             }
         }
         if (snapRes.catalogFonts) state.v8Families = snapRes.catalogFonts;
@@ -6789,17 +6869,40 @@
 
     function loadIdentifierImageFile(file) {
         if (!file) return;
-        const url = URL.createObjectURL(file);
-        const img = new Image();
-        img.onload = () => {
-            URL.revokeObjectURL(url);
-            loadIdentifierImageElement(img);
+        const reader = new FileReader();
+        reader.onload = () => {
+            const img = new Image();
+            img.onload = () => loadIdentifierImageElement(img);
+            img.onerror = async () => {
+                // Fallback via Chromium createImageBitmap for WEBP/BMP/clipboard images
+                try {
+                    const bmp = await createImageBitmap(file);
+                    const c = document.createElement("canvas");
+                    c.width = bmp.width;
+                    c.height = bmp.height;
+                    c.getContext("2d").drawImage(bmp, 0, 0);
+                    bmp.close();
+                    loadIdentifierImageElement(c);
+                } catch {
+                    showToast("Could not decode that image file.", "error");
+                }
+            };
+            img.src = reader.result;
         };
-        img.onerror = () => {
-            URL.revokeObjectURL(url);
-            showToast("Could not decode that image file.", "error");
+        reader.onerror = async () => {
+            try {
+                const bmp = await createImageBitmap(file);
+                const c = document.createElement("canvas");
+                c.width = bmp.width;
+                c.height = bmp.height;
+                c.getContext("2d").drawImage(bmp, 0, 0);
+                bmp.close();
+                loadIdentifierImageElement(c);
+            } catch {
+                showToast("Could not read that image file.", "error");
+            }
         };
-        img.src = url;
+        reader.readAsDataURL(file);
     }
 
     if (identCropCanvas) {
