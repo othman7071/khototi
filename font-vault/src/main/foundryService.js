@@ -6,7 +6,17 @@ const { lookupCatalogEntry } = require("./foundryCatalog");
 const USER_AGENT =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-const TRUSTED_WEB_SOURCES = new Set(["MyFonts", "FontsInUse", "Wikipedia", "Google Fonts", "Adobe Fonts"]);
+const TRUSTED_WEB_SOURCES = new Set([
+    "MyFonts",
+    "FontsInUse",
+    "Wikipedia",
+    "Typewolf",
+    "Font Squirrel",
+    "Google Fonts Official",
+    "Google Fonts",
+    "Adobe Fonts",
+    "Typography Reference",
+]);
 
 const CURATED_FOUNDRY_BIOS = {
     monotype: {
@@ -247,7 +257,12 @@ async function fetchGoogleFontsOfficialDescription(familyName) {
             });
             if (!res.ok) continue;
             const raw = await res.text();
-            const clean = stripHtmlPreserveParagraphs(raw);
+            let clean = stripHtmlPreserveParagraphs(raw)
+                // Strip "To contribute, see github.com/..." or standalone repo links
+                .replace(/\n*To contribute,?\s*(?:please\s*)?see[\s\S]*?(?:github\.com|gitlab\.com)\/\S+[\s\S]*$/i, "")
+                .replace(/\n*(?:https?:\/\/)?(?:github\.com|gitlab\.com)\/[^\s]+/gi, "")
+                .replace(/\n{2,}/g, "\n\n")
+                .trim();
             if (clean && clean.length >= 60 && !isBadScrapedBio(clean, familyName, { requireNameMatch: false })) {
                 return {
                     description: clean.slice(0, 6000),
@@ -257,6 +272,66 @@ async function fetchGoogleFontsOfficialDescription(familyName) {
             }
         } catch {}
     }
+    return null;
+}
+
+async function fetchTypewolfBio(familyName) {
+    const slug = slugifyHandle(familyName);
+    if (!slug) return null;
+    try {
+        const url = `https://www.typewolf.com/${slug}`;
+        const res = await fetch(url, {
+            headers: { "User-Agent": USER_AGENT, Accept: "text/html" },
+            signal: AbortSignal.timeout(5500),
+        });
+        if (!res.ok) return null;
+        const html = await res.text();
+        const paragraphs = (html.match(/<p[^>]*>[\s\S]{55,1800}?<\/p>/gi) || [])
+            .map((p) => stripHtmlPreserveParagraphs(p))
+            .filter(
+                (t) =>
+                    t.length >= 55 &&
+                    !/download\s+.*\bzip\b|typography master course|flawless type|get\s+.*\bfont\b|sign up|newsletter/i.test(t) &&
+                    !isBadScrapedBio(t, familyName, { requireNameMatch: false })
+            );
+        if (paragraphs.length > 0 && paragraphs[0].toLowerCase().includes(familyName.toLowerCase())) {
+            return {
+                description: paragraphs.slice(0, 4).join("\n\n").slice(0, 5000),
+                source: "Typewolf",
+                url,
+            };
+        }
+    } catch {}
+    return null;
+}
+
+async function fetchFontSquirrelBio(familyName) {
+    const slug = slugifyHandle(familyName);
+    if (!slug) return null;
+    try {
+        const url = `https://www.fontsquirrel.com/fonts/${slug}`;
+        const res = await fetch(url, {
+            headers: { "User-Agent": USER_AGENT, Accept: "text/html" },
+            signal: AbortSignal.timeout(5500),
+        });
+        if (!res.ok) return null;
+        const html = await res.text();
+        const paragraphs = (html.match(/<p[^>]*>[\s\S]{55,1800}?<\/p>/gi) || [])
+            .map((p) => stripHtmlPreserveParagraphs(p))
+            .filter(
+                (t) =>
+                    t.length >= 55 &&
+                    !/font\s+squirrel|webfont\s+generator|license\s+faq|sign\s+in|cookies/i.test(t) &&
+                    !isBadScrapedBio(t, familyName, { requireNameMatch: true })
+            );
+        if (paragraphs.length > 0) {
+            return {
+                description: paragraphs.slice(0, 4).join("\n\n").slice(0, 5000),
+                source: "Font Squirrel",
+                url,
+            };
+        }
+    } catch {}
     return null;
 }
 
@@ -412,10 +487,10 @@ async function fetchFontsInUseBio(query, kind = "foundry") {
     return null;
 }
 
-async function fetchWikipediaFullBio(query) {
+async function fetchWikipediaFullBio(query, { anyMatch = false, preferTitle = "" } = {}) {
     if (!query) return null;
     try {
-        const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=3&format=json&origin=*`;
+        const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&srlimit=4&format=json&origin=*`;
         const srRes = await fetch(searchUrl, {
             headers: { "User-Agent": USER_AGENT },
             signal: AbortSignal.timeout(6000),
@@ -423,8 +498,11 @@ async function fetchWikipediaFullBio(query) {
         if (!srRes.ok) return null;
         const srJson = await srRes.json();
         const hits = srJson?.query?.search || [];
+        const ptLow = String(preferTitle || "").toLowerCase().trim();
         const match =
-            hits.find((h) => /type|font|foundry|typography|script|calligraph/i.test(`${h.title} ${h.snippet}`)) || hits[0];
+            (ptLow && hits.find((h) => String(h.title || "").toLowerCase() === ptLow || String(h.title || "").toLowerCase().startsWith(`${ptLow} (`))) ||
+            hits.find((h) => /typeface|type\s*foundry|type\s*designer|font|typography|calligraph/i.test(`${h.title} ${h.snippet}`)) ||
+            (anyMatch ? hits[0] : null);
         if (!match?.title) return null;
 
         // Fetch full introductory prose (not truncated 1-sentence REST summary!)
@@ -437,7 +515,7 @@ async function fetchWikipediaFullBio(query) {
         const exJson = await exRes.json();
         const page = Object.values(exJson?.query?.pages || {})[0];
         const text = String(page?.extract || "").trim();
-        if (text.length >= 40 && /type|font|foundry|letter|design|script/i.test(text)) {
+        if (text.length >= 60 && /type|font|foundry|letter|design|script|software|programmer/i.test(text)) {
             return {
                 title: page.title,
                 description: text.slice(0, 8000),
@@ -484,12 +562,21 @@ async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
         cached &&
         TRUSTED_WEB_SOURCES.has(cached.source) &&
         !isBadScrapedBio(cached.description, clean, { requireNameMatch: false }) &&
-        String(cached.description || "").length >= 120
+        !/typefaces manufactured or designed by/i.test(String(cached.description || "")) &&
+        String(cached.description || "").length >= 100
     ) {
         return { ok: true, profile: cached };
     }
 
-    // 1. MyFonts official foundry collection JSON
+    // 1. Built-in Curated Reference (instant, rich multi-paragraph)
+    const curated = CURATED_FOUNDRY_BIOS[key];
+    if (curated && curated.description.length >= 160) {
+        cache.foundries[key] = { ...curated, logoUrl: null, fetchedAt: new Date().toISOString() };
+        saveFoundryCache(cache);
+        return { ok: true, profile: cache.foundries[key] };
+    }
+
+    // 2. MyFonts official foundry collection JSON
     const mf = await fetchMyFontsFoundry(clean, cache);
     if (mf) {
         cache.foundries[key] = { ...mf, fetchedAt: new Date().toISOString() };
@@ -497,7 +584,7 @@ async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
         return { ok: true, profile: cache.foundries[key] };
     }
 
-    // 2. FontsInUse commercial & indie foundry profile
+    // 3. FontsInUse commercial & indie foundry profile
     const fiu = await fetchFontsInUseBio(clean, "foundry");
     if (fiu && !isBadScrapedBio(fiu.description, clean, { requireNameMatch: false })) {
         cache.foundries[key] = {
@@ -512,8 +599,11 @@ async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
         return { ok: true, profile: cache.foundries[key] };
     }
 
-    // 3. Wikipedia Full Extract API
-    const wiki = await fetchWikipediaFullBio(`${clean} type foundry`);
+    // 4. Wikipedia Full Extract API (exact/direct name first, then foundry/designer)
+    const wiki =
+        (await fetchWikipediaFullBio(clean, { preferTitle: clean })) ||
+        (await fetchWikipediaFullBio(`${clean} type foundry`, { preferTitle: clean })) ||
+        (await fetchWikipediaFullBio(`${clean} type designer`, { preferTitle: clean }));
     if (wiki) {
         cache.foundries[key] = {
             name: clean,
@@ -527,8 +617,6 @@ async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
         return { ok: true, profile: cache.foundries[key] };
     }
 
-    // 4. Built-in Typography Reference (full bio)
-    const curated = CURATED_FOUNDRY_BIOS[key];
     if (curated) {
         cache.foundries[key] = { ...curated, logoUrl: null, fetchedAt: new Date().toISOString() };
         saveFoundryCache(cache);
@@ -539,7 +627,8 @@ async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
         ok: true,
         profile: {
             name: clean,
-            description: `Typefaces manufactured or designed by ${clean} in your library.`,
+            description: "",
+            isGeneric: true,
             logoUrl: null,
             source: "Local Library Metadata",
             url: null,
@@ -618,21 +707,16 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
     }
 
     const cached = cache.fonts[key];
+    const hasGithubUrl = cached && /(?:github|gitlab)\.com\//i.test(String(cached.description || ""));
     if (
         !forceWeb &&
         cached &&
+        !hasGithubUrl &&
+        cached.source !== "Google Fonts Official" &&
         !isBadScrapedBio(cached.description, familyName, { requireNameMatch: true }) &&
-        String(cached.description || "").length >= 60
+        String(cached.description || "").length >= 120
     ) {
         return { ok: true, ...cached };
-    }
-
-    // 0. Official Google Fonts DESCRIPTION.en_us.html (rich, designer-written prose for ~1,700 families)
-    const gfOfficial = await fetchGoogleFontsOfficialDescription(familyName);
-    if (gfOfficial) {
-        cache.fonts[key] = { ...gfOfficial, fetchedAt: new Date().toISOString() };
-        saveFoundryCache(cache);
-        return { ok: true, ...cache.fonts[key] };
     }
 
     // 1. Direct official FontsInUse typeface URL if attached to the font
@@ -663,10 +747,37 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
         return { ok: true, ...cache.fonts[key] };
     }
 
-    // 4. Wikipedia Full Extract API (intro prose up to 8000 chars)
-    const wiki = await fetchWikipediaFullBio(`${familyName} typeface`);
+    // 4. Wikipedia Full Extract API (check "(typeface)", "typeface", and "font" in order)
+    const wiki =
+        (await fetchWikipediaFullBio(`${familyName} (typeface)`)) ||
+        (await fetchWikipediaFullBio(`${familyName} typeface`)) ||
+        (await fetchWikipediaFullBio(`${familyName} font`));
     if (wiki && !isBadScrapedBio(wiki.description, familyName, { requireNameMatch: true })) {
         cache.fonts[key] = { description: wiki.description, source: "Wikipedia", url: wiki.url, fetchedAt: new Date().toISOString() };
+        saveFoundryCache(cache);
+        return { ok: true, ...cache.fonts[key] };
+    }
+
+    // 5. Typewolf editorial review
+    const tw = await fetchTypewolfBio(familyName);
+    if (tw) {
+        cache.fonts[key] = { ...tw, fetchedAt: new Date().toISOString() };
+        saveFoundryCache(cache);
+        return { ok: true, ...cache.fonts[key] };
+    }
+
+    // 6. Font Squirrel editorial bio
+    const fsq = await fetchFontSquirrelBio(familyName);
+    if (fsq) {
+        cache.fonts[key] = { ...fsq, fetchedAt: new Date().toISOString() };
+        saveFoundryCache(cache);
+        return { ok: true, ...cache.fonts[key] };
+    }
+
+    // 7. Google Fonts Official DESCRIPTION.en_us.html (with GitHub links stripped)
+    const gfOfficial = await fetchGoogleFontsOfficialDescription(familyName);
+    if (gfOfficial) {
+        cache.fonts[key] = { ...gfOfficial, fetchedAt: new Date().toISOString() };
         saveFoundryCache(cache);
         return { ok: true, ...cache.fonts[key] };
     }

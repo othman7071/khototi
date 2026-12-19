@@ -1153,21 +1153,28 @@
             left.appendChild(foot);
 
             const right = document.createElement("div");
-            right.innerHTML = `<div class="af-ff-eyebrow">${meta.cat.toUpperCase()}</div><p class="af-ff-blurb">${meta.blurb}</p><h2 class="af-ff-name">${item.name}</h2><p class="af-ff-desc" id="ff-bio-txt">${item.name} offers ${item.count} font families in your catalog.</p>`;
+            right.innerHTML = `<div class="af-ff-eyebrow">${meta.cat.toUpperCase()}</div><p class="af-ff-blurb">${meta.blurb}</p><h2 class="af-ff-name">${item.name}</h2><p class="af-ff-desc is-clamped" id="ff-bio-txt"></p>`;
+            const bioTxtEl = right.querySelector("#ff-bio-txt");
+            if (bioTxtEl) bioTxtEl.classList.add("hidden");
             const actions = document.createElement("div");
             actions.className = "af-ff-actions";
             const rm = document.createElement("button");
             rm.type = "button";
-            rm.className = "af-blue-link";
+            rm.className = "af-blue-link hidden";
             rm.textContent = "Read more";
+            let isExpanded = false;
             rm.onclick = () => {
-                navigate("foundry", { foundry: item.name });
+                isExpanded = !isExpanded;
+                bioTxtEl?.classList.toggle("is-clamped", !isExpanded);
+                rm.textContent = isExpanded ? "Read less" : "Read more";
             };
             const vb = document.createElement("button");
             vb.type = "button";
             vb.className = "af-pill-outline";
             vb.textContent = "Visit foundry";
-            vb.onclick = rm.onclick;
+            vb.onclick = () => {
+                navigate("foundry", { foundry: item.name });
+            };
             actions.appendChild(rm);
             actions.appendChild(vb);
             right.appendChild(actions);
@@ -1176,9 +1183,13 @@
             showcase.appendChild(right);
 
             window.fontVault?.getFoundryProfile?.(item.name).then((r) => {
-                if (r?.ok && r.profile?.description && state.spotlightIdx === idx) {
-                    const bioEl = $("ff-bio-txt");
-                    if (bioEl) bioEl.textContent = r.profile.description;
+                if (state.spotlightIdx !== idx) return;
+                const desc = String(r?.profile?.description || "").trim();
+                if (r?.ok && desc && !r.profile?.isGeneric && bioTxtEl) {
+                    bioTxtEl.textContent = desc;
+                    bioTxtEl.classList.remove("hidden");
+                    const isLong = desc.length > 240;
+                    rm.classList.toggle("hidden", !isLong);
                 }
             }).catch(() => {});
 
@@ -2076,23 +2087,22 @@
             }
         }).catch(() => {});
 
-        // Foundry Description inside About (matching Adobe's Ek Type section)
+        // Foundry Description inside About (only shown when a real bio exists — never generic filler!)
         const fAboutWrap = $("af-fam-foundry-about");
         const fAboutTitle = $("af-fam-foundry-about-title");
         const fAboutBio = $("af-fam-foundry-bio");
         if (fAboutWrap && fAboutTitle && fAboutBio) {
+            fAboutWrap.classList.add("hidden");
             if (fam.foundry && isCleanFoundryName(fam.foundry)) {
-                fAboutWrap.classList.remove("hidden");
-                fAboutTitle.textContent = fam.foundry;
-                fAboutBio.textContent = `${fam.foundry} is a type foundry represented in your Khototi catalog.`;
                 window.fontVault?.getFoundryProfile?.(fam.foundry).then((pRes) => {
                     if (state.currentFamily?.id !== fam.id) return;
-                    if (pRes?.ok && pRes.profile?.description) {
-                        fAboutBio.textContent = cleanBioText(pRes.profile.description);
+                    const desc = cleanBioText(pRes?.profile?.description || "");
+                    if (pRes?.ok && desc && !pRes.profile?.isGeneric) {
+                        fAboutTitle.textContent = fam.foundry;
+                        fAboutBio.textContent = desc;
+                        fAboutWrap.classList.remove("hidden");
                     }
                 }).catch(() => {});
-            } else {
-                fAboutWrap.classList.add("hidden");
             }
         }
 

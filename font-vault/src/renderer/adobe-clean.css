@@ -2552,6 +2552,12 @@ button, input, select {
     height: 24px;
     display: block;
 }
+.af-ff-desc.is-clamped {
+    display: -webkit-box;
+    -webkit-line-clamp: 4;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
 
 /* Dedicated Font Pack Detail Page (Adobe Fonts Parity) */
 .af-pack-hero {
