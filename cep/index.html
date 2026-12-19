@@ -2,9 +2,21 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Favorite Fonts Sync v3.0</title>
+    <title>Khototi Fonts</title>
     <style id="dynamic-font-faces"></style>
     <style>
+        :root {
+            --bg: #141416;
+            --bg-elev: #1b1b1f;
+            --bg-hover: #232329;
+            --border: #2a2a30;
+            --border-strong: #3a3a42;
+            --ink: #f3f4f6;
+            --ink-2: #a1a1aa;
+            --ink-muted: #71717a;
+            --accent: #ffffff;
+            --accent-ink: #111113;
+        }
         * {
             box-sizing: border-box;
             margin: 0;
@@ -13,116 +25,159 @@
             -webkit-user-select: none;
         }
         body {
-            background-color: #212121;
-            color: #dcdcdc;
+            background: var(--bg);
+            color: var(--ink);
             font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
-            font-size: 11px;
+            font-size: 12px;
             display: flex;
             flex-direction: column;
             height: 100vh;
             overflow: hidden;
-            padding: 7px;
-            gap: 6px;
+            padding: 10px;
+            gap: 8px;
         }
 
-        /* Header Bar */
+        /* Brand Header (Matches Khototi Fonts Desktop App) */
         .header-bar {
             display: flex;
             align-items: center;
             justify-content: space-between;
-            padding: 0 2px;
+            gap: 8px;
+            padding-bottom: 2px;
         }
-        .header-title {
+        .brand {
             display: flex;
             align-items: center;
-            gap: 5px;
-            font-weight: 700;
-            font-size: 10.5px;
-            letter-spacing: 0.4px;
-            color: #e6e6e6;
-            text-transform: uppercase;
+            gap: 7px;
+            min-width: 0;
         }
-        .live-dot {
-            width: 6px;
-            height: 6px;
-            border-radius: 50%;
-            background: #4cd964;
-            box-shadow: 0 0 5px rgba(76, 217, 100, 0.7);
-            display: inline-block;
+        .brand-mark {
+            width: 22px;
+            height: 22px;
+            border-radius: 5px;
+            background: var(--accent);
+            color: var(--accent-ink);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-weight: 800;
+            font-size: 13px;
+            flex-shrink: 0;
         }
-        .ver-pill {
-            font-size: 9px;
+        .brand-name {
+            font-size: 12.5px;
             font-weight: 700;
-            background: #2f3640;
-            color: #7eb6ff;
-            border: 1px solid #3f4b5b;
-            padding: 1px 4px;
-            border-radius: 3px;
-            text-transform: none;
-            letter-spacing: 0;
+            letter-spacing: -0.01em;
+            color: var(--ink);
+            white-space: nowrap;
         }
         .count-badge {
-            font-size: 10px;
-            font-weight: 600;
-            color: #f5c542;
-            background: rgba(245, 197, 66, 0.12);
-            border: 1px solid rgba(245, 197, 66, 0.28);
-            padding: 1px 6px;
-            border-radius: 10px;
-        }
-
-        /* Toolbar Buttons */
-        .toolbar {
-            display: flex;
-            gap: 5px;
-            align-items: center;
-        }
-        button {
-            background: #333333;
-            color: #eaeaea;
-            border: 1px solid #484848;
-            border-radius: 4px;
-            height: 25px;
             font-size: 10.5px;
             font-weight: 600;
-            cursor: pointer;
-            transition: background 0.12s, border-color 0.12s, transform 0.06s;
+            color: var(--ink-2);
+            background: var(--bg-elev);
+            border: 1px solid var(--border);
+            padding: 2px 8px;
+            border-radius: 9999px;
+            white-space: nowrap;
+        }
+
+        /* Search + Compact Actions Row */
+        .top-controls {
             display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .search-wrap {
+            position: relative;
+            flex: 1;
+            display: flex;
+            align-items: center;
+        }
+        .search-ico {
+            position: absolute;
+            left: 8px;
+            color: var(--ink-muted);
+            pointer-events: none;
+        }
+        #font-search {
+            width: 100%;
+            height: 28px;
+            background: var(--bg-elev);
+            color: var(--ink);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 0 22px 0 26px;
+            font-size: 11.5px;
+            outline: none;
+            user-select: text;
+            -webkit-user-select: text;
+            transition: border-color 120ms ease;
+        }
+        #font-search:focus {
+            border-color: var(--border-strong);
+        }
+        #font-search::placeholder {
+            color: var(--ink-muted);
+        }
+        #search-clear {
+            position: absolute;
+            right: 6px;
+            color: var(--ink-muted);
+            cursor: pointer;
+            font-size: 13px;
+            display: none;
+            padding: 0 2px;
+            line-height: 1;
+        }
+        #search-clear:hover {
+            color: var(--ink);
+        }
+
+        button {
+            background: var(--bg-elev);
+            color: var(--ink);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            height: 28px;
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+            display: inline-flex;
             align-items: center;
             justify-content: center;
             gap: 4px;
-            padding: 0 8px;
+            padding: 0 9px;
             white-space: nowrap;
         }
         button:hover {
-            background: #404040;
-            border-color: #606060;
-        }
-        button:active {
-            background: #1d76db;
-            border-color: #3689e6;
-            color: #ffffff;
+            background: var(--bg-hover);
+            border-color: var(--border-strong);
         }
         #btn-star-active {
-            flex: 1.25;
-            background: #2b3a4a;
-            border-color: #3e5873;
-            color: #ffd659;
+            background: var(--accent);
+            color: var(--accent-ink);
+            border-color: var(--accent);
         }
         #btn-star-active:hover {
-            background: #34485c;
-            border-color: #537699;
+            opacity: 0.9;
         }
         #btn-import-native {
-            flex: 1;
-            color: #c8d1db;
+            width: 28px;
+            padding: 0;
+            color: var(--ink-2);
+            flex-shrink: 0;
+        }
+        #btn-import-native:hover {
+            color: var(--ink);
         }
 
-        /* Smart Font Preview Box */
+        /* Live Specimen Card */
         .preview-card {
-            background: #181818;
-            border: 1px solid #323232;
-            border-radius: 5px;
+            background: var(--bg-elev);
+            border: 1px solid var(--border);
+            border-radius: 8px;
             display: flex;
             flex-direction: column;
             overflow: hidden;
@@ -132,22 +187,21 @@
             display: flex;
             align-items: center;
             justify-content: space-between;
-            padding: 4px 7px;
-            background: #252525;
-            border-bottom: 1px solid #2d2d2d;
-            gap: 6px;
+            padding: 6px 9px;
+            border-bottom: 1px solid var(--border);
+            gap: 8px;
         }
         .preview-font-meta {
             display: flex;
             align-items: center;
-            gap: 5px;
+            gap: 6px;
             min-width: 0;
             flex: 1;
         }
         #preview-font-label {
-            font-size: 10px;
+            font-size: 11px;
             font-weight: 600;
-            color: #cfcfcf;
+            color: var(--ink);
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
@@ -159,41 +213,27 @@
             flex-shrink: 0;
         }
         #preview-size-slider {
-            width: 54px;
-            height: 4px;
-            accent-color: #2d8ceb;
+            width: 56px;
+            height: 3px;
+            accent-color: var(--ink);
             cursor: pointer;
         }
         #preview-size-val {
-            font-size: 9.5px;
-            color: #8c8c8c;
+            font-size: 10px;
+            color: var(--ink-muted);
             min-width: 24px;
             text-align: right;
         }
-        .btn-auto-sample {
-            height: 17px;
-            padding: 0 5px;
-            font-size: 9px;
-            border-radius: 3px;
-            background: #2d2d2d;
-            border: 1px solid #424242;
-            color: #9e9e9e;
-        }
-        .btn-auto-sample.active {
-            background: rgba(45, 140, 235, 0.18);
-            border-color: rgba(45, 140, 235, 0.5);
-            color: #7eb6ff;
-        }
         #preview-input {
             width: 100%;
-            min-height: 54px;
+            min-height: 52px;
             max-height: 76px;
-            background: #161616;
-            color: #f2f2f2;
+            background: transparent;
+            color: var(--ink);
             border: none;
             outline: none;
             resize: none;
-            padding: 8px 9px;
+            padding: 8px 10px;
             font-size: 19px;
             line-height: 1.35;
             user-select: text;
@@ -201,108 +241,158 @@
             overflow-y: auto;
         }
         #preview-input::placeholder {
-            color: #555;
+            color: var(--ink-muted);
         }
 
-        /* Script / Language Badges */
+        /* Neutral Monochrome Script Badges */
         .script-badge {
-            font-size: 8.5px;
-            font-weight: 700;
-            padding: 1px 4px;
-            border-radius: 3px;
-            letter-spacing: 0.3px;
-            flex-shrink: 0;
-            line-height: 1.25;
-            text-transform: uppercase;
-        }
-        .badge-ar {
-            background: rgba(46, 204, 113, 0.16);
-            color: #58d68d;
-            border: 1px solid rgba(46, 204, 113, 0.35);
-        }
-        .badge-aren {
-            background: rgba(155, 89, 182, 0.18);
-            color: #c39bd3;
-            border: 1px solid rgba(155, 89, 182, 0.4);
-        }
-        .badge-en {
-            background: rgba(52, 152, 219, 0.15);
-            color: #7fb3d5;
-            border: 1px solid rgba(52, 152, 219, 0.32);
-        }
-        .badge-sym {
-            background: rgba(243, 156, 18, 0.16);
-            color: #f5b041;
-            border: 1px solid rgba(243, 156, 18, 0.35);
-        }
-
-        /* Quick-Search Installed / Adobe Fonts */
-        .search-wrap {
-            position: relative;
-            display: flex;
-            align-items: center;
-        }
-        #font-search {
-            width: 100%;
-            height: 24px;
-            background: #191919;
-            color: #e0e0e0;
-            border: 1px solid #353535;
+            font-size: 9px;
+            font-weight: 600;
+            padding: 1px 5px;
             border-radius: 4px;
-            padding: 0 22px 0 7px;
-            font-size: 10.5px;
-            outline: none;
-            user-select: text;
-            -webkit-user-select: text;
-        }
-        #font-search:focus {
-            border-color: #2d8ceb;
-        }
-        #search-clear {
-            position: absolute;
-            right: 5px;
-            color: #777;
-            cursor: pointer;
-            font-size: 12px;
-            display: none;
-            padding: 0 3px;
-        }
-        #search-clear:hover {
-            color: #ccc;
+            letter-spacing: 0.03em;
+            flex-shrink: 0;
+            line-height: 1.3;
+            text-transform: uppercase;
+            background: var(--bg);
+            color: var(--ink-2);
+            border: 1px solid var(--border);
         }
 
-        /* Script Filter Pills (All / Arabic / AR+EN / English) */
+        /* Segmented Script Filter (Adobe Spectrum Style) */
         .script-filter-bar {
-            display: flex;
-            gap: 4px;
-            align-items: center;
+            display: grid;
+            grid-template-columns: repeat(4, 1fr);
+            gap: 3px;
+            padding: 3px;
+            background: var(--bg-elev);
+            border: 1px solid var(--border);
+            border-radius: 7px;
             flex-shrink: 0;
         }
         .script-filter-btn {
-            flex: 1;
-            height: 21px;
-            font-size: 9.5px;
+            height: 22px;
+            font-size: 10.5px;
             font-weight: 600;
             padding: 0 4px;
-            border-radius: 3px;
-            background: #282828;
-            border: 1px solid #3c3c3c;
-            color: #a8a8a8;
+            border-radius: 5px;
+            background: transparent;
+            border: none;
+            color: var(--ink-2);
         }
         .script-filter-btn:hover {
-            background: #333333;
-            color: #e6e6e6;
+            background: var(--bg-hover);
+            color: var(--ink);
         }
         .script-filter-btn.active {
-            background: #1d76db;
-            border-color: #3689e6;
-            color: #ffffff;
+            background: var(--accent);
+            color: var(--accent-ink);
         }
 
-        /* Status Bar */
+        /* Font List */
+        .font-list {
+            flex: 1;
+            overflow-y: auto;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            background: var(--bg-elev);
+        }
+        .font-list::-webkit-scrollbar {
+            width: 5px;
+        }
+        .font-list::-webkit-scrollbar-thumb {
+            background: var(--border-strong);
+            border-radius: 9999px;
+        }
+        .section-divider {
+            font-size: 9.5px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--ink-muted);
+            background: var(--bg);
+            padding: 5px 9px;
+            border-bottom: 1px solid var(--border);
+        }
+        .font-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 7px 9px;
+            border-bottom: 1px solid var(--border);
+            cursor: pointer;
+            transition: background 100ms ease;
+            gap: 6px;
+        }
+        .font-row:last-child {
+            border-bottom: none;
+        }
+        .font-row:hover,
+        .font-row.selected-row {
+            background: var(--bg-hover);
+        }
+        .font-row:active {
+            background: #2f2f37;
+        }
+        .font-left {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            min-width: 0;
+            flex: 1;
+        }
+        .font-star,
+        .font-add-star {
+            color: var(--ink-muted);
+            font-size: 10px;
+            flex-shrink: 0;
+        }
+        .font-row:hover .font-star,
+        .font-row:hover .font-add-star {
+            color: var(--ink);
+        }
+        .font-name {
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            flex: 1;
+            font-size: 11.5px;
+            font-weight: 500;
+            color: var(--ink);
+        }
+        .font-right {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            flex-shrink: 0;
+        }
+        .font-remove {
+            color: var(--ink-muted);
+            font-size: 13px;
+            padding: 0 3px;
+            border-radius: 4px;
+            opacity: 0;
+            transition: opacity 100ms ease, color 100ms ease;
+        }
+        .font-row:hover .font-remove {
+            opacity: 1;
+        }
+        .font-remove:hover {
+            color: var(--ink);
+            background: rgba(255, 255, 255, 0.08);
+        }
+        .empty-msg {
+            color: var(--ink-muted);
+            text-align: center;
+            padding: 20px 12px;
+            font-size: 11px;
+            line-height: 1.5;
+        }
+
+        /* Quiet Footer Status */
         .status-line {
             font-size: 10px;
-            color: #969696;
+            color: var(--ink-muted);
             display: flex;
             justify-content: space-between;
             align-items: center;
@@ -312,173 +402,64 @@
             text-overflow: ellipsis;
             flex-shrink: 0;
         }
-        .status-ok {
-            color: #67c27c;
-        }
-        .status-err {
-            color: #ff7675;
-        }
-
-        /* Favorites & Search List */
-        .font-list {
-            flex: 1;
-            overflow-y: auto;
-            border: 1px solid #303030;
-            border-radius: 4px;
-            background: #1b1b1b;
-        }
-        .font-list::-webkit-scrollbar {
-            width: 5px;
-        }
-        .font-list::-webkit-scrollbar-thumb {
-            background: #3e3e3e;
-            border-radius: 3px;
-        }
-        .section-divider {
-            font-size: 9px;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 0.4px;
-            color: #888;
-            background: #222;
-            padding: 3px 7px;
-            border-bottom: 1px solid #2b2b2b;
-        }
-        .font-row {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            padding: 5px 7px;
-            border-bottom: 1px solid #252525;
-            cursor: pointer;
-            transition: background 0.08s;
-            gap: 5px;
-        }
-        .font-row:last-child {
-            border-bottom: none;
-        }
-        .font-row:hover, .font-row.selected-row {
-            background: #28323e;
-        }
-        .font-row:active {
-            background: #1d76db;
-            color: #fff;
-        }
-        .font-left {
-            display: flex;
-            align-items: center;
-            gap: 5px;
-            min-width: 0;
-            flex: 1;
-        }
-        .font-star {
-            color: #f5c542;
-            font-size: 10.5px;
-            flex-shrink: 0;
-        }
-        .font-add-star {
-            color: #7eb6ff;
-            font-size: 10.5px;
-            font-weight: 700;
-            flex-shrink: 0;
-        }
-        .font-name {
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            flex: 1;
-            font-size: 11px;
-            color: #e4e4e4;
-        }
-        .font-right {
-            display: flex;
-            align-items: center;
-            gap: 4px;
-            flex-shrink: 0;
-        }
-        .font-remove {
-            color: #777;
-            font-size: 12px;
-            padding: 0 3px;
-            border-radius: 3px;
-            opacity: 0.25;
-            transition: opacity 0.1s, color 0.1s;
-        }
-        .font-row:hover .font-remove {
-            opacity: 1;
-        }
-        .font-remove:hover {
-            color: #ff6b6b;
-            background: rgba(255, 255, 255, 0.08);
-        }
-        .empty-msg {
-            color: #666;
-            text-align: center;
-            padding: 16px 8px;
-            font-size: 10.5px;
-            line-height: 1.4;
-        }
+        .status-ok { color: var(--ink-2); }
+        .status-err { color: #f87171; }
     </style>
 </head>
 <body>
-    <!-- Top Header -->
+    <!-- Brand Header -->
     <div class="header-bar">
-        <div class="header-title">
-            <span class="live-dot" title="Live fs.watch Sync Active (%APPDATA%\AdobeFontSync\master_favorites.json)"></span>
-            <span>Favorite Fonts</span>
-            <span class="ver-pill">v3.0</span>
+        <div class="brand">
+            <span class="brand-mark">ض</span>
+            <span class="brand-name">Khototi Fonts</span>
         </div>
-        <span id="count-badge" class="count-badge">0 ★</span>
+        <span id="count-badge" class="count-badge">0 active</span>
     </div>
 
-    <!-- Action Toolbar -->
-    <div class="toolbar">
-        <button id="btn-star-active" title="Read font from selected Text Layer in PS/AI/AE and add to Favorites">
-            <span>+ ★ Star Active Font</span>
-        </button>
-        <button id="btn-import-native" title="Read-only import of starred fonts from Adobe preference files on disk">
-            <span>📥 Import Native Stars</span>
+    <!-- Search + Compact Star / Import -->
+    <div class="top-controls">
+        <div class="search-wrap">
+            <svg class="search-ico" width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+            <input id="font-search" type="text" placeholder="Search active or installed fonts…" spellcheck="false" />
+            <span id="search-clear" title="Clear search">×</span>
+        </div>
+        <button id="btn-star-active" title="Add font from selected text layer">+ Layer</button>
+        <button id="btn-import-native" title="Import native Adobe starred fonts">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.5v8M5 7.5l3 3 3-3M3 13.5h10"/></svg>
         </button>
     </div>
 
-    <!-- Smart Script-Aware Live Font Preview Box -->
+    <!-- Live Specimen Preview -->
     <div class="preview-card">
         <div class="preview-header">
             <div class="preview-font-meta">
-                <span id="preview-script-badge" class="script-badge badge-en">EN</span>
+                <span id="preview-script-badge" class="script-badge">EN</span>
                 <span id="preview-font-label">Hover or select a font</span>
             </div>
             <div class="preview-controls">
-                <input id="preview-size-slider" type="range" min="12" max="38" value="19" title="Preview Font Size" />
+                <input id="preview-size-slider" type="range" min="12" max="38" value="19" title="Preview size" />
                 <span id="preview-size-val">19px</span>
-                <button id="btn-auto-sample" class="btn-auto-sample active" title="Auto-switch Arabic/English sample text based on font script">Auto</button>
             </div>
         </div>
-        <textarea id="preview-input" rows="2" spellcheck="false" placeholder="Type custom preview text..."></textarea>
+        <textarea id="preview-input" rows="2" spellcheck="false" placeholder="Type preview text…"></textarea>
     </div>
 
-    <!-- Quick-Search Installed / Adobe Fonts -->
-    <div class="search-wrap">
-        <input id="font-search" type="text" placeholder="🔍 Filter favorites or search all installed/Adobe fonts to ★..." spellcheck="false" />
-        <span id="search-clear" title="Clear search">×</span>
-    </div>
-
-    <!-- Arabic / English Script Filter -->
+    <!-- Script Filter -->
     <div class="script-filter-bar" role="group" aria-label="Filter by Script">
-        <button class="script-filter-btn active" data-script-filter="ALL" title="Show all fonts">All</button>
-        <button class="script-filter-btn" data-script-filter="AR_ANY" title="Show all Arabic-supporting fonts (AR and AR/EN)">Arabic</button>
-        <button class="script-filter-btn" data-script-filter="AR/EN" title="Show bilingual Arabic + English fonts only">AR+EN</button>
-        <button class="script-filter-btn" data-script-filter="EN_ONLY" title="Show English / Latin fonts only">English</button>
+        <button class="script-filter-btn active" data-script-filter="ALL">All</button>
+        <button class="script-filter-btn" data-script-filter="AR_ANY">Arabic</button>
+        <button class="script-filter-btn" data-script-filter="AR/EN">AR+EN</button>
+        <button class="script-filter-btn" data-script-filter="EN_ONLY">English</button>
     </div>
 
-    <!-- Status Line -->
+    <!-- Active Fonts & Search Results -->
+    <div id="font-list" class="font-list"></div>
+
+    <!-- Quiet Status Footer -->
     <div class="status-line">
-        <span id="status-text" class="status-ok">Live Sync Ready</span>
+        <span id="status-text" class="status-ok">Synced with Khototi</span>
         <span id="host-badge"></span>
     </div>
-
-    <!-- Favorite Fonts & Search Results List -->
-    <div id="font-list" class="font-list"></div>
 
     <script src="./js/main.js"></script>
 </body>

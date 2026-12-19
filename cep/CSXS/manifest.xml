@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<ExtensionManifest Version="11.0" ExtensionBundleId="com.fontssync.adobe" ExtensionBundleVersion="3.0.0"
-                   ExtensionBundleName="Favorite Fonts Sync v3.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+<ExtensionManifest Version="11.0" ExtensionBundleId="com.fontssync.adobe" ExtensionBundleVersion="8.0.0"
+                   ExtensionBundleName="Khototi Fonts" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
     <ExtensionList>
-        <Extension Id="com.fontssync.adobe.panel" Version="3.0.0" />
+        <Extension Id="com.fontssync.adobe.panel" Version="8.0.0" />
     </ExtensionList>
     <ExecutionEnvironment>
         <HostList>
@@ -36,7 +36,7 @@
                 </Lifecycle>
                 <UI>
                     <Type>Panel</Type>
-                    <Menu>Favorite Fonts Sync</Menu>
+                    <Menu>Khototi Fonts</Menu>
                     <Geometry>
                         <Size>
                             <Height>420</Height>

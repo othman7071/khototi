@@ -11,6 +11,17 @@
     var SAMPLE_EN = "The quick brown fox jumps over the lazy dog 0123";
     var SAMPLE_SYM = "ABC 123 !@#";
 
+    var cp = null;
+    var fs = null;
+    var pathMod = null;
+    var osMod = null;
+    try {
+        cp = require("child_process");
+        fs = require("fs");
+        pathMod = require("path");
+        osMod = require("os");
+    } catch (e) {}
+
     var SYNC_ROOT = "c:\\Users\\othman\\Documents\\AdobePlugins\\FontsSync";
     function resolveEngineScript() {
         var candidates = [];
@@ -33,17 +44,6 @@
         return candidates[0];
     }
     var ENGINE_SCRIPT = resolveEngineScript();
-
-    var cp = null;
-    var fs = null;
-    var pathMod = null;
-    var osMod = null;
-    try {
-        cp = require("child_process");
-        fs = require("fs");
-        pathMod = require("path");
-        osMod = require("os");
-    } catch (e) {}
 
     var APPDATA_DIR = (process && process.env && process.env.APPDATA)
         ? process.env.APPDATA
@@ -287,13 +287,13 @@
         if (!val) {
             // If user clears the box, re-enable Auto sample mode
             isAutoSampleMode = true;
-            btnAutoSample.classList.add("active");
+            if (btnAutoSample) btnAutoSample.classList.add("active");
             if (currentPreviewFont) updatePreviewBox(currentPreviewFont);
             return;
         }
         if (val !== SAMPLE_AR && val !== SAMPLE_EN && val !== SAMPLE_SYM) {
             isAutoSampleMode = false;
-            btnAutoSample.classList.remove("active");
+            if (btnAutoSample) btnAutoSample.classList.remove("active");
             if (hasArabicCharacters(val)) {
                 previewInput.setAttribute("dir", "rtl");
                 previewInput.style.textAlign = "right";
@@ -304,13 +304,15 @@
         }
     });
 
-    btnAutoSample.addEventListener("click", function () {
-        isAutoSampleMode = true;
-        btnAutoSample.classList.add("active");
-        if (currentPreviewFont) {
-            updatePreviewBox(currentPreviewFont);
-        }
-    });
+    if (btnAutoSample) {
+        btnAutoSample.addEventListener("click", function () {
+            isAutoSampleMode = true;
+            btnAutoSample.classList.add("active");
+            if (currentPreviewFont) {
+                updatePreviewBox(currentPreviewFont);
+            }
+        });
+    }
 
     // -----------------------------------------------------------------
     // 5. PYTHON ENGINE & DIRECT JSON READER
@@ -448,20 +450,20 @@
         });
 
         countEl.textContent = (activeScriptFilter === "ALL" && !query)
-            ? (favoritesList.length + " ★")
-            : (favFiltered.length + "/" + favoritesList.length + " ★");
+            ? (favoritesList.length + " active")
+            : (favFiltered.length + "/" + favoritesList.length + " active");
 
         if (query || activeScriptFilter !== "ALL") {
             var favHeader = document.createElement("div");
             favHeader.className = "section-divider";
-            favHeader.textContent = "★ Favorites Matching (" + favFiltered.length + ")";
+            favHeader.textContent = "Active Fonts (" + favFiltered.length + ")";
             listEl.appendChild(favHeader);
         }
 
         if (favFiltered.length === 0 && !query && activeScriptFilter === "ALL") {
             var empty = document.createElement("div");
             empty.className = "empty-msg";
-            empty.textContent = "No favorite fonts yet. Select a Text Layer and click '+ ★ Star Active Font' or search above.";
+            empty.textContent = "No active fonts yet. Activate fonts in Khototi Desktop or click + Layer.";
             listEl.appendChild(empty);
         } else if (favFiltered.length === 0 && !query) {
             var emptyFiltered = document.createElement("div");
