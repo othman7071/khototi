@@ -42,19 +42,6 @@ const { inspectFontGlyphs, renderSpecimenSvg } = require("./fontParser");
 const { getFoundryProfile, getFontEditorialBio } = require("./foundryService");
 const { fetchVerifiedPostersForFont } = require("./posterEnricher");
 const {
-    loadExpDb,
-    findExpFamilyById,
-    clearExpSandbox,
-    getExpStats,
-    cancelExpSync,
-    syncFondFontFullCatalog,
-    syncFontsHubFullCatalog,
-    hydrateExpFamilies,
-    downloadAndExtractExpFamily,
-    applyFoundryCatalogToExpDb,
-    verifyFontsHubArabicCatalog,
-} = require("./expExternalSources");
-const {
     loadSnapshotData,
     getSnapshotBootPayload,
     getDiscoverBootPayload,
@@ -988,14 +975,11 @@ app.on("window-all-closed", () => {
 // -----------------------------------------------------------------
 ipcMain.handle("vault:get-state", async () => {
     const db = loadVaultDb();
-    const expDb = loadExpDb();
     const activation = getActivationStatusMap();
     const cfg = loadConfig();
     return {
         ok: true,
         families: db.families,
-        expFamilies: expDb.families,
-        expStats: getExpStats(expDb),
         activationMap: activation.map,
         adobeCommonWritable: activation.adobeCommonWritable,
         masterFavoritesCount: activation.master.count,
@@ -1417,7 +1401,6 @@ ipcMain.handle("vault:change-root-folder", async (_ev, opts) => {
 
 ipcMain.handle("adobe:activate", async (_ev, { familyId, facePostscripts }) => {
     let fam = null;
-    let expDownloadedPayload = null;
     let v8UpdatedFamily = null;
     if (String(familyId || "").startsWith("v8_")) {
         const dlExisting = isDownloadedSnapshotFont(familyId);
@@ -1440,19 +1423,6 @@ ipcMain.handle("adobe:activate", async (_ev, { familyId, facePostscripts }) => {
                 masterFavoritesCount: getActivationStatusMap().master.count,
             };
         }
-    } else if (String(familyId || "").startsWith("exp_")) {
-        fam = findExpFamilyById(familyId);
-        if (!fam) throw new Error("Experimental font not found in R&D sandbox.");
-        if (fam.expStatus === "catalog_only") {
-            const dlRes = await downloadAndExtractExpFamily(familyId);
-            if (!dlRes || !dlRes.ok) {
-                throw new Error(dlRes?.error || "Could not download experimental font archive.");
-            }
-            fam = dlRes.family;
-            expDownloadedPayload = { expFamilies: dlRes.expFamilies, expStats: dlRes.expStats };
-        } else if (fam.expStatus === "external_only") {
-            throw new Error("This external showcase font links to a third-party site (click Get on Source).");
-        }
     } else {
         const db = loadVaultDb();
         fam = db.families.find((f) => f.id === familyId);
@@ -1462,7 +1432,6 @@ ipcMain.handle("adobe:activate", async (_ev, { familyId, facePostscripts }) => {
     const activation = getActivationStatusMap();
     return {
         ...res,
-        ...(expDownloadedPayload || {}),
         ...(v8UpdatedFamily ? { v8Family: v8UpdatedFamily } : {}),
         activationMap: activation.map,
         adobeCommonWritable: activation.adobeCommonWritable,
@@ -1474,8 +1443,6 @@ ipcMain.handle("adobe:deactivate", async (_ev, { familyId, facePostscripts, remo
     let fam = null;
     if (String(familyId || "").startsWith("v8_")) {
         fam = isDownloadedSnapshotFont(familyId) || loadVaultDb().families.find((f) => f.id === familyId);
-    } else if (String(familyId || "").startsWith("exp_")) {
-        fam = findExpFamilyById(familyId);
     } else {
         fam = loadVaultDb().families.find((f) => f.id === familyId);
     }
@@ -1513,8 +1480,6 @@ ipcMain.handle("vault:get-font-bio", async (_ev, familyId) => {
                 fontDescriptionSource: cf.foundrySource || "",
             };
         }
-    } else if (String(familyId || "").startsWith("exp_")) {
-        fam = findExpFamilyById(familyId);
     } else {
         fam = loadVaultDb().families.find((f) => f.id === familyId);
     }
@@ -1524,114 +1489,6 @@ ipcMain.handle("vault:get-font-bio", async (_ev, familyId) => {
 
 ipcMain.handle("vault:backfill-foundries", async () => {
     return backfillFoundryMetadataInDb(2000);
-});
-
-let quietFoundrySyncPromise = null;
-async function runQuietFoundryCatalogSync() {
-    if (quietFoundrySyncPromise) return quietFoundrySyncPromise;
-    quietFoundrySyncPromise = (async () => {
-        const syncRes = await syncMasterFoundryCatalog({ includeMyFonts: true });
-        const expRes = await applyFoundryCatalogToExpDb();
-        let arabicRes = null;
-        try {
-            arabicRes = await verifyFontsHubArabicCatalog();
-        } catch {}
-        const payload = {
-            ok: syncRes.ok,
-            cancelled: syncRes.cancelled,
-            securityBlocked: syncRes.securityBlocked,
-            myfontsRateLimited: Boolean(syncRes.myfontsRateLimited),
-            error: syncRes.error,
-            stats: syncRes.stats,
-            enriched: expRes,
-            arabicVerified: arabicRes,
-            expFamilies: arabicRes?.expFamilies || expRes.expFamilies,
-            expStats: arabicRes?.expStats || expRes.expStats,
-        };
-        emitToRenderer("foundry-catalog-updated", payload);
-        return payload;
-    })().finally(() => {
-        quietFoundrySyncPromise = null;
-    });
-    return quietFoundrySyncPromise;
-}
-
-// Experimental Multi-Source R&D (v7.0-exp) — Isolated in vault_sources_exp/
-ipcMain.handle("exp:sync-fondfont-full", async () => {
-    const res = await syncFondFontFullCatalog({
-        onProgress: (prog) => emitToRenderer("exp-sync-progress", prog),
-        onChunk: (chunk) => emitToRenderer("exp-families-chunk", chunk),
-    });
-    if (needsBackgroundFoundryCatalogSync()) {
-        runQuietFoundryCatalogSync().catch(() => {});
-    }
-    return res;
-});
-
-ipcMain.handle("exp:sync-fontshub-full", async () => {
-    const res = await syncFontsHubFullCatalog({
-        onProgress: (prog) => emitToRenderer("exp-sync-progress", prog),
-        onChunk: (chunk) => emitToRenderer("exp-families-chunk", chunk),
-    });
-    if (needsBackgroundFoundryCatalogSync()) {
-        runQuietFoundryCatalogSync().catch(() => {});
-    }
-    return res;
-});
-
-ipcMain.handle("exp:cancel-sync", async () => {
-    cancelFoundryCatalogSync();
-    return cancelExpSync();
-});
-
-ipcMain.handle("exp:verify-arabic-fonts", async () => {
-    return await verifyFontsHubArabicCatalog({
-        onProgress: (prog) => emitToRenderer("exp-sync-progress", prog),
-        onChunk: (chunk) => emitToRenderer("exp-families-chunk", chunk),
-    });
-});
-
-ipcMain.handle("exp:get-foundry-catalog-stats", async () => {
-    return getFoundryCatalogStats();
-});
-
-ipcMain.handle("exp:sync-foundry-catalog", async () => {
-    const syncRes = await syncMasterFoundryCatalog({
-        includeMyFonts: true,
-        onProgress: (prog) => emitToRenderer("foundry-catalog-progress", prog),
-    });
-    const expRes = await applyFoundryCatalogToExpDb();
-    let arabicRes = null;
-    try {
-        arabicRes = await verifyFontsHubArabicCatalog({
-            onProgress: (prog) => emitToRenderer("exp-sync-progress", prog),
-            onChunk: (chunk) => emitToRenderer("exp-families-chunk", chunk),
-        });
-    } catch {}
-    return {
-        ok: syncRes.ok,
-        cancelled: syncRes.cancelled,
-        securityBlocked: syncRes.securityBlocked,
-        myfontsRateLimited: Boolean(syncRes.myfontsRateLimited),
-        error: syncRes.error,
-        stats: syncRes.stats,
-        enriched: expRes,
-        arabicVerified: arabicRes,
-        expFamilies: arabicRes?.expFamilies || expRes.expFamilies,
-        expStats: arabicRes?.expStats || expRes.expStats,
-    };
-});
-
-ipcMain.handle("exp:hydrate-batch", async (_ev, familyIds) => {
-    return await hydrateExpFamilies(familyIds);
-});
-
-ipcMain.handle("exp:download-family", async (_ev, familyId) => {
-    return await downloadAndExtractExpFamily(familyId);
-});
-
-ipcMain.handle("exp:clear-sandbox", async () => {
-    return clearExpSandbox();
 });
 
 // Khototi v8.0 Snapshot Sync & Multi-Mirror Engine

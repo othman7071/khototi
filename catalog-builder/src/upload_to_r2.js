@@ -71,21 +71,6 @@ async function uploadSnapshotDirToR2(snapshotDir) {
     }
 
     const prefix = (process.env.R2_PREFIX || "snapshots/v8").replace(/^\/+|\/+$/g, "");
-    const thumbsDir = path.join(snapshotDir, "thumbs");
-    if (fs.existsSync(thumbsDir)) {
-        for (const fn of fs.readdirSync(thumbsDir)) {
-            if (!fn.endsWith(".webp")) continue;
-            await putObjectR2({
-                accountId,
-                accessKeyId,
-                secretAccessKey,
-                bucket,
-                key: `${prefix}/thumbs/${fn}`,
-                body: fs.readFileSync(path.join(thumbsDir, fn)),
-                contentType: "image/webp",
-            });
-        }
-    }
 
     const previewsDir = path.join(snapshotDir, "previews");
     if (fs.existsSync(previewsDir)) {

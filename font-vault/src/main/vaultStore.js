@@ -16,7 +16,10 @@ const {
     copyPosterToVault,
 } = require("./telegramExportParser");
 const AdmZip = require("adm-zip");
-const { findVerifiedWebThumbnails, searchWebThumbnailCandidates, downloadAndCacheImage } = require("./webThumbnailService");
+// Legacy webThumbnailService removed; client-side posterEnricher handles promo posters.
+const findVerifiedWebThumbnails = async () => ({ thumbnails: [], source: "" });
+const searchWebThumbnailCandidates = async () => ({ candidates: [] });
+const downloadAndCacheImage = async () => null;
 const { deduplicateFamilyThumbnails, deduplicateDatabasePhotos } = require("./photoDeduplicator");
 const { TRUSTED_WEB_SOURCES, getFoundryProfile, getFontEditorialBio } = require("./foundryService");
 

@@ -85,17 +85,6 @@ contextBridge.exposeInMainWorld("fontVault", {
     getFontBio: (familyId) => ipcRenderer.invoke("vault:get-font-bio", familyId),
     backfillFoundries: () => ipcRenderer.invoke("vault:backfill-foundries"),
 
-    // Experimental Multi-Source R&D (v7.0-exp)
-    expSyncFondFontFull: () => ipcRenderer.invoke("exp:sync-fondfont-full"),
-    expSyncFontsHubFull: () => ipcRenderer.invoke("exp:sync-fontshub-full"),
-    expCancelSync: () => ipcRenderer.invoke("exp:cancel-sync"),
-    expHydrateBatch: (familyIds) => ipcRenderer.invoke("exp:hydrate-batch", familyIds),
-    expDownloadFamily: (familyId) => ipcRenderer.invoke("exp:download-family", familyId),
-    expClearSandbox: () => ipcRenderer.invoke("exp:clear-sandbox"),
-    expVerifyArabicFonts: () => ipcRenderer.invoke("exp:verify-arabic-fonts"),
-    expGetFoundryCatalogStats: () => ipcRenderer.invoke("exp:get-foundry-catalog-stats"),
-    expSyncFoundryCatalog: () => ipcRenderer.invoke("exp:sync-foundry-catalog"),
-
     // Khototi v8.0 Snapshot Sync & Multi-Mirror Engine
     v8GetSnapshotState: () => ipcRenderer.invoke("v8:get-snapshot-state"),
     v8GetDiscoverPayload: () => ipcRenderer.invoke("v8:get-discover-payload"),
