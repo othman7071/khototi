@@ -1,0 +1,881 @@
+const fs = require("fs");
+const path = require("path");
+const zlib = require("zlib");
+const crypto = require("crypto");
+const { pathToFileURL } = require("url");
+const paths = require("./paths");
+const { loadConfig, loadVaultDb, saveVaultDb } = require("./vaultStore");
+const { parseFontFile } = require("./fontParser");
+const { extractFontArchiveWithMedia } = require("./archiveExtractor");
+const { activateFontFaces, getActivationStatusMap } = require("./adobeBridge");
+
+const USER_AGENT =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+const CONTRAST_NAMES = ["", "low", "medium", "high"];
+const WIDTH_NAMES = ["", "condensed", "normal", "extended"];
+
+let memoryCache = null;
+
+function toFileUrl(absPath) {
+    if (!absPath) return "";
+    try {
+        return pathToFileURL(absPath).href;
+    } catch {
+        return `file:///${String(absPath).replace(/\\/g, "/")}`;
+    }
+}
+
+function getLocalDevSnapshotsDir() {
+    const candidates = [
+        path.resolve(__dirname, "../../../vault_snapshots"),
+        process.resourcesPath ? path.join(process.resourcesPath, "vault_snapshots") : "",
+    ].filter(Boolean);
+    for (const dir of candidates) {
+        if (fs.existsSync(path.join(dir, "manifest.json"))) {
+            return dir;
+        }
+    }
+    return null;
+}
+
+function getSnapshotDirs() {
+    const vp = paths.getPaths();
+    const cacheDir = path.join(vp.VAULT_DATA_DIR, "snapshot_cache");
+    const thumbsCacheDir = path.join(cacheDir, "thumbs");
+    const previewsCacheDir = path.join(cacheDir, "previews");
+    const v8FontsDir = path.join(vp.VAULT_DATA_DIR, "v8_fonts");
+    const v8ArchivesDir = path.join(vp.VAULT_DATA_DIR, "v8_archives");
+    const v8DownloadStateFile = path.join(vp.VAULT_DATA_DIR, "v8_downloads_state.json");
+    const localDevDir = getLocalDevSnapshotsDir();
+    paths.ensureDir(cacheDir);
+    paths.ensureDir(thumbsCacheDir);
+    paths.ensureDir(previewsCacheDir);
+    paths.ensureDir(v8FontsDir);
+    paths.ensureDir(v8ArchivesDir);
+    return {
+        cacheDir,
+        thumbsCacheDir,
+        previewsCacheDir,
+        v8FontsDir,
+        v8ArchivesDir,
+        v8DownloadStateFile,
+        localDevDir,
+    };
+}
+
+function loadDownloadsState() {
+    const { v8DownloadStateFile } = getSnapshotDirs();
+    if (!fs.existsSync(v8DownloadStateFile)) return {};
+    try {
+        return JSON.parse(fs.readFileSync(v8DownloadStateFile, "utf8")) || {};
+    } catch {
+        return {};
+    }
+}
+
+function saveDownloadsState(mapObj) {
+    const { v8DownloadStateFile } = getSnapshotDirs();
+    fs.writeFileSync(v8DownloadStateFile, JSON.stringify(mapObj || {}, null, 2), "utf8");
+}
+
+function readJsonOrGzip(filePath) {
+    if (!filePath || !fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath);
+    if (filePath.endsWith(".gz")) {
+        return JSON.parse(zlib.gunzipSync(raw).toString("utf8"));
+    }
+    return JSON.parse(raw.toString("utf8"));
+}
+
+function getConfiguredSnapshotBaseUrl() {
+    try {
+        const cfg = loadConfig();
+        const u = String(cfg.snapshotBaseUrl || cfg.settings?.snapshotBaseUrl || "").trim();
+        return u ? u.replace(/\/+$/, "") : "";
+    } catch {
+        return "";
+    }
+}
+
+function resolveSnapshotSourceDir() {
+    const { cacheDir, localDevDir } = getSnapshotDirs();
+    const cachedManifestPath = path.join(cacheDir, "manifest.json");
+    const localManifestPath = localDevDir ? path.join(localDevDir, "manifest.json") : "";
+
+    let cachedManifest = null;
+    let localManifest = null;
+    try { if (fs.existsSync(cachedManifestPath)) cachedManifest = JSON.parse(fs.readFileSync(cachedManifestPath, "utf8")); } catch {}
+    try { if (localManifestPath && fs.existsSync(localManifestPath)) localManifest = JSON.parse(fs.readFileSync(localManifestPath, "utf8")); } catch {}
+
+    const cachedComplete = cachedManifest && fs.existsSync(path.join(cacheDir, "catalog_master.json.gz"));
+    if (cachedComplete && (!localManifest || String(cachedManifest.generatedAt || "") >= String(localManifest.generatedAt || ""))) {
+        return { sourceDir: cacheDir, manifest: cachedManifest, mode: "cache" };
+    }
+    if (localManifest && fs.existsSync(path.join(localDevDir, "catalog_master.json.gz"))) {
+        return { sourceDir: localDevDir, manifest: localManifest, mode: "local" };
+    }
+    return { sourceDir: null, manifest: null, mode: "none" };
+}
+
+function buildFileSet(dirPath) {
+    const set = new Set();
+    if (!dirPath || !fs.existsSync(dirPath)) return set;
+    try {
+        for (const name of fs.readdirSync(dirPath)) {
+            set.add(name);
+        }
+    } catch {}
+    return set;
+}
+
+function invalidateSnapshotCache() {
+    memoryCache = null;
+}
+
+function loadSnapshotData(forceReload = false) {
+    if (memoryCache && !forceReload) return memoryCache;
+
+    const dirs = getSnapshotDirs();
+    const resolved = resolveSnapshotSourceDir();
+    if (!resolved.sourceDir || !resolved.manifest) {
+        return null;
+    }
+
+    const { sourceDir, manifest, mode } = resolved;
+    const baseUrl = getConfiguredSnapshotBaseUrl();
+
+    const catalogRaw = readJsonOrGzip(path.join(sourceDir, "catalog_master.json.gz"));
+    const popRaw = readJsonOrGzip(path.join(sourceDir, "popularity_and_packs.json.gz"));
+    const foundryRaw = readJsonOrGzip(path.join(sourceDir, "foundry_db.json.gz"));
+
+    const thumbFilesCache = buildFileSet(dirs.thumbsCacheDir);
+    const thumbFilesLocal = dirs.localDevDir ? buildFileSet(path.join(dirs.localDevDir, "thumbs")) : new Set();
+    const previewFilesCache = buildFileSet(dirs.previewsCacheDir);
+    const previewFilesLocal = dirs.localDevDir ? buildFileSet(path.join(dirs.localDevDir, "previews")) : new Set();
+
+    const localThumbsUrlPrefix = dirs.localDevDir ? toFileUrl(path.join(dirs.localDevDir, "thumbs")) + "/" : "";
+    const cacheThumbsUrlPrefix = toFileUrl(dirs.thumbsCacheDir) + "/";
+    const localPreviewsUrlPrefix = dirs.localDevDir ? toFileUrl(path.join(dirs.localDevDir, "previews")) + "/" : "";
+    const cachePreviewsUrlPrefix = toFileUrl(dirs.previewsCacheDir) + "/";
+
+    const canonicalById = new Map();
+    const rawFonts = Array.isArray(catalogRaw?.fonts) ? catalogRaw.fonts : [];
+    for (const f of rawFonts) {
+        if (!f || !f.canonicalId) continue;
+
+        let thumbUrl = "";
+        if (f.thumbHash) {
+            const fname = `${f.thumbHash}.webp`;
+            if (thumbFilesCache.has(fname)) thumbUrl = cacheThumbsUrlPrefix + fname;
+            else if (thumbFilesLocal.has(fname)) thumbUrl = localThumbsUrlPrefix + fname;
+            else if (baseUrl) thumbUrl = `${baseUrl}/thumbs/${fname}`;
+        }
+        if (!thumbUrl && f.posterUrlFallback) {
+            thumbUrl = f.posterUrlFallback;
+        }
+
+        let previewUrl = "";
+        if (f.previewWoff2) {
+            if (/^https?:\/\//i.test(f.previewWoff2)) {
+                previewUrl = f.previewWoff2;
+            } else {
+                const baseName = path.basename(f.previewWoff2);
+                if (previewFilesCache.has(baseName)) previewUrl = cachePreviewsUrlPrefix + baseName;
+                else if (previewFilesLocal.has(baseName)) previewUrl = localPreviewsUrlPrefix + baseName;
+                else if (baseUrl) previewUrl = `${baseUrl}/${f.previewWoff2.replace(/^\/+/, "")}`;
+            }
+        }
+
+        canonicalById.set(f.canonicalId, {
+            ...f,
+            _thumbUrl: thumbUrl,
+            _previewUrl: previewUrl,
+        });
+    }
+
+    memoryCache = {
+        mode,
+        sourceDir,
+        baseUrl,
+        manifest,
+        popularity: popRaw || { shelves: {}, packs: [] },
+        foundryDb: foundryRaw || { totalFoundries: 0, foundries: [] },
+        canonicalById,
+    };
+    return memoryCache;
+}
+
+function projectSnapshotFontForRenderer(f, dlRec = null, localMatch = null) {
+    const scripts = Array.isArray(f.scripts) ? f.scripts : [];
+    const hasAr = scripts.some((s) => /arab/i.test(s));
+    const hasEn = scripts.some((s) => /latin/i.test(s));
+    const scriptBadge = hasAr && hasEn ? "AR/EN" : hasAr ? "AR" : "EN";
+
+    const styleTokens = new Set();
+    for (const c of f.categories || []) styleTokens.add(String(c).toLowerCase());
+    const arMap = {
+        "نسخ": "naskh",
+        "كوفي": "kufic",
+        "رقعة": "ruqaa",
+        "ديواني": "diwani",
+        "ثلث": "thuluth",
+        "حر": "handwritten",
+        "عناوين": "display",
+        "هندسي": "geometric",
+        "مطبعي": "editorial",
+    };
+    for (const a of f.arabicStyles || []) {
+        const key = arMap[a] || String(a).toLowerCase();
+        styleTokens.add(key);
+    }
+
+    const contrastNum = Number(f.contrast || 0);
+    const widthNum = Number(f.widthMin || 2);
+    const thumbs = [];
+    if (dlRec?.thumbnails?.length) {
+        thumbs.push(...dlRec.thumbnails);
+    } else if (f._thumbUrl) {
+        thumbs.push(f._thumbUrl);
+    }
+
+    let faces = null;
+    if (dlRec?.faces?.length) {
+        faces = dlRec.faces;
+    } else if (localMatch?.faces?.length) {
+        faces = localMatch.faces;
+    } else if (Array.isArray(f.weightManifest) && f.weightManifest.length > 0) {
+        const fallbackPreview = f._previewUrl || "";
+        faces = f.weightManifest.map((wm) => ({
+            ps: `${f.slug}-${wm.weight || 400}`,
+            style: wm.style || "Regular",
+            weightClass: Number(wm.weight || 400),
+            opticalWeight: Number(wm.weight || 400),
+            file_path: wm.previewWoff2
+                ? (/^https?:\/\//i.test(wm.previewWoff2) ? wm.previewWoff2 : "")
+                : fallbackPreview,
+        }));
+    } else if (f._previewUrl) {
+        faces = [
+            {
+                ps: f.slug,
+                style: "Regular",
+                weightClass: f.weightMin || 400,
+                opticalWeight: f.weightMin || 400,
+                file_path: f._previewUrl,
+            },
+        ];
+    } else {
+        faces = [{ ps: f.slug, style: "Regular", weightClass: f.weightMin || 400 }];
+    }
+
+    return {
+        id: `v8_${f.canonicalId}`,
+        canonicalId: f.canonicalId,
+        isSnapshotCatalog: true,
+        localVaultId: localMatch?.id || dlRec?.vaultFamilyId || null,
+        downloaded: Boolean(dlRec?.faces?.length || localMatch?.faces?.length),
+        family: f.family,
+        postscript: faces[0]?.ps || f.slug,
+        slug: f.slug,
+        foundry: f.foundry || "",
+        foundryTier: Number(f.foundryTier || 0),
+        verifiedFoundry: Boolean(f.verifiedFoundry),
+        foundrySource: f.foundrySource || "",
+        foundryUrl: f.foundryUrl || "",
+        behanceUrl: f.behanceUrl || "",
+        fontsInUseCount: Number(f.fontsInUseCount || 0),
+        fontsInUseUrl: f.fontsInUseUrl || "",
+        designer: f.designer || "",
+        fontDescription: f.fontDescription || "",
+        script: scriptBadge,
+        supports_arabic: hasAr,
+        scripts,
+        languages: Array.isArray(f.languages) ? f.languages : [],
+        categories: Array.isArray(f.categories) ? f.categories : [],
+        arabicStyles: Array.isArray(f.arabicStyles) ? f.arabicStyles : [],
+        styles: Array.from(styleTokens),
+        stylesCount: Number(f.stylesCount || faces.length || 1),
+        isVariable: Boolean(f.isVariable),
+        weightMin: Number(f.weightMin || 400),
+        weightMax: Number(f.weightMax || f.weightMin || 400),
+        weightClass: Number(f.weightMin || 400),
+        opticalWeight: Number(f.weightMin || 400),
+        widthMin: Number(f.widthMin || 2),
+        widthMax: Number(f.widthMax || f.widthMin || 2),
+        widthProportion: WIDTH_NAMES[widthNum] || "normal",
+        xHeight: Number(f.xHeight || 0),
+        contrastNum,
+        contrast: CONTRAST_NAMES[contrastNum] || "medium",
+        hasItalic: Boolean(f.hasItalic),
+        hasBackslant: Boolean(f.hasBackslant),
+        isColor: Boolean(f.isColor),
+        capsOnly: Boolean(f.capsOnly),
+        hasTashkeel: Boolean(f.hasTashkeel),
+        hasArabicNumerals: Boolean(f.hasArabicNumerals),
+        capabilities: {
+            isVariable: Boolean(f.isVariable),
+            hasItalic: Boolean(f.hasItalic),
+            supportsTashkeel: Boolean(f.hasTashkeel),
+            supportsArabicIndicNumerals: Boolean(f.hasArabicNumerals),
+        },
+        features: Array.isArray(f.features) ? f.features : [],
+        tags: Array.isArray(f.tags) ? f.tags : [],
+        popularity: f.popularity || { score: 0, trendingScore: 0, badges: [] },
+        thumbnails: thumbs,
+        previewWoff2Url: f._previewUrl || "",
+        weightManifest: Array.isArray(f.weightManifest) ? f.weightManifest : [],
+        mirrors: Array.isArray(f.mirrors) ? f.mirrors : [],
+        faces,
+        glyphSample: dlRec?.glyphSample || localMatch?.glyphSample || null,
+        source: "snapshot_v8",
+    };
+}
+
+function getDiscoverBootPayload() {
+    const snap = loadSnapshotData(false);
+    if (!snap) {
+        return {
+            ok: false,
+            error: "No Phase 1 snapshot found locally or cached yet.",
+            manifest: null,
+            popularity: { shelves: {}, packs: [] },
+            featuredFonts: [],
+        };
+    }
+
+    const db = loadVaultDb();
+    const downloadsState = loadDownloadsState();
+    const localByNormName = new Map();
+    for (const lf of db.families || []) {
+        const key = String(lf.family || "").trim().toLowerCase();
+        if (key && !localByNormName.has(key)) localByNormName.set(key, lf);
+    }
+
+    const featuredIds = new Set();
+    for (const pk of snap.popularity?.packs || []) {
+        for (const id of pk.fontIds || []) featuredIds.add(id);
+    }
+    for (const arr of Object.values(snap.popularity?.shelves || {})) {
+        if (Array.isArray(arr)) {
+            for (const id of arr.slice(0, 30)) featuredIds.add(id);
+        }
+    }
+
+    const featuredFonts = [];
+    for (const cid of featuredIds) {
+        const f = snap.canonicalById.get(cid);
+        if (!f) continue;
+        const dlRec = downloadsState[f.canonicalId] || null;
+        const localMatch = localByNormName.get(String(f.family || "").trim().toLowerCase()) || null;
+        featuredFonts.push(projectSnapshotFontForRenderer(f, dlRec, localMatch));
+    }
+
+    return {
+        ok: true,
+        mode: snap.baseUrl ? "r2" : snap.mode,
+        snapshotBaseUrl: snap.baseUrl,
+        manifest: snap.manifest,
+        popularity: snap.popularity,
+        featuredFonts,
+    };
+}
+
+let cachedSlimJsonPayload = null;
+
+function getSlimCatalogIndexJson(forceRebuild = false) {
+    const snap = loadSnapshotData(false);
+    if (!snap) {
+        return { ok: false, error: "No Phase 1 snapshot found locally or cached yet." };
+    }
+    if (cachedSlimJsonPayload && !forceRebuild && cachedSlimJsonPayload.snapshotId === snap.manifest?.snapshotId) {
+        return cachedSlimJsonPayload;
+    }
+
+    const dirs = getSnapshotDirs();
+    const localThumbsPrefix = dirs.localDevDir ? toFileUrl(path.join(dirs.localDevDir, "thumbs")) + "/" : "";
+    const cacheThumbsPrefix = toFileUrl(dirs.thumbsCacheDir) + "/";
+    const localPreviewsPrefix = dirs.localDevDir ? toFileUrl(path.join(dirs.localDevDir, "previews")) + "/" : "";
+    const cachePreviewsPrefix = toFileUrl(dirs.previewsCacheDir) + "/";
+    const r2ThumbsPrefix = snap.baseUrl ? `${snap.baseUrl}/thumbs/` : "";
+    const r2PreviewsPrefix = snap.baseUrl ? `${snap.baseUrl}/previews/` : "";
+
+    const downloadsState = loadDownloadsState();
+    const rows = [];
+    for (const f of snap.canonicalById.values()) {
+        const dlRec = downloadsState[f.canonicalId] || null;
+        let thumbRef = "";
+        if (f._thumbUrl) {
+            if (localThumbsPrefix && f._thumbUrl.startsWith(localThumbsPrefix)) thumbRef = "L:" + f._thumbUrl.slice(localThumbsPrefix.length);
+            else if (cacheThumbsPrefix && f._thumbUrl.startsWith(cacheThumbsPrefix)) thumbRef = "C:" + f._thumbUrl.slice(cacheThumbsPrefix.length);
+            else if (r2ThumbsPrefix && f._thumbUrl.startsWith(r2ThumbsPrefix)) thumbRef = "R:" + f._thumbUrl.slice(r2ThumbsPrefix.length);
+            else thumbRef = f._thumbUrl;
+        }
+        let previewRef = "";
+        if (f._previewUrl) {
+            if (localPreviewsPrefix && f._previewUrl.startsWith(localPreviewsPrefix)) previewRef = "L:" + f._previewUrl.slice(localPreviewsPrefix.length);
+            else if (cachePreviewsPrefix && f._previewUrl.startsWith(cachePreviewsPrefix)) previewRef = "C:" + f._previewUrl.slice(cachePreviewsPrefix.length);
+            else if (r2PreviewsPrefix && f._previewUrl.startsWith(r2PreviewsPrefix)) previewRef = "R:" + f._previewUrl.slice(r2PreviewsPrefix.length);
+            else previewRef = f._previewUrl;
+        }
+
+        const hasDirect = Array.isArray(f.mirrors) && f.mirrors.some((m) => m.downloadType === "direct_archive" && m.url);
+        rows.push({
+            c: f.canonicalId,
+            f: f.family,
+            s: f.slug,
+            fn: f.foundry || "",
+            ft: f.foundryTier || 0,
+            vf: f.verifiedFoundry ? 1 : 0,
+            fiu: f.fontsInUseCount || 0,
+            sc: f.scripts || [],
+            lg: f.languages || [],
+            ct: f.categories || [],
+            ar: f.arabicStyles || [],
+            st: f.stylesCount || 1,
+            v: f.isVariable ? 1 : 0,
+            w0: f.weightMin || 400,
+            w1: f.weightMax || f.weightMin || 400,
+            wd: f.widthMin || 2,
+            xh: f.xHeight || 0,
+            cn: f.contrast || 0,
+            it: f.hasItalic ? 1 : 0,
+            cl: f.isColor ? 1 : 0,
+            cp: f.capsOnly ? 1 : 0,
+            tk: f.hasTashkeel ? 1 : 0,
+            nu: f.hasArabicNumerals ? 1 : 0,
+            fe: f.features || [],
+            tg: f.tags || [],
+            p: f.popularity?.score || 0,
+            tr: f.popularity?.trendingScore || 0,
+            th: thumbRef,
+            pv: previewRef,
+            dm: hasDirect ? 1 : 0,
+            mc: Array.isArray(f.mirrors) ? f.mirrors.length : 0,
+            dl: dlRec?.faces?.length ? 1 : 0,
+        });
+    }
+
+    const payload = {
+        ok: true,
+        snapshotId: snap.manifest?.snapshotId || "",
+        prefixes: {
+            localThumb: localThumbsPrefix,
+            cacheThumb: cacheThumbsPrefix,
+            r2Thumb: r2ThumbsPrefix,
+            localPreview: localPreviewsPrefix,
+            cachePreview: cachePreviewsPrefix,
+            r2Preview: r2PreviewsPrefix,
+        },
+        json: JSON.stringify(rows),
+    };
+    cachedSlimJsonPayload = payload;
+    return payload;
+}
+
+function getFontDetails(canonicalIdRaw) {
+    const canonicalId = String(canonicalIdRaw || "").replace(/^v8_/, "");
+    const snap = loadSnapshotData(false);
+    if (!snap) return { ok: false, error: "Snapshot not loaded" };
+    const f = snap.canonicalById.get(canonicalId);
+    if (!f) return { ok: false, error: "Not found" };
+    const downloadsState = loadDownloadsState();
+    const dlRec = downloadsState[canonicalId] || null;
+    const db = loadVaultDb();
+    const localMatch = (db.families || []).find(
+        (lf) => lf.canonicalId === canonicalId || String(lf.family || "").trim().toLowerCase() === String(f.family || "").trim().toLowerCase()
+    ) || null;
+    return {
+        ok: true,
+        family: projectSnapshotFontForRenderer(f, dlRec, localMatch),
+    };
+}
+
+function getSnapshotBootPayload() {
+    const snap = loadSnapshotData(false);
+    if (!snap) {
+        return {
+            ok: false,
+            error: "No Phase 1 snapshot found locally or cached yet.",
+            manifest: null,
+            popularity: { shelves: {}, packs: [] },
+            foundries: [],
+            catalogFonts: [],
+        };
+    }
+
+    const db = loadVaultDb();
+    const downloadsState = loadDownloadsState();
+    const localByNormName = new Map();
+    for (const lf of db.families || []) {
+        const key = String(lf.family || "").trim().toLowerCase();
+        if (key && !localByNormName.has(key)) localByNormName.set(key, lf);
+    }
+
+    const catalogFonts = [];
+    for (const f of snap.canonicalById.values()) {
+        const dlRec = downloadsState[f.canonicalId] || null;
+        const localMatch = localByNormName.get(String(f.family || "").trim().toLowerCase()) || null;
+        catalogFonts.push(projectSnapshotFontForRenderer(f, dlRec, localMatch));
+    }
+
+    return {
+        ok: true,
+        mode: snap.baseUrl ? "r2" : snap.mode,
+        snapshotBaseUrl: snap.baseUrl,
+        manifest: snap.manifest,
+        popularity: snap.popularity,
+        foundries: snap.foundryDb?.foundries || [],
+        catalogFonts,
+    };
+}
+
+async function fetchUrlBuffer(url, timeoutMs = 45000) {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), timeoutMs);
+    try {
+        const res = await fetch(url, {
+            redirect: "follow",
+            signal: ac.signal,
+            headers: {
+                "User-Agent": USER_AGENT,
+                Accept: "*/*",
+            },
+        });
+        if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+        }
+        const contentType = String(res.headers.get("content-type") || "").toLowerCase();
+        const arrBuf = await res.arrayBuffer();
+        const buffer = Buffer.from(arrBuf);
+        return { buffer, contentType, finalUrl: res.url || url };
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+function verifyArchiveBuffer(buffer, contentType = "") {
+    if (!buffer || buffer.length < 128) return { valid: false, ext: "", reason: "Empty response" };
+    const b0 = buffer[0], b1 = buffer[1], b2 = buffer[2], b3 = buffer[3];
+    // HTML error/login/bot page guard
+    const headStr = buffer.slice(0, 64).toString("utf8").trimStart().toLowerCase();
+    if (contentType.includes("text/html") || headStr.startsWith("<!doctype") || headStr.startsWith("<html") || headStr.startsWith("<script")) {
+        return { valid: false, ext: "", reason: "Received HTML challenge/error instead of font archive" };
+    }
+    if (b0 === 0x50 && b1 === 0x4b) return { valid: true, ext: ".zip" }; // PK..
+    if (b0 === 0x52 && b1 === 0x61 && b2 === 0x72 && b3 === 0x21) return { valid: true, ext: ".rar" }; // Rar!
+    if (b0 === 0x37 && b1 === 0x7a && b2 === 0xbc && b3 === 0xaf) return { valid: true, ext: ".7z" }; // 7z
+    if (b0 === 0x4f && b1 === 0x54 && b2 === 0x54 && b3 === 0x4f) return { valid: true, ext: ".otf" }; // OTTO
+    if (b0 === 0x00 && b1 === 0x01 && b2 === 0x00 && b3 === 0x00) return { valid: true, ext: ".ttf" }; // TTF
+    return { valid: false, ext: "", reason: "Unrecognized binary signature" };
+}
+
+function registerExtractedSnapshotFamily(canonFont, parsedFaces, bestParsed, extractedImages, extractDir) {
+    const dlState = loadDownloadsState();
+    const record = {
+        canonicalId: canonFont.canonicalId,
+        family: bestParsed?.family || canonFont.family,
+        foundry: canonFont.foundry || bestParsed?.foundry || "",
+        faces: parsedFaces,
+        glyphSample: bestParsed?.glyphSample || null,
+        thumbnails: extractedImages || [],
+        extractDir,
+        downloadedAt: new Date().toISOString(),
+    };
+    dlState[canonFont.canonicalId] = record;
+    saveDownloadsState(dlState);
+
+    // Also reflect in vault_db.json if already tracked or if user downloads into Vault
+    const db = loadVaultDb();
+    let existing = db.families.find(
+        (lf) =>
+            lf.canonicalId === canonFont.canonicalId ||
+            String(lf.family || "").trim().toLowerCase() === String(canonFont.family || "").trim().toLowerCase()
+    );
+    if (!existing) {
+        existing = {
+            id: `v8_${canonFont.canonicalId}`,
+            canonicalId: canonFont.canonicalId,
+            family: record.family,
+            postscript: parsedFaces[0].ps,
+            foundry: record.foundry,
+            designer: canonFont.designer || bestParsed?.designer || "",
+            fontDescription: canonFont.fontDescription || bestParsed?.fontDescription || "",
+            script: bestParsed?.script || (canonFont.scripts?.includes("Arabic") ? "AR" : "EN"),
+            supports_arabic: Boolean(bestParsed?.supports_arabic || canonFont.scripts?.includes("Arabic")),
+            styles: Array.from(new Set([...(canonFont.categories || []).map((c) => c.toLowerCase()), ...(bestParsed?.styles || [])])),
+            weightClass: bestParsed?.weightClass || canonFont.weightMin || 400,
+            opticalWeight: bestParsed?.opticalWeight || canonFont.weightMin || 400,
+            contrast: bestParsed?.contrast || CONTRAST_NAMES[canonFont.contrast] || "medium",
+            widthProportion: bestParsed?.widthProportion || WIDTH_NAMES[canonFont.widthMin] || "normal",
+            capabilities: bestParsed?.capabilities || {
+                isVariable: Boolean(canonFont.isVariable),
+                hasItalic: Boolean(canonFont.hasItalic),
+                supportsTashkeel: Boolean(canonFont.hasTashkeel),
+                supportsArabicIndicNumerals: Boolean(canonFont.hasArabicNumerals),
+            },
+            variableAxes: bestParsed?.variableAxes || [],
+            variableInstances: bestParsed?.variableInstances || [],
+            glyphSample: bestParsed?.glyphSample || null,
+            thumbnails: canonFont._thumbUrl ? [canonFont._thumbUrl] : (extractedImages || []),
+            faces: parsedFaces,
+            source: "snapshot_v8",
+            addedAt: record.downloadedAt,
+        };
+        db.families.unshift(existing);
+    } else {
+        // Merge faces safely without losing existing thumbnails
+        const seenPs = new Set((existing.faces || []).map((x) => x.ps));
+        for (const fc of parsedFaces) {
+            if (!seenPs.has(fc.ps) && fs.existsSync(fc.file_path)) {
+                existing.faces.push(fc);
+                seenPs.add(fc.ps);
+            }
+        }
+        if (!existing.canonicalId) existing.canonicalId = canonFont.canonicalId;
+        if (!existing.foundry && record.foundry) existing.foundry = record.foundry;
+    }
+    saveVaultDb(db);
+    record.vaultFamilyId = existing.id;
+    dlState[canonFont.canonicalId] = record;
+    saveDownloadsState(dlState);
+    return { dlRecord: record, vaultFamily: existing };
+}
+
+async function downloadMirrorForFont(canonicalIdRaw, preferredMirrorIndex = null, activateAfter = false) {
+    const canonicalId = String(canonicalIdRaw || "").replace(/^v8_/, "");
+    const snap = loadSnapshotData(false);
+    if (!snap) return { ok: false, error: "Snapshot database is not loaded." };
+    const canonFont = snap.canonicalById.get(canonicalId);
+    if (!canonFont) return { ok: false, error: `Font '${canonicalId}' not found in catalog.` };
+
+    const dlState = loadDownloadsState();
+    const existingDl = dlState[canonicalId];
+    if (preferredMirrorIndex == null && existingDl?.faces?.length && existingDl.faces.some((fc) => fs.existsSync(fc.file_path))) {
+        let actRes = null;
+        if (activateAfter) {
+            actRes = await activateFontFaces(existingDl, null);
+        }
+        return {
+            ok: true,
+            alreadyDownloaded: true,
+            family: projectSnapshotFontForRenderer(canonFont, existingDl, null),
+            activation: actRes,
+            activationMap: getActivationStatusMap().map,
+        };
+    }
+
+    const mirrors = Array.isArray(canonFont.mirrors) ? canonFont.mirrors.slice() : [];
+    if (mirrors.length === 0) {
+        return { ok: false, error: "No download mirrors recorded for this font." };
+    }
+
+    if (preferredMirrorIndex != null && mirrors[preferredMirrorIndex]) {
+        const chosen = mirrors[preferredMirrorIndex];
+        if (chosen.downloadType === "external_page" || !chosen.url) {
+            return {
+                ok: false,
+                externalOnly: true,
+                mirror: chosen,
+                externalUrl: chosen.pageUrl || chosen.url,
+                passwordHint: chosen.passwordHint || null,
+                error: `${chosen.label || chosen.source} requires opening the source page in your browser.`,
+            };
+        }
+    }
+
+    const candidates =
+        preferredMirrorIndex != null && mirrors[preferredMirrorIndex]
+            ? [mirrors[preferredMirrorIndex]]
+            : mirrors
+                  .filter((m) => m.downloadType === "direct_archive" && m.url)
+                  .sort((a, b) => Number(a.priority || 9) - Number(b.priority || 9));
+
+    const externalMirrors = mirrors.filter((m) => m.pageUrl || m.url);
+
+    if (candidates.length === 0) {
+        const firstExt = externalMirrors[0] || null;
+        return {
+            ok: false,
+            externalOnly: true,
+            mirror: firstExt,
+            externalUrl: firstExt?.pageUrl || firstExt?.url || "",
+            passwordHint: firstExt?.passwordHint || null,
+            error: "Only external source pages are available for this font.",
+        };
+    }
+
+    const dirs = getSnapshotDirs();
+    const attemptedErrors = [];
+
+    for (const mirror of candidates) {
+        try {
+            const { buffer, contentType } = await fetchUrlBuffer(mirror.url, 45000);
+            const sig = verifyArchiveBuffer(buffer, contentType);
+            if (!sig.valid) {
+                attemptedErrors.push(`${mirror.label || mirror.source}: ${sig.reason}`);
+                continue;
+            }
+            const archFile = path.join(dirs.v8ArchivesDir, `${canonicalId}_${mirror.source || "mirror"}${sig.ext}`);
+            fs.writeFileSync(archFile, buffer);
+
+            const extractDir = path.join(dirs.v8FontsDir, canonicalId);
+            if (fs.existsSync(extractDir)) fs.rmSync(extractDir, { recursive: true, force: true });
+            paths.ensureDir(extractDir);
+
+            const media = await extractFontArchiveWithMedia(archFile, extractDir, 0, {
+                password: mirror.passwordHint || null,
+            });
+            if (!media.fonts || media.fonts.length === 0) {
+                attemptedErrors.push(`${mirror.label || mirror.source}: No .ttf/.otf font files inside archive`);
+                continue;
+            }
+
+            const parsedFaces = [];
+            let bestParsed = null;
+            for (const fp of media.fonts) {
+                const parsed = parseFontFile(fp, "");
+                if (!parsed) continue;
+                if (!bestParsed) bestParsed = parsed;
+                parsedFaces.push({
+                    ps: parsed.postscript || path.basename(fp, path.extname(fp)),
+                    style: parsed.styleName || "Regular",
+                    file_path: fp,
+                    weightClass: parsed.weightClass || 400,
+                    opticalWeight: parsed.opticalWeight || parsed.weightClass || 400,
+                    contrast: parsed.contrast || "low",
+                    widthProportion: parsed.widthProportion || "normal",
+                    isVariable: Boolean(parsed.capabilities?.isVariable),
+                    variableAxes: parsed.variableAxes || [],
+                    variableInstances: parsed.variableInstances || [],
+                });
+            }
+
+            if (parsedFaces.length === 0) {
+                attemptedErrors.push(`${mirror.label || mirror.source}: Extracted files could not be parsed as OpenType/TrueType`);
+                continue;
+            }
+
+            const reg = registerExtractedSnapshotFamily(canonFont, parsedFaces, bestParsed, media.images, extractDir);
+            let actRes = null;
+            if (activateAfter) {
+                actRes = await activateFontFaces(reg.dlRecord, null);
+            }
+
+            return {
+                ok: true,
+                mirrorUsed: mirror,
+                extractedCount: parsedFaces.length,
+                family: projectSnapshotFontForRenderer(canonFont, reg.dlRecord, reg.vaultFamily),
+                vaultFamily: reg.vaultFamily,
+                activation: actRes,
+                activationMap: getActivationStatusMap().map,
+                attemptedErrors,
+            };
+        } catch (err) {
+            attemptedErrors.push(`${mirror.label || mirror.source}: ${err.message}`);
+        }
+    }
+
+    const fallbackExt = externalMirrors.find((m) => m.downloadType === "external_page") || externalMirrors[0] || null;
+    return {
+        ok: false,
+        attemptedErrors,
+        externalFallback: fallbackExt
+            ? {
+                  source: fallbackExt.source,
+                  label: fallbackExt.label,
+                  url: fallbackExt.pageUrl || fallbackExt.url,
+                  passwordHint: fallbackExt.passwordHint || null,
+              }
+            : null,
+        error: attemptedErrors.join(" · ") || "All direct mirrors failed.",
+    };
+}
+
+async function syncSnapshotsFromRemote() {
+    const baseUrl = getConfiguredSnapshotBaseUrl();
+    if (!baseUrl) {
+        invalidateSnapshotCache();
+        const state = getSnapshotBootPayload();
+        return {
+            ok: state.ok,
+            mode: state.mode,
+            updated: false,
+            message: state.ok ? "Loaded verified local Phase 1 snapshot." : "No Cloudflare R2 URL configured and no local snapshot found.",
+            manifest: state.manifest,
+        };
+    }
+
+    const { cacheDir } = getSnapshotDirs();
+    const manifestRes = await fetchUrlBuffer(`${baseUrl}/manifest.json`, 20000);
+    const remoteManifest = JSON.parse(manifestRes.buffer.toString("utf8"));
+    const localManifestPath = path.join(cacheDir, "manifest.json");
+    let currentManifest = null;
+    try { if (fs.existsSync(localManifestPath)) currentManifest = JSON.parse(fs.readFileSync(localManifestPath, "utf8")); } catch {}
+
+    const requiredFiles = ["catalog_master.json.gz", "popularity_and_packs.json.gz", "foundry_db.json.gz"];
+    const downloaded = [];
+    for (const relName of requiredFiles) {
+        const expectedSha = remoteManifest.checksums?.[relName];
+        const destPath = path.join(cacheDir, relName);
+        if (currentManifest && currentManifest.snapshotId === remoteManifest.snapshotId && fs.existsSync(destPath)) {
+            continue;
+        }
+        const dl = await fetchUrlBuffer(`${baseUrl}/${relName}`, 120000);
+        if (expectedSha) {
+            const actualSha = crypto.createHash("sha256").update(dl.buffer).digest("hex");
+            if (actualSha !== expectedSha) {
+                throw new Error(`Checksum mismatch on ${relName}`);
+            }
+        }
+        fs.writeFileSync(destPath, dl.buffer);
+        downloaded.push(relName);
+    }
+
+    fs.writeFileSync(localManifestPath, JSON.stringify(remoteManifest, null, 2), "utf8");
+    invalidateSnapshotCache();
+    cachedSlimJsonPayload = null;
+    const payload = getDiscoverBootPayload();
+    return {
+        ok: true,
+        mode: "r2",
+        updated: downloaded.length > 0,
+        downloadedFiles: downloaded,
+        manifest: remoteManifest,
+        popularity: payload.popularity,
+        featuredFonts: payload.featuredFonts,
+    };
+}
+
+function getFontMirrors(canonicalIdRaw) {
+    const canonicalId = String(canonicalIdRaw || "").replace(/^v8_/, "");
+    const snap = loadSnapshotData(false);
+    if (!snap) return { ok: false, mirrors: [] };
+    const f = snap.canonicalById.get(canonicalId);
+    if (!f) return { ok: false, mirrors: [] };
+    return {
+        ok: true,
+        canonicalId,
+        mirrors: Array.isArray(f.mirrors) ? f.mirrors : [],
+    };
+}
+
+function isDownloadedSnapshotFont(familyId) {
+    const canonicalId = String(familyId || "").replace(/^v8_/, "");
+    const dlState = loadDownloadsState();
+    return dlState[canonicalId] || null;
+}
+
+module.exports = {
+    loadSnapshotData,
+    invalidateSnapshotCache,
+    getSnapshotBootPayload,
+    getDiscoverBootPayload,
+    getSlimCatalogIndexJson,
+    getFontDetails,
+    downloadMirrorForFont,
+    syncSnapshotsFromRemote,
+    getFontMirrors,
+    isDownloadedSnapshotFont,
+};

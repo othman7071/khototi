@@ -54,6 +54,17 @@ const {
     verifyFontsHubArabicCatalog,
 } = require("./expExternalSources");
 const {
+    loadSnapshotData,
+    getSnapshotBootPayload,
+    getDiscoverBootPayload,
+    getSlimCatalogIndexJson,
+    getFontDetails,
+    downloadMirrorForFont,
+    syncSnapshotsFromRemote,
+    getFontMirrors,
+    isDownloadedSnapshotFont,
+} = require("./snapshotSync");
+const {
     syncMasterFoundryCatalog,
     getFoundryCatalogStats,
     needsBackgroundFoundryCatalogSync,
@@ -251,14 +262,40 @@ function createWindow(forceShow = null) {
     });
 
     if (process.env.FONT_VAULT_SMOKE_TEST === "1") {
+        mainWindow.webContents.on("console-message", (_ev, level, message, line) => {
+            if (level >= 2 || /v8|ERR|error/i.test(message)) {
+                console.log(`[RENDERER:${level}@${line}] ${message}`);
+            }
+        });
         mainWindow.webContents.on("did-finish-load", () => {
             setTimeout(async () => {
                 try {
                     const checks = await mainWindow.webContents.executeJavaScript(`
                         (async () => {
+                            // Wait up to 8s for 70k Phase 1 snapshot hydration to finish
+                            const waitStart = Date.now();
+                            while (Date.now() - waitStart < 8000) {
+                                if (window.__v8Err || (document.querySelectorAll(".discover-font-card").length > 0 && Number(document.getElementById("count-all")?.textContent || "0") > 1000)) break;
+                                await new Promise((r) => setTimeout(r, 150));
+                            }
+                            const v8Err = window.__v8Err || null;
+
                             const domTitle = document.title;
                             const versionBadge = document.querySelector(".version-badge")?.textContent;
                             const hasBridge = typeof window.fontVault.getState === "function";
+                            const v8HasBridge = typeof window.fontVault.v8GetSnapshotState === "function" && typeof window.fontVault.v8DownloadMirror === "function";
+                            const defaultTabIsDiscover = document.getElementById("btn-tab-discover")?.classList.contains("active") && !document.getElementById("view-discover")?.classList.contains("hidden") && document.getElementById("view-library")?.classList.contains("hidden");
+                            const discoverPacksCount = document.querySelectorAll(".pack-card").length;
+                            const discoverShelvesCount = document.querySelectorAll("#discover-shelves-container .discover-section").length;
+                            const discoverCardsCount = document.querySelectorAll(".discover-font-card").length;
+                            document.querySelector('#discover-script-pills .seg-pill[data-dscript="arabic"]')?.click();
+                            const discoverArabicShelvesCount = document.querySelectorAll("#discover-shelves-container .discover-section").length;
+                            document.querySelector('#discover-script-pills .seg-pill[data-dscript="ALL"]')?.click();
+
+                            // Switch to Library Tab for full Library & Facet tests
+                            document.getElementById("btn-tab-library").click();
+                            await new Promise((r) => setTimeout(r, 120));
+
                             const countText = document.getElementById("adobe-active-count")?.textContent;
                             const devToolbarHidden = getComputedStyle(document.getElementById("dev-toolbar")).display === "none";
                             const carouselBtns = document.querySelectorAll(".carousel-btn").length;
@@ -593,6 +630,32 @@ function createWindow(forceShow = null) {
                                 checkedCbBg,
                                 varAxesVisible,
                                 varSliderCount,
+                                // Khototi v8.0 Phase 2 Checks
+                                v8Err,
+                                v8HasBridge,
+                                defaultTabIsDiscover,
+                                discoverPacksCount,
+                                discoverShelvesCount,
+                                discoverCardsCount,
+                                discoverArabicShelvesCount,
+                                v8AllCount: Number(document.getElementById("count-all")?.textContent || "0"),
+                                v8QuickTagsCount: document.querySelectorAll(".quick-tag-pill").length,
+                                v8MirrorCheck: await (async () => {
+                                    const t0 = performance.now();
+                                    document.querySelector('#family-size-pills [data-fsize="1-3"]')?.click();
+                                    const filterMs = Math.round(performance.now() - t0);
+                                    const filteredLbl = document.getElementById("visible-count-label")?.textContent || "";
+                                    document.getElementById("btn-sidebar-reset")?.click();
+                                    document.querySelector(".font-card")?.click();
+                                    await new Promise((r) => setTimeout(r, 150));
+                                    const mirrorsBtnVisible = !document.getElementById("btn-drawer-mirrors")?.classList.contains("hidden");
+                                    const mirrorsBtnText = document.getElementById("btn-drawer-mirrors")?.textContent || "";
+                                    document.getElementById("btn-close-drawer")?.click();
+                                    document.getElementById("btn-tab-identifier")?.click();
+                                    const identifierVisible = !document.getElementById("view-identifier")?.classList.contains("hidden");
+                                    document.getElementById("btn-tab-discover")?.click();
+                                    return { filterMs, filteredLbl, mirrorsBtnVisible, mirrorsBtnText, identifierVisible };
+                                })(),
                             };
                         })();
                     `);
@@ -1177,7 +1240,29 @@ ipcMain.handle("vault:change-root-folder", async (_ev, opts) => {
 ipcMain.handle("adobe:activate", async (_ev, { familyId, facePostscripts }) => {
     let fam = null;
     let expDownloadedPayload = null;
-    if (String(familyId || "").startsWith("exp_")) {
+    let v8UpdatedFamily = null;
+    if (String(familyId || "").startsWith("v8_")) {
+        const dlExisting = isDownloadedSnapshotFont(familyId);
+        if (dlExisting && dlExisting.faces?.length && dlExisting.faces.some((fc) => fs.existsSync(fc.file_path))) {
+            fam = dlExisting;
+        } else {
+            const dlRes = await downloadMirrorForFont(familyId, null, true);
+            if (!dlRes || !dlRes.ok) {
+                const err = new Error(dlRes?.error || "Could not download font from mirrors.");
+                err.externalFallback = dlRes?.externalFallback || null;
+                throw err;
+            }
+            return {
+                ...(dlRes.activation || { ok: true }),
+                v8Family: dlRes.family,
+                vaultFamily: dlRes.vaultFamily,
+                mirrorUsed: dlRes.mirrorUsed,
+                activationMap: dlRes.activationMap,
+                adobeCommonWritable: getActivationStatusMap().adobeCommonWritable,
+                masterFavoritesCount: getActivationStatusMap().master.count,
+            };
+        }
+    } else if (String(familyId || "").startsWith("exp_")) {
         fam = findExpFamilyById(familyId);
         if (!fam) throw new Error("Experimental font not found in R&D sandbox.");
         if (fam.expStatus === "catalog_only") {
@@ -1200,6 +1285,7 @@ ipcMain.handle("adobe:activate", async (_ev, { familyId, facePostscripts }) => {
     return {
         ...res,
         ...(expDownloadedPayload || {}),
+        ...(v8UpdatedFamily ? { v8Family: v8UpdatedFamily } : {}),
         activationMap: activation.map,
         adobeCommonWritable: activation.adobeCommonWritable,
         masterFavoritesCount: activation.master.count,
@@ -1207,9 +1293,14 @@ ipcMain.handle("adobe:activate", async (_ev, { familyId, facePostscripts }) => {
 });
 
 ipcMain.handle("adobe:deactivate", async (_ev, { familyId, facePostscripts, removeFiles }) => {
-    const fam = String(familyId || "").startsWith("exp_")
-        ? findExpFamilyById(familyId)
-        : loadVaultDb().families.find((f) => f.id === familyId);
+    let fam = null;
+    if (String(familyId || "").startsWith("v8_")) {
+        fam = isDownloadedSnapshotFont(familyId) || loadVaultDb().families.find((f) => f.id === familyId);
+    } else if (String(familyId || "").startsWith("exp_")) {
+        fam = findExpFamilyById(familyId);
+    } else {
+        fam = loadVaultDb().families.find((f) => f.id === familyId);
+    }
     if (!fam) throw new Error("Font family not found in Vault.");
     const res = await deactivateFontFaces(fam, facePostscripts, removeFiles !== false);
     const activation = getActivationStatusMap();
@@ -1227,9 +1318,25 @@ ipcMain.handle("vault:get-foundry-profile", async (_ev, foundryName) => {
 });
 
 ipcMain.handle("vault:get-font-bio", async (_ev, familyId) => {
-    const fam = String(familyId || "").startsWith("exp_")
-        ? findExpFamilyById(familyId)
-        : loadVaultDb().families.find((f) => f.id === familyId);
+    let fam = null;
+    if (String(familyId || "").startsWith("v8_")) {
+        const snap = loadSnapshotData(false);
+        const cf = snap?.canonicalById?.get(String(familyId).replace(/^v8_/, ""));
+        if (cf) {
+            fam = {
+                id: familyId,
+                family: cf.family,
+                foundry: cf.foundry,
+                designer: cf.designer,
+                fontDescription: cf.fontDescription || "",
+                fontDescriptionSource: cf.foundrySource || "",
+            };
+        }
+    } else if (String(familyId || "").startsWith("exp_")) {
+        fam = findExpFamilyById(familyId);
+    } else {
+        fam = loadVaultDb().families.find((f) => f.id === familyId);
+    }
     if (!fam) return { ok: false };
     return await getFontEditorialBio(fam);
 });
@@ -1344,6 +1451,35 @@ ipcMain.handle("exp:download-family", async (_ev, familyId) => {
 
 ipcMain.handle("exp:clear-sandbox", async () => {
     return clearExpSandbox();
+});
+
+// Khototi v8.0 Snapshot Sync & Multi-Mirror Engine
+ipcMain.handle("v8:get-snapshot-state", async () => {
+    return getSnapshotBootPayload();
+});
+
+ipcMain.handle("v8:get-discover-payload", async () => {
+    return getDiscoverBootPayload();
+});
+
+ipcMain.handle("v8:get-catalog-index", async () => {
+    return getSlimCatalogIndexJson(false);
+});
+
+ipcMain.handle("v8:get-font-details", async (_ev, familyId) => {
+    return getFontDetails(familyId);
+});
+
+ipcMain.handle("v8:sync-snapshots", async () => {
+    return await syncSnapshotsFromRemote();
+});
+
+ipcMain.handle("v8:download-mirror", async (_ev, { familyId, mirrorIndex = null, activateAfter = true }) => {
+    return await downloadMirrorForFont(familyId, mirrorIndex, activateAfter !== false);
+});
+
+ipcMain.handle("v8:get-font-mirrors", async (_ev, familyId) => {
+    return getFontMirrors(familyId);
 });
 
 ipcMain.handle("adobe:activate-batch", async (_ev, { familyIds = [], deactivateOthers = false }) => {

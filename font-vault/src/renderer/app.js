@@ -92,15 +92,58 @@
         foundrySearchQuery: "",
         selectedLanguages: new Set(),
         languageSearchQuery: "",
+        // Khototi v8.0 State
+        activeTab: "discover",
+        discoverScript: "ALL",
+        activePackId: null,
+        v8Manifest: null,
+        v8Popularity: { shelves: {}, packs: [] },
+        v8Foundries: [],
+        v8Families: [],
+        v8ByCanonicalId: new Map(),
+        unifiedPool: [],
+        xHeightMin: 1,
+        xHeightMax: 3,
+        caseFilter: "ALL",
+        familySizeFilter: "all",
+        techVariable: false,
+        techColor: false,
+        verifiedFoundryOnly: false,
+        fiuFeaturedOnly: false,
+        selectedOtFeatures: new Set(),
+        selectedTags: new Set(),
+        tagSearchQuery: "",
+        showAllTags: false,
+        sidebarCollapsed: false,
+        _cachedLangEntries: [],
+        _cachedFoundryEntries: [],
+        _cachedTagEntries: [],
     };
 
     function findKnownFamily(familyId) {
         if (!familyId) return null;
-        return state.families.find((f) => f.id === familyId) || (state.expFamilies || []).find((f) => f.id === familyId) || null;
+        const cid = String(familyId).replace(/^v8_/, "");
+        return (
+            state.families.find((f) => f.id === familyId || f.canonicalId === cid) ||
+            state.v8ByCanonicalId.get(cid) ||
+            state.unifiedPool.find((f) => f.id === familyId) ||
+            (state.expFamilies || []).find((f) => f.id === familyId) ||
+            null
+        );
+    }
+
+    function hasDirectArchiveMirror(fam) {
+        if (typeof fam?._hasDirectMirror === "boolean") return fam._hasDirectMirror;
+        return Array.isArray(fam?.mirrors) && fam.mirrors.some((m) => m.downloadType === "direct_archive" && m.url);
     }
 
     function getActivationButtonText(fam, activated, isDrawer = false) {
         if (activated) return isDrawer ? "✓ Active in Adobe (Deactivate)" : "✓ Active in Adobe";
+        if (fam?.isSnapshotCatalog && !fam.downloaded) {
+            const mCount = fam._mirrorsCount ?? fam.mirrors?.length ?? 0;
+            if (!hasDirectArchiveMirror(fam) && mCount > 0) return "Get on Source ↗";
+            return isDrawer ? "Download & Activate" : "Download";
+        }
         if (fam?.isExperimentalSource) {
             if (fam.expStatus === "external_only") return "Get on Source ↗";
             if (fam.expStatus === "catalog_only") return "Download & Activate";
@@ -251,6 +294,45 @@
     const btnUpdateAvailable = $("btn-update-available");
     const updatePillLabel = $("update-pill-label");
     const adobeActiveCount = $("adobe-active-count");
+
+    // Khototi v8.0 Navigation, Discover, & Facets DOM
+    const btnTabDiscover = $("btn-tab-discover");
+    const btnTabLibrary = $("btn-tab-library");
+    const btnTabIdentifier = $("btn-tab-identifier");
+    const viewDiscoverEl = $("view-discover");
+    const viewLibraryEl = $("view-library");
+    const viewIdentifierEl = $("view-identifier");
+    const discoverScriptPills = $("discover-script-pills");
+    const discoverSnapshotMeta = $("discover-snapshot-meta");
+    const btnDiscoverOpenLibrary = $("btn-discover-open-library");
+    const discoverPacksRow = $("discover-packs-row");
+    const discoverShelvesContainer = $("discover-shelves-container");
+    const btnToggleFilters = $("btn-toggle-filters");
+    const btnToggleAllAcc = $("btn-toggle-all-acc");
+    const sidebarEl = $("sidebar");
+    const quickTagsBar = $("quick-tags-bar");
+    const moreVisualProps = $("more-visual-props");
+    const btnToggleMoreProps = $("btn-toggle-more-props");
+    const xHeightMinSlider = $("xheight-min-slider");
+    const xHeightMaxSlider = $("xheight-max-slider");
+    const xHeightRangeLabel = $("xheight-range-label");
+    const xHeightRangeFill = $("xheight-range-fill");
+    const pillVerifiedFoundry = $("pill-verified-foundry");
+    const pillFiuFeatured = $("pill-fiu-featured");
+    const pillTechVariable = $("pill-tech-variable");
+    const pillTechColor = $("pill-tech-color");
+    const tagsCountBadge = $("tags-count-badge");
+    const tagSearchInput = $("tag-search-input");
+    const sidebarTagsList = $("sidebar-tags-list");
+    const btnShowAllTags = $("btn-show-all-tags");
+    const countVaultEl = $("count-vault");
+    const drawerVerifiedBadge = $("drawer-verified-badge");
+    const drawerFiuLink = $("drawer-fiu-link");
+    const drawerBehanceLink = $("drawer-behance-link");
+    const btnDrawerMirrors = $("btn-drawer-mirrors");
+    const drawerMirrorsMenu = $("drawer-mirrors-menu");
+    const setSnapshotBaseUrl = $("set-snapshot-base-url");
+    const btnSyncSnapshots = $("btn-sync-snapshots");
 
     // General Settings Modal
     const settingsModal = $("settings-modal-backdrop");
@@ -509,7 +591,7 @@
 
     function toFileUrl(winPath) {
         if (!winPath) return "";
-        if (/^https?:\/\//i.test(String(winPath))) return String(winPath);
+        if (/^(https?|file):\/\//i.test(String(winPath))) return String(winPath);
         const normalized = String(winPath).replace(/\\/g, "/").replace(/^\/+/, "");
         return encodeURI("file:///" + normalized).replace(/#/g, "%23").replace(/\?/g, "%3F");
     }
@@ -575,8 +657,10 @@
         let rule = "";
         if (face?.file_path) {
             const url = toFileUrl(face.file_path);
+            const isWoff2 = /\.woff2(\?.*)?$/i.test(url);
+            const fmt = isWoff2 ? ' format("woff2")' : "";
             const extraVar = isVar ? " font-weight: 100 900; font-stretch: 50% 200%;" : "";
-            rule = `@font-face { font-family: "${alias}"; src: url("${url}");${extraVar} font-display: swap; }\n`;
+            rule = `@font-face { font-family: "${alias}"; src: url("${url}")${fmt};${extraVar} font-display: swap; }\n`;
         } else if (face?.previewUrl) {
             const fmt = face.previewFormat ? ` format("${face.previewFormat}")` : "";
             rule = `@font-face { font-family: "${alias}"; src: url("${face.previewUrl}")${fmt}; font-display: swap; }\n`;
@@ -874,6 +958,83 @@
         return fam && fam.systemOrigin === "windows" && fam.source === "system";
     }
 
+    function buildSearchStr(fam) {
+        return [
+            fam.family,
+            fam.postscript,
+            fam.foundry,
+            fam.designer,
+            fam.caption,
+            ...(fam.tags || []),
+            ...(fam.styles || []).map((s) => STYLE_LABELS[s] || s),
+        ]
+            .filter(Boolean)
+            .join(" ")
+            .toLowerCase();
+    }
+
+    function rebuildUnifiedPool() {
+        const merged = [];
+        const seenCid = new Set();
+        const seenName = new Set();
+        const langMap = new Map();
+        const foundryMap = new Map();
+        const tagMap = new Map();
+
+        const recordMeta = (fam) => {
+            if (!fam || isIconOrSymbolFont(fam)) return;
+            if (state.hideSystemDefaultFonts && isSystemDefaultFont(fam)) return;
+            if (fam.foundry) foundryMap.set(fam.foundry, (foundryMap.get(fam.foundry) || 0) + 1);
+            for (const lg of getFamilyLanguages(fam)) langMap.set(lg, (langMap.get(lg) || 0) + 1);
+            for (const tg of fam.tags || []) tagMap.set(tg, (tagMap.get(tg) || 0) + 1);
+        };
+
+        for (const lf of state.families || []) {
+            const cid = lf.canonicalId || "";
+            const norm = String(lf.family || "").trim().toLowerCase();
+            const v8Match = (cid && state.v8ByCanonicalId.get(cid)) || null;
+            const enriched = v8Match
+                ? {
+                      ...v8Match,
+                      ...lf,
+                      mirrors: lf.mirrors || v8Match.mirrors,
+                      popularity: lf.popularity || v8Match.popularity,
+                      fontsInUseCount: lf.fontsInUseCount ?? v8Match.fontsInUseCount ?? 0,
+                      fontsInUseUrl: lf.fontsInUseUrl || v8Match.fontsInUseUrl || "",
+                      behanceUrl: lf.behanceUrl || v8Match.behanceUrl || "",
+                      verifiedFoundry: lf.verifiedFoundry ?? v8Match.verifiedFoundry ?? false,
+                      foundryTier: lf.foundryTier ?? v8Match.foundryTier ?? 0,
+                      xHeight: lf.xHeight || v8Match.xHeight || 0,
+                      contrastNum: lf.contrastNum || v8Match.contrastNum || 0,
+                      features: Array.from(new Set([...(lf.features || []), ...(v8Match.features || [])])),
+                      tags: Array.from(new Set([...(lf.tags || []), ...(v8Match.tags || [])])),
+                      isColor: Boolean(lf.isColor || v8Match.isColor),
+                      capsOnly: Boolean(lf.capsOnly || v8Match.capsOnly),
+                      stylesCount: lf.faces?.length || v8Match.stylesCount || 1,
+                  }
+                : lf;
+            if (!enriched._searchStr) enriched._searchStr = buildSearchStr(enriched);
+            if (cid) seenCid.add(cid);
+            if (norm) seenName.add(norm);
+            merged.push(enriched);
+            recordMeta(enriched);
+        }
+
+        for (const vf of state.v8Families || []) {
+            const cid = vf.canonicalId || "";
+            const norm = String(vf.family || "").trim().toLowerCase();
+            if ((cid && seenCid.has(cid)) || (norm && seenName.has(norm))) continue;
+            if (!vf._searchStr) vf._searchStr = buildSearchStr(vf);
+            merged.push(vf);
+            recordMeta(vf);
+        }
+
+        state.unifiedPool = merged;
+        state._cachedLangEntries = Array.from(langMap.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+        state._cachedFoundryEntries = Array.from(foundryMap.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+        state._cachedTagEntries = Array.from(tagMap.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    }
+
     function getFilteredFamilies() {
         const q = state.searchQuery.trim().toLowerCase();
         const isExpWeb = state.scope === "exp_web";
@@ -881,7 +1042,19 @@
         const includesFontsHub = isExpWeb && activeExpSources.has("fontshub");
         const basePool = isExpWeb
             ? (state.expFamilies || []).filter((f) => activeExpSources.has(f.source))
-            : state.families;
+            : state.scope === "vault"
+              ? state.families
+              : state.unifiedPool.length > 0
+                ? state.unifiedPool
+                : state.families;
+
+        let packIdSet = null;
+        if (state.activePackId) {
+            const pack = (state.v8Popularity?.packs || []).find((p) => p.id === state.activePackId);
+            if (pack && Array.isArray(pack.fontIds)) {
+                packIdSet = new Set(pack.fontIds.map(String));
+            }
+        }
 
         const list = basePool.filter((fam) => {
             const isIcon = isIconOrSymbolFont(fam);
@@ -907,6 +1080,10 @@
                 if (state.scope === "system" && !fam.isSystemInstalled) return false;
                 if (state.scope === "recent" && fam.source === "local" && !fam.messageId) return false;
             }
+            if (packIdSet) {
+                const cid = fam.canonicalId || String(fam.id || "").replace(/^v8_/, "");
+                if (!packIdSet.has(cid) && !packIdSet.has(fam.slug || "")) return false;
+            }
             if (state.activeCollectionId) {
                 const col = (state.collections || []).find((c) => c.id === state.activeCollectionId);
                 if (col && (!Array.isArray(col.familyIds) || !col.familyIds.includes(fam.id))) return false;
@@ -919,6 +1096,8 @@
             } else if (state.selectedFoundries && state.selectedFoundries.size > 0) {
                 if (!fam.foundry || !state.selectedFoundries.has(fam.foundry)) return false;
             }
+            if (state.verifiedFoundryOnly && !fam.verifiedFoundry && Number(fam.foundryTier || 0) < 3) return false;
+            if (state.fiuFeaturedOnly && !(fam.fontsInUseCount > 0)) return false;
 
             const filteringArabic =
                 state.scriptFilter === "AR" ||
@@ -943,12 +1122,16 @@
             if (state.scriptFilter !== "ALL" && fam.script !== state.scriptFilter) return false;
 
             if (state.weightMin > 100 || state.weightMax < 900) {
-                const faces = fam.faces && fam.faces.length ? fam.faces : [{ weightClass: fam.weightClass || 400, opticalWeight: fam.opticalWeight }];
-                const matchW = faces.some((f) => {
-                    const w = f.opticalWeight || f.weightClass || fam.opticalWeight || 400;
-                    return w >= state.weightMin && w <= state.weightMax;
-                });
-                if (!matchW) return false;
+                if (fam.weightMin != null && fam.weightMax != null && !fam.downloaded && !fam.faces?.some((f) => f.file_path && !/^https?:/i.test(f.file_path))) {
+                    if (fam.weightMax < state.weightMin || fam.weightMin > state.weightMax) return false;
+                } else {
+                    const faces = fam.faces && fam.faces.length ? fam.faces : [{ weightClass: fam.weightClass || 400, opticalWeight: fam.opticalWeight }];
+                    const matchW = faces.some((f) => {
+                        const w = f.opticalWeight || f.weightClass || fam.opticalWeight || 400;
+                        return w >= state.weightMin && w <= state.weightMax;
+                    });
+                    if (!matchW) return false;
+                }
             }
 
             if (state.contrastMin > 1 || state.contrastMax < 3) {
@@ -958,6 +1141,20 @@
             if (state.widthMin > 1 || state.widthMax < 3) {
                 const allowedW = WIDTH_STOPS.slice(state.widthMin, state.widthMax + 1);
                 if (!allowedW.includes(fam.widthProportion || "normal")) return false;
+            }
+            if (state.xHeightMin > 1 || state.xHeightMax < 3) {
+                const xh = Number(fam.xHeight || 0);
+                if (!xh || xh < state.xHeightMin || xh > state.xHeightMax) return false;
+            }
+            if (state.caseFilter === "upright" && fam.hasItalic && Number(fam.stylesCount || 1) === 1) return false;
+            if (state.caseFilter === "italic" && !fam.hasItalic && !fam.capabilities?.hasItalic) return false;
+            if (state.caseFilter === "caps" && !fam.capsOnly) return false;
+
+            if (state.familySizeFilter !== "all") {
+                const sc = Number(fam.stylesCount || fam.faces?.length || 1);
+                if (state.familySizeFilter === "1-3" && (sc < 1 || sc > 3)) return false;
+                if (state.familySizeFilter === "4-10" && (sc < 4 || sc > 10)) return false;
+                if (state.familySizeFilter === "11+" && sc < 11) return false;
             }
 
             if (state.styleFilters.size > 0) {
@@ -969,24 +1166,31 @@
                 if (!anyMatch) return false;
             }
 
+            if (state.selectedTags.size > 0) {
+                const famTags = Array.isArray(fam.tags) ? fam.tags : [];
+                let anyTag = false;
+                for (const t of state.selectedTags) {
+                    if (famTags.includes(t)) { anyTag = true; break; }
+                }
+                if (!anyTag) return false;
+            }
+
+            if (state.selectedOtFeatures.size > 0) {
+                const famFeats = Array.isArray(fam.features) ? fam.features : [];
+                for (const ft of state.selectedOtFeatures) {
+                    if (!famFeats.includes(ft)) return false;
+                }
+            }
+
             const caps = fam.capabilities || {};
-            if (state.capItalic && !caps.hasItalic) return false;
-            if (state.capVariable && !caps.isVariable) return false;
+            if (state.capItalic && !caps.hasItalic && !fam.hasItalic) return false;
+            if ((state.capVariable || state.techVariable) && !caps.isVariable && !fam.isVariable) return false;
+            if (state.techColor && !fam.isColor) return false;
             if (state.capTashkeel && !caps.supportsTashkeel) return false;
             if (state.capIndic && !caps.supportsArabicIndicNumerals) return false;
 
             if (q) {
-                const hay = [
-                    fam.family,
-                    fam.postscript,
-                    fam.foundry,
-                    fam.designer,
-                    fam.caption,
-                    ...(fam.styles || []).map((s) => STYLE_LABELS[s] || s),
-                    ...(fam.faces || []).map((f) => `${f.ps} ${f.style}`),
-                ]
-                    .join(" ")
-                    .toLowerCase();
+                const hay = fam._searchStr || buildSearchStr(fam);
                 if (!hay.includes(q)) return false;
             }
             return true;
@@ -994,11 +1198,19 @@
 
         list.sort((a, b) => {
             if (state.sortBy === "name") return (a.family || "").localeCompare(b.family || "");
-            if (state.sortBy === "weights") return (b.faces?.length || 0) - (a.faces?.length || 0);
+            if (state.sortBy === "weights") return (b.stylesCount || b.faces?.length || 0) - (a.stylesCount || a.faces?.length || 0);
+            if (state.sortBy === "fontsinuse") {
+                return (b.fontsInUseCount || 0) - (a.fontsInUseCount || 0) || (b.popularity?.score || 0) - (a.popularity?.score || 0);
+            }
+            if (state.sortBy === "trending") {
+                return (b.popularity?.trendingScore || 0) - (a.popularity?.trendingScore || 0) || (b.popularity?.score || 0) - (a.popularity?.score || 0);
+            }
             if (state.sortBy === "newest") {
                 return (b.messageId || 0) - (a.messageId || 0) || String(b.addedAt || "").localeCompare(String(a.addedAt || ""));
             }
-            // "recent" / Featured: showcase posters first (local cached, then remote poster URL), then newest
+            // "recent" / Featured: verified popularity + showcase posters first
+            const popDiff = (b.popularity?.score || 0) - (a.popularity?.score || 0);
+            if (popDiff !== 0) return popDiff;
             const aThumb = getFamilyThumbnails(a).length > 0 ? 2 : a.remoteThumbUrl ? 1 : 0;
             const bThumb = getFamilyThumbnails(b).length > 0 ? 2 : b.remoteThumbUrl ? 1 : 0;
             if (bThumb !== aThumb) return bThumb - aThumb;
@@ -1062,6 +1274,23 @@
                 const v = Number(b.dataset.contrastVal);
                 b.classList.toggle("active", cMin === v && cMax === v);
             });
+        }
+
+        // X-Height range (1..3)
+        if (xHeightMinSlider && xHeightMaxSlider) {
+            const xMin = state.xHeightMin;
+            const xMax = state.xHeightMax;
+            xHeightMinSlider.value = String(xMin);
+            xHeightMaxSlider.value = String(xMax);
+            const xNames = ["", "Low", "Medium", "Tall"];
+            xHeightRangeLabel.textContent =
+                xMin === 1 && xMax === 3
+                    ? "All"
+                    : xMin === xMax
+                        ? xNames[xMin]
+                        : `${xNames[xMin]} – ${xNames[xMax]}`;
+            xHeightRangeFill.style.left = `${((xMin - 1) / 2) * 100}%`;
+            xHeightRangeFill.style.right = `${100 - ((xMax - 1) / 2) * 100}%`;
         }
     }
 
@@ -1245,6 +1474,8 @@
                         : hasFf
                           ? "Web Catalog: FondFont.com"
                           : "Web Catalog: FontsHub.pro";
+            } else if (state.scope === "vault") {
+                scopeLabel = "My Local Vault";
             } else if (state.scope === "icons") {
                 scopeLabel = "Icon Fonts";
             } else if (state.scope === "activated") {
@@ -1253,6 +1484,10 @@
                 scopeLabel = "Installed Fonts";
             }
             chips.push({ label: scopeLabel, clear: () => { state.scope = "all"; syncExpSourceUI(); } });
+        }
+        if (state.activePackId) {
+            const pk = (state.v8Popularity?.packs || []).find((p) => p.id === state.activePackId);
+            chips.push({ label: `Pack: ${pk ? pk.name : state.activePackId}`, clear: () => { state.activePackId = null; } });
         }
         if (state.scriptFilter !== "ALL") {
             chips.push({ label: `Script: ${state.scriptFilter}`, clear: () => { state.scriptFilter = "ALL"; document.querySelectorAll(".chip-filter").forEach((b) => b.classList.toggle("active", b.dataset.script === "ALL")); } });
@@ -1270,8 +1505,37 @@
             const txt = state.widthMin === state.widthMax ? wNames[state.widthMin] : `${wNames[state.widthMin]}–${wNames[state.widthMax]}`;
             chips.push({ label: `Width: ${txt}`, clear: () => { state.widthMin = 1; state.widthMax = 3; updateDualRangeUI(); } });
         }
+        if (state.xHeightMin > 1 || state.xHeightMax < 3) {
+            const xNames = ["", "Low", "Medium", "Tall"];
+            const txt = state.xHeightMin === state.xHeightMax ? xNames[state.xHeightMin] : `${xNames[state.xHeightMin]}–${xNames[state.xHeightMax]}`;
+            chips.push({ label: `X-Height: ${txt}`, clear: () => { state.xHeightMin = 1; state.xHeightMax = 3; updateDualRangeUI(); } });
+        }
+        if (state.caseFilter !== "ALL") {
+            chips.push({ label: `Case: ${state.caseFilter}`, clear: () => { state.caseFilter = "ALL"; syncFacetPillsUI(); } });
+        }
+        if (state.familySizeFilter !== "all") {
+            chips.push({ label: `Styles: ${state.familySizeFilter}`, clear: () => { state.familySizeFilter = "all"; syncFacetPillsUI(); } });
+        }
+        if (state.verifiedFoundryOnly) {
+            chips.push({ label: "Verified Foundries", clear: () => { state.verifiedFoundryOnly = false; syncFacetPillsUI(); } });
+        }
+        if (state.fiuFeaturedOnly) {
+            chips.push({ label: "FontsInUse Featured", clear: () => { state.fiuFeaturedOnly = false; syncFacetPillsUI(); } });
+        }
+        if (state.techColor) {
+            chips.push({ label: "Color Font", clear: () => { state.techColor = false; syncFacetPillsUI(); } });
+        }
+        if (state.techVariable) {
+            chips.push({ label: "Variable Tech", clear: () => { state.techVariable = false; syncFacetPillsUI(); } });
+        }
         for (const st of state.styleFilters) {
             chips.push({ label: STYLE_LABELS[st] || st, clear: () => { state.styleFilters.delete(st); document.querySelectorAll(`.style-chip[data-style="${st}"]`).forEach((b) => b.classList.remove("active")); } });
+        }
+        for (const ft of state.selectedOtFeatures) {
+            chips.push({ label: `OT: ${ft}`, clear: () => { state.selectedOtFeatures.delete(ft); syncFacetPillsUI(); } });
+        }
+        for (const tg of state.selectedTags) {
+            chips.push({ label: `Tag: ${tg}`, clear: () => { state.selectedTags.delete(tg); renderQuickTagsBar(); renderTagsSidebar(); } });
         }
         if (state.capItalic) chips.push({ label: "Italic", clear: () => { state.capItalic = false; capItalicEl.checked = false; } });
         if (state.capVariable) chips.push({ label: "Variable", clear: () => { state.capVariable = false; capVariableEl.checked = false; } });
@@ -1311,7 +1575,11 @@
         const visiblePool = state.hideSystemDefaultFonts
             ? normalFamilies.filter((f) => !isSystemDefaultFont(f))
             : normalFamilies;
-        countAllEl.textContent = String(visiblePool.length);
+        const catalogPoolLen = state.unifiedPool.length > 0
+            ? state.unifiedPool.filter((f) => !isIconOrSymbolFont(f) && (!state.hideSystemDefaultFonts || !isSystemDefaultFont(f))).length
+            : visiblePool.length;
+        countAllEl.textContent = String(catalogPoolLen);
+        if (countVaultEl) countVaultEl.textContent = String(visiblePool.length);
         countActivatedEl.textContent = String(visiblePool.filter(isFamilyActivated).length);
         countSystemEl.textContent = String(visiblePool.filter((f) => Boolean(f.isSystemInstalled)).length);
         countRecentEl.textContent = String(visiblePool.filter((f) => f.source !== "local" || f.messageId).length);
@@ -1562,12 +1830,12 @@
         famName.textContent = fam.family;
         famName.title = fam.family;
 
-        const wCount = fam.faces?.length || 1;
+        const wCount = fam.stylesCount || fam.faces?.length || 1;
         const subMeta = document.createElement("div");
         subMeta.className = "card-sub-meta";
         const scriptLabel = isIconOrSymbolFont(fam) ? "ICON" : (fam.script || "AR");
         const fbHint = getSampleFallbackInfo(fam, state.testerText);
-        subMeta.textContent = `${styleBadge ? `${styleBadge} · ` : ""}${wCount} ${wCount === 1 ? "style" : "styles"} · ${scriptLabel}${fam.isSystemInstalled ? " · Installed" : ""}${fbHint ? ` · ${fbHint}` : ""}`;
+        subMeta.textContent = `${styleBadge ? `${styleBadge} · ` : ""}${wCount} ${wCount === 1 ? "style" : "styles"} · ${scriptLabel}${fam.foundry ? ` · ${fam.foundry}` : ""}${fam.isSystemInstalled ? " · Installed" : ""}${fbHint ? ` · ${fbHint}` : ""}`;
 
         const pinBtn = document.createElement("button");
         pinBtn.type = "button";
@@ -2389,8 +2657,42 @@
             }
         }
         drawerScriptBadge.textContent = isIconOrSymbolFont(fam) ? "ICON" : (fam.script || "AR");
-        const wCount = fam.faces?.length || 1;
+        const wCount = fam.stylesCount || fam.faces?.length || 1;
         drawerWeightsBadge.textContent = `${wCount} ${wCount === 1 ? "Style" : "Styles"}`;
+        if (drawerVerifiedBadge) {
+            drawerVerifiedBadge.classList.toggle("hidden", !fam.verifiedFoundry);
+        }
+        if (drawerFiuLink) {
+            if (fam.fontsInUseUrl) {
+                drawerFiuLink.classList.remove("hidden");
+                drawerFiuLink.textContent = fam.fontsInUseCount > 0 ? `FontsInUse (${fam.fontsInUseCount}) ↗` : "FontsInUse ↗";
+                drawerFiuLink.onclick = () => window.fontVault.openExternalUrl(fam.fontsInUseUrl);
+            } else {
+                drawerFiuLink.classList.add("hidden");
+                drawerFiuLink.onclick = null;
+            }
+        }
+        if (drawerBehanceLink) {
+            if (fam.behanceUrl) {
+                drawerBehanceLink.classList.remove("hidden");
+                drawerBehanceLink.onclick = () => window.fontVault.openExternalUrl(fam.behanceUrl);
+            } else {
+                drawerBehanceLink.classList.add("hidden");
+                drawerBehanceLink.onclick = null;
+            }
+        }
+        populateDrawerMirrorsDropdown(fam);
+        if (fam.isSnapshotCatalog && !fam._detailsLoaded && window.fontVault.v8GetFontDetails) {
+            const curCid = fam.canonicalId || fam.id;
+            window.fontVault.v8GetFontDetails(curCid).then((dRes) => {
+                if (!dRes?.ok || !dRes.family) return;
+                Object.assign(fam, dRes.family, { _detailsLoaded: true });
+                state.v8ByCanonicalId.set(fam.canonicalId, fam);
+                if (state.selectedFamilyId === fam.id) {
+                    openDetailDrawer(fam.id);
+                }
+            }).catch(() => {});
+        }
 
         const activated = isFamilyActivated(fam);
         btnDrawerActivateAll.textContent = getActivationButtonText(fam, activated, true);
@@ -2669,6 +2971,20 @@
     // -----------------------------------------------------------------
     async function toggleFamilyActivation(fam) {
         const active = isFamilyActivated(fam);
+        if (!active && fam?.isSnapshotCatalog && !fam.downloaded && !hasDirectArchiveMirror(fam)) {
+            const firstM = fam.mirrors?.[0];
+            const extUrl = firstM?.pageUrl || firstM?.url;
+            if (extUrl) {
+                if (firstM?.passwordHint) {
+                    try { await navigator.clipboard.writeText(firstM.passwordHint); } catch {}
+                    showToast(`Opened source page (ZIP password copied: ${firstM.passwordHint})`, "info");
+                } else {
+                    showToast(`Opened source page for "${fam.family}"`, "info");
+                }
+                window.fontVault.openExternal(extUrl);
+            }
+            return;
+        }
         if (!active && fam?.isExperimentalSource && fam.expStatus === "external_only") {
             const extUrl = fam.expExternalDownloadUrl || fam.expSourceUrl;
             if (extUrl) {
@@ -2678,7 +2994,9 @@
             return;
         }
         try {
-            if (!active && fam?.isExperimentalSource && fam.expStatus === "catalog_only") {
+            if (!active && fam?.isSnapshotCatalog && !fam.downloaded) {
+                showToast(`Downloading ${fam.family} from mirrors…`, "info");
+            } else if (!active && fam?.isExperimentalSource && fam.expStatus === "catalog_only") {
                 showToast(`Downloading & extracting ${fam.family} into R&D sandbox…`, "info");
             }
             const res = active
@@ -2686,12 +3004,16 @@
                 : await window.fontVault.activateFont(fam.id, null);
 
             if (res && res.ok) {
+                if (res.v8Family) {
+                    applyDownloadedV8FamilyUpdate(res.v8Family, res.vaultFamily);
+                }
                 if (Array.isArray(res.expFamilies)) {
                     state.expFamilies = res.expFamilies;
                     if (res.expStats) state.expStats = res.expStats;
                 }
                 state.activationMap = res.activationMap || state.activationMap;
                 state.adobeCommonWritable = Boolean(res.adobeCommonWritable);
+                renderDiscoverView();
                 renderMainViewport();
                 if (state.selectedFamilyId === fam.id) openDetailDrawer(fam.id);
                 if (!active && !state.savedConfigHint?.settings?.seenAdobeGuide) {
@@ -2702,14 +3024,23 @@
                         onAction: () => adobeGuidePopover && adobeGuidePopover.classList.remove("hidden"),
                     });
                 } else {
+                    const srcHint = res.mirrorUsed?.label ? ` via ${res.mirrorUsed.label}` : "";
                     showToast(
-                        active ? `Deactivated ${fam.family}` : `Activated ${fam.family} in Adobe ✓`,
+                        active ? `Deactivated ${fam.family}` : `Activated ${fam.family} in Adobe${srcHint} ✓`,
                         active ? "info" : "success"
                     );
                 }
             }
         } catch (err) {
-            showToast(`Error: ${err.message}`, "error");
+            const firstExt = fam?.mirrors?.find((m) => m.pageUrl || m.url);
+            if (firstExt && /mirror|download|fail|html/i.test(String(err.message))) {
+                showToast(`Direct mirror failed for ${fam.family}`, "error", {
+                    actionLabel: "Open Source Page ↗",
+                    onAction: () => window.fontVault.openExternalUrl(firstExt.pageUrl || firstExt.url),
+                });
+            } else {
+                showToast(`Error: ${err.message}`, "error");
+            }
         }
     }
 
@@ -3486,6 +3817,7 @@
         if (setAutoCheckUpdates) setAutoCheckUpdates.checked = s.autoCheckUpdates !== false;
         if (setAutoWatchFolders) setAutoWatchFolders.checked = s.autoWatchImportedFolders !== false;
         if (setLinkInPlace) setLinkInPlace.checked = s.linkImportedFoldersInPlace !== false;
+        if (setSnapshotBaseUrl) setSnapshotBaseUrl.value = state.savedConfigHint?.snapshotBaseUrl || s.snapshotBaseUrl || "";
         setThemeSelect.value = state.lightTheme ? "light" : "dark";
         if (settingsRootReadout) settingsRootReadout.textContent = state.rootConfig?.activeDir || "AppData Default";
         applyUpdateStatusUI(state.latestUpdateInfo);
@@ -3839,18 +4171,22 @@
             autoCheckUpdates: setAutoCheckUpdates ? setAutoCheckUpdates.checked : true,
             autoWatchImportedFolders: setAutoWatchFolders ? setAutoWatchFolders.checked : true,
             linkImportedFoldersInPlace: setLinkInPlace ? setLinkInPlace.checked : true,
+            snapshotBaseUrl: setSnapshotBaseUrl ? setSnapshotBaseUrl.value.trim() : "",
         };
         const nextLight = setThemeSelect.value === "light";
         applyTheme(nextLight, false);
         applyHideSystemDefaultFonts(nextSettings.hideSystemDefaultFonts, false);
         const res = await window.fontVault.savePreferences({
             lightTheme: nextLight,
+            snapshotBaseUrl: nextSettings.snapshotBaseUrl,
             settings: nextSettings,
         });
         if (res && res.ok) {
             state.savedConfigHint.settings = nextSettings;
+            state.savedConfigHint.snapshotBaseUrl = nextSettings.snapshotBaseUrl;
             state.savedConfigHint.lightTheme = nextLight;
             settingsModal.classList.add("hidden");
+            rebuildUnifiedPool();
             renderMainViewport();
             showToast("General settings saved ✓", "success");
         }
@@ -3861,6 +4197,9 @@
     // -----------------------------------------------------------------
     function updateTelegramHeaderPill(status) {
         state.telegramStatus = status || {};
+        const tgStatusDot = $("tg-status-dot");
+        const tgStatusLabel = $("tg-status-label");
+        const btnSyncHistory = $("btn-sync-history");
         if (!tgStatusDot || !tgStatusLabel || !btnSyncHistory) return;
         if (status.authorized && status.channelTitle) {
             tgStatusDot.className = "status-dot online";
@@ -4403,6 +4742,9 @@
     globalSearchEl.addEventListener("input", () => {
         state.searchQuery = globalSearchEl.value;
         btnClearSearch.classList.toggle("hidden", !state.searchQuery);
+        if (state.searchQuery.trim() && state.activeTab === "discover") {
+            switchPrimaryTab("library");
+        }
         debouncedSearchRender();
     });
     btnClearSearch.addEventListener("click", () => {
@@ -4540,7 +4882,17 @@
         state.widthMax = 3;
         state.contrastMin = 1;
         state.contrastMax = 3;
+        state.xHeightMin = 1;
+        state.xHeightMax = 3;
+        state.caseFilter = "ALL";
+        state.familySizeFilter = "all";
+        state.techVariable = false;
+        state.techColor = false;
+        state.verifiedFoundryOnly = false;
+        state.fiuFeaturedOnly = false;
         state.styleFilters.clear();
+        state.selectedOtFeatures.clear();
+        state.selectedTags.clear();
         state.capItalic = false;
         state.capVariable = false;
         state.capTashkeel = false;
@@ -4548,6 +4900,9 @@
         [capItalicEl, capVariableEl, capTashkeelEl, capIndicEl].forEach((c) => { if (c) c.checked = false; });
         document.querySelectorAll(".chip-filter").forEach((b) => b.classList.toggle("active", b.dataset.script === "ALL"));
         document.querySelectorAll(".style-chip").forEach((b) => b.classList.remove("active"));
+        if (typeof syncFacetPillsUI === "function") syncFacetPillsUI();
+        if (typeof renderQuickTagsBar === "function") renderQuickTagsBar();
+        if (typeof renderTagsSidebar === "function") renderTagsSidebar();
         updateDualRangeUI();
     }
 
@@ -4557,6 +4912,7 @@
         state.expCatFilter = "ALL";
         if (expFhCatSelect) expFhCatSelect.value = "ALL";
         state.activeCollectionId = null;
+        state.activePackId = null;
         state.onlyMissingThumbIds = null;
         state.activeFoundryPage = null;
         state.selectedFoundries.clear();
@@ -4591,6 +4947,9 @@
     }
 
     function getLanguageCountsMap() {
+        if (state.scope !== "exp_web" && state._cachedLangEntries && state._cachedLangEntries.length > 0) {
+            return state._cachedLangEntries;
+        }
         const isExpWeb = state.scope === "exp_web";
         const pool = isExpWeb
             ? (state.expFamilies || []).filter((f) => state.expSources.has(f.source))
@@ -4664,6 +5023,9 @@
     // FOUNDRIES SIDEBAR FILTER & IN-APP FOUNDRY SHOWCASE PAGE
     // -----------------------------------------------------------------
     function getFoundryCountsMap() {
+        if (state.scope !== "exp_web" && state._cachedFoundryEntries && state._cachedFoundryEntries.length > 0) {
+            return state._cachedFoundryEntries;
+        }
         const map = new Map();
         const pool = [...(state.families || []), ...(state.expFamilies || [])];
         for (const fam of pool) {
@@ -5003,14 +5365,22 @@
             state.collections = res.collections || [];
             updateTelegramHeaderPill(res.telegramStatus || {});
             refreshSourcesSummaryBadges();
+            rebuildUnifiedPool();
             renderCollectionsSidebar();
             renderLanguagesSidebar();
             renderFoundriesSidebar();
+            renderTagsSidebar();
+            renderQuickTagsBar();
             updateCompareBar();
             populatePresetSelects(state.testerText);
             updateDualRangeUI();
+            renderDiscoverView();
             renderMainViewport();
             applyRepresentativeStyleCardFonts().catch(() => {});
+            loadV8SnapshotState().catch((err) => {
+                window.__v8Err = err?.stack || err?.message || String(err);
+                console.error("v8SnapshotErr:", err);
+            });
             if (window.fontVault.signalFirstPaintReady) {
                 requestAnimationFrame(() =>
                     requestAnimationFrame(() => window.fontVault.signalFirstPaintReady())
@@ -5426,6 +5796,819 @@
         btnLangToggle.addEventListener("click", () => {
             applyUiLanguage(state.uiLang === "en" ? "ar" : "en", true);
         });
+    }
+
+    // -----------------------------------------------------------------
+    // KHOTOTI V8.0 — 3-TAB SHELL, DISCOVER SHELVES, ADOBE/MYFONTS FACETS & MIRRORS
+    // -----------------------------------------------------------------
+    const QUICK_TAG_LIST = [
+        "Editorial", "Calligraphy", "Headline", "Multi-Weight", "Brush & Hand",
+        "Clean & Branding", "Vintage", "Swashes", "Small Caps", "Condensed",
+        "Rounded", "Geometric", "Luxury & Fashion", "Variable", "Color", "Tashkeel",
+    ];
+
+    const DISCOVER_SHELF_DEFS = [
+        { key: "trendingArabic", title: "Trending Arabic", sub: "Rising bilingual & calligraphic typefaces", script: "arabic", preset: { scriptFilter: "AR/EN", sortBy: "trending" } },
+        { key: "popularArabic", title: "Most Popular Arabic", sub: "Essential Naskh, Kufic, and modern Arabic families", script: "arabic", preset: { scriptFilter: "AR/EN", sortBy: "recent" } },
+        { key: "trendingGlobal", title: "Trending Worldwide", sub: "Fast-climbing releases & FontsInUse favorites", script: "english", preset: { sortBy: "trending" } },
+        { key: "popularOverall", title: "Most Popular Overall", sub: "Top-ranked families across the global catalog", script: "all", preset: { sortBy: "recent" } },
+        { key: "displayHeadlines", title: "Display & Headlines", sub: "High-impact titling, poster, and editorial display voices", script: "all", preset: { style: "display", sortBy: "recent" } },
+        { key: "sansSerif", title: "Sans Serif Workhorses", sub: "Grotesque, geometric, and UI families", script: "all", preset: { style: "sans", sortBy: "recent" } },
+        { key: "serifEditorial", title: "Serif Editorial", sub: "Book, magazine, and high-contrast serifs", script: "all", preset: { style: "serif", sortBy: "recent" } },
+        { key: "variableFonts", title: "Variable & Interactive", sub: "Continuous weight, width, and optical axes", script: "all", preset: { capVariable: true, sortBy: "recent" } },
+    ];
+
+    function switchPrimaryTab(tabName) {
+        const clean = ["discover", "library", "identifier"].includes(tabName) ? tabName : "discover";
+        state.activeTab = clean;
+        if (btnTabDiscover) {
+            btnTabDiscover.classList.toggle("active", clean === "discover");
+            btnTabDiscover.setAttribute("aria-selected", String(clean === "discover"));
+        }
+        if (btnTabLibrary) {
+            btnTabLibrary.classList.toggle("active", clean === "library");
+            btnTabLibrary.setAttribute("aria-selected", String(clean === "library"));
+        }
+        if (btnTabIdentifier) {
+            btnTabIdentifier.classList.toggle("active", clean === "identifier");
+            btnTabIdentifier.setAttribute("aria-selected", String(clean === "identifier"));
+        }
+        if (viewDiscoverEl) viewDiscoverEl.classList.toggle("hidden", clean !== "discover");
+        if (viewLibraryEl) viewLibraryEl.classList.toggle("hidden", clean !== "library");
+        if (viewIdentifierEl) viewIdentifierEl.classList.toggle("hidden", clean !== "identifier");
+    }
+
+    if (btnTabDiscover) btnTabDiscover.addEventListener("click", () => switchPrimaryTab("discover"));
+    if (btnTabLibrary) btnTabLibrary.addEventListener("click", () => switchPrimaryTab("library"));
+    if (btnTabIdentifier) btnTabIdentifier.addEventListener("click", () => switchPrimaryTab("identifier"));
+    if (btnDiscoverOpenLibrary) {
+        btnDiscoverOpenLibrary.addEventListener("click", () => {
+            switchPrimaryTab("library");
+        });
+    }
+
+    function applyDownloadedV8FamilyUpdate(v8Family, vaultFamily) {
+        if (!v8Family || !v8Family.canonicalId) return;
+        const cid = v8Family.canonicalId;
+        state.v8ByCanonicalId.set(cid, v8Family);
+        const idx = state.v8Families.findIndex((x) => x.canonicalId === cid);
+        if (idx >= 0) state.v8Families[idx] = v8Family;
+        if (vaultFamily && vaultFamily.id) {
+            const vIdx = state.families.findIndex((x) => x.id === vaultFamily.id || x.canonicalId === cid);
+            if (vIdx >= 0) state.families[vIdx] = vaultFamily;
+            else state.families.unshift(vaultFamily);
+        }
+        rebuildUnifiedPool();
+    }
+
+    function scrollRowByArrowBtn(btn) {
+        const targetId = btn?.dataset?.scrollTarget;
+        const dir = Number(btn?.dataset?.dir || 1);
+        const row = targetId ? document.getElementById(targetId) : null;
+        if (!row) return;
+        const delta = Math.max(280, Math.round(row.clientWidth * 0.8));
+        row.scrollBy({ left: dir * delta, behavior: "smooth" });
+    }
+
+    document.querySelectorAll(".shelf-arrow-btn[data-scroll-target]").forEach((btn) => {
+        btn.addEventListener("click", () => scrollRowByArrowBtn(btn));
+    });
+
+    function buildDiscoverFontCard(fam) {
+        const primary = getPrimaryFace(fam);
+        const alias = ensureFontFaceLoaded(primary, fam.family, { isVariable: Boolean(fam.isVariable || fam.capabilities?.isVariable) });
+        const activated = isFamilyActivated(fam);
+        const thumbs = getFamilyThumbnails(fam);
+        const isAr = fam.supports_arabic || fam.script === "AR" || fam.script === "AR/EN";
+
+        const card = document.createElement("div");
+        card.className = "discover-font-card";
+        card.dataset.familyId = fam.id;
+        card.addEventListener("click", () => openDetailDrawer(fam.id));
+
+        const stage = document.createElement("div");
+        stage.className = "dfc-stage";
+
+        const renderSpecFallback = () => {
+            const spec = document.createElement("div");
+            spec.className = "dfc-specimen";
+            spec.style.fontFamily = `"${alias}", sans-serif`;
+            spec.dir = isAr ? "rtl" : "ltr";
+            spec.textContent = isAr ? "أبجد هوز · حروفي" : "Aa Bb Gg Rr";
+            return spec;
+        };
+
+        if (thumbs.length > 0 && !fam.previewWoff2Url) {
+            const img = document.createElement("img");
+            img.className = "dfc-thumb";
+            img.src = toFileUrl(thumbs[0]);
+            img.loading = "lazy";
+            img.decoding = "async";
+            img.onerror = () => {
+                img.remove();
+                stage.appendChild(renderSpecFallback());
+            };
+            stage.appendChild(img);
+        } else {
+            stage.appendChild(renderSpecFallback());
+        }
+
+        const body = document.createElement("div");
+        body.className = "dfc-body";
+
+        const titleRow = document.createElement("div");
+        titleRow.className = "dfc-title-row";
+        const nameEl = document.createElement("div");
+        nameEl.className = "dfc-name";
+        nameEl.textContent = fam.family;
+        nameEl.title = fam.family;
+        const scriptEl = document.createElement("span");
+        scriptEl.className = "dfc-script";
+        scriptEl.textContent = fam.script || "EN";
+        titleRow.appendChild(nameEl);
+        titleRow.appendChild(scriptEl);
+
+        const foundryEl = document.createElement("div");
+        foundryEl.className = "dfc-foundry";
+        foundryEl.textContent = fam.foundry ? `${fam.foundry}${fam.verifiedFoundry ? " ✓" : ""}` : "Independent";
+
+        const footRow = document.createElement("div");
+        footRow.className = "dfc-footer-row";
+        const metaEl = document.createElement("span");
+        metaEl.className = "dfc-meta";
+        const sc = fam.stylesCount || fam.faces?.length || 1;
+        metaEl.textContent = `${sc} ${sc === 1 ? "style" : "styles"}`;
+
+        const actBtn = document.createElement("button");
+        actBtn.type = "button";
+        actBtn.className = "btn-activate" + (activated ? " is-active" : "");
+        actBtn.textContent = activated ? "✓ Active" : (hasDirectArchiveMirror(fam) || !fam.isSnapshotCatalog || fam.downloaded ? "Activate" : "Source ↗");
+        actBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            toggleFamilyActivation(fam);
+        });
+
+        footRow.appendChild(metaEl);
+        footRow.appendChild(actBtn);
+        body.appendChild(titleRow);
+        body.appendChild(foundryEl);
+        body.appendChild(footRow);
+
+        card.appendChild(stage);
+        card.appendChild(body);
+        return card;
+    }
+
+    function openPackInLibrary(pack) {
+        if (!pack) return;
+        clearAllFilters();
+        state.activePackId = pack.id;
+        switchPrimaryTab("library");
+        renderMainViewport();
+    }
+
+    function openShelfInLibrary(shelfDef) {
+        clearAllFilters();
+        if (shelfDef?.preset?.scriptFilter) {
+            state.scriptFilter = shelfDef.preset.scriptFilter;
+            document.querySelectorAll(".chip-filter").forEach((b) => b.classList.toggle("active", b.dataset.script === state.scriptFilter));
+        }
+        if (shelfDef?.preset?.style) {
+            state.styleFilters.add(shelfDef.preset.style);
+            document.querySelectorAll(`.style-chip[data-style="${shelfDef.preset.style}"]`).forEach((b) => b.classList.add("active"));
+        }
+        if (shelfDef?.preset?.capVariable) {
+            state.capVariable = true;
+            if (capVariableEl) capVariableEl.checked = true;
+        }
+        if (shelfDef?.preset?.sortBy) {
+            state.sortBy = shelfDef.preset.sortBy;
+            if (sortSelectEl) sortSelectEl.value = state.sortBy;
+        }
+        switchPrimaryTab("library");
+        renderMainViewport();
+    }
+
+    function renderDiscoverView() {
+        if (!viewDiscoverEl) return;
+        if (discoverSnapshotMeta) {
+            const c = state.v8Manifest?.counts;
+            if (c) {
+                discoverSnapshotMeta.textContent = `${Number(c.canonicalFonts || 0).toLocaleString()} indexed fonts · ${Number(c.foundries || 0).toLocaleString()} foundries · ${(c.packs || 0)} curated packs`;
+            } else {
+                discoverSnapshotMeta.textContent = `${state.families.length.toLocaleString()} local fonts ready`;
+            }
+        }
+
+        // 1. Curated Font Packs Horizontal Row
+        if (discoverPacksRow) {
+            discoverPacksRow.innerHTML = "";
+            const rawPacks = state.v8Popularity?.packs || [];
+            const filteredPacks = rawPacks.filter((pk) => {
+                if (state.discoverScript === "arabic") return pk.script === "arabic" || pk.script === "bilingual";
+                if (state.discoverScript === "english") return pk.script !== "arabic";
+                return true;
+            });
+            for (const pk of filteredPacks) {
+                const leadFam = (pk.fontIds || []).map((id) => state.v8ByCanonicalId.get(id)).find(Boolean);
+                const leadAlias = leadFam ? ensureFontFaceLoaded(getPrimaryFace(leadFam), leadFam.family, { isVariable: leadFam.isVariable }) : "";
+
+                const card = document.createElement("div");
+                card.className = "pack-card";
+                card.addEventListener("click", () => openPackInLibrary(pk));
+
+                const top = document.createElement("div");
+                top.className = "pack-card-top";
+                const tag = document.createElement("span");
+                tag.className = "pack-tag";
+                tag.textContent = pk.tag || "Curated Pack";
+                const cnt = document.createElement("span");
+                cnt.className = "pack-count";
+                cnt.textContent = `${pk.fontCount || pk.fontIds?.length || 0} fonts`;
+                top.appendChild(tag);
+                top.appendChild(cnt);
+
+                const title = document.createElement("div");
+                title.className = "pack-title";
+                title.textContent = pk.name;
+
+                const desc = document.createElement("div");
+                desc.className = "pack-desc";
+                desc.textContent = pk.description || "";
+
+                const sample = document.createElement("div");
+                sample.className = "pack-sample";
+                sample.textContent = pk.previewSample || pk.name;
+                if (pk.script === "arabic") sample.dir = "rtl";
+                if (leadAlias) sample.style.fontFamily = `"${leadAlias}", sans-serif`;
+
+                card.appendChild(top);
+                card.appendChild(title);
+                card.appendChild(desc);
+                card.appendChild(sample);
+                discoverPacksRow.appendChild(card);
+            }
+        }
+
+        // 2. Dedicated Horizontal Shelves (with left/right arrows per shelf)
+        if (discoverShelvesContainer) {
+            discoverShelvesContainer.innerHTML = "";
+            const shelvesObj = state.v8Popularity?.shelves || {};
+            for (const def of DISCOVER_SHELF_DEFS) {
+                if (state.discoverScript === "arabic" && def.script === "english") continue;
+                if (state.discoverScript === "english" && def.script === "arabic") continue;
+
+                const ids = Array.isArray(shelvesObj[def.key]) ? shelvesObj[def.key] : [];
+                let items = ids.map((cid) => state.v8ByCanonicalId.get(cid)).filter(Boolean);
+                if (state.discoverScript === "arabic") {
+                    const arItems = items.filter((f) => f.supports_arabic);
+                    if (arItems.length > 0) items = arItems;
+                } else if (state.discoverScript === "english") {
+                    const enItems = items.filter((f) => !f.supports_arabic || f.script === "EN" || f.script === "AR/EN");
+                    if (enItems.length > 0) items = enItems;
+                }
+                if (items.length === 0) continue;
+
+                const rowDomId = `shelf-row-${def.key}`;
+                const sec = document.createElement("section");
+                sec.className = "discover-section";
+
+                const hdr = document.createElement("div");
+                hdr.className = "discover-section-header";
+
+                const titles = document.createElement("div");
+                titles.className = "discover-section-titles";
+                const h2 = document.createElement("h2");
+                h2.className = "discover-section-title";
+                h2.textContent = def.title;
+                const sub = document.createElement("span");
+                sub.className = "discover-section-sub";
+                sub.textContent = def.sub;
+                titles.appendChild(h2);
+                titles.appendChild(sub);
+
+                const arrows = document.createElement("div");
+                arrows.className = "shelf-arrow-group";
+                const viewBtn = document.createElement("button");
+                viewBtn.type = "button";
+                viewBtn.className = "shelf-viewall-btn";
+                viewBtn.textContent = "Browse →";
+                viewBtn.addEventListener("click", () => openShelfInLibrary(def));
+
+                const prevBtn = document.createElement("button");
+                prevBtn.type = "button";
+                prevBtn.className = "shelf-arrow-btn";
+                prevBtn.dataset.scrollTarget = rowDomId;
+                prevBtn.dataset.dir = "-1";
+                prevBtn.setAttribute("aria-label", `Scroll ${def.title} left`);
+                prevBtn.textContent = "‹";
+                prevBtn.addEventListener("click", () => scrollRowByArrowBtn(prevBtn));
+
+                const nextBtn = document.createElement("button");
+                nextBtn.type = "button";
+                nextBtn.className = "shelf-arrow-btn";
+                nextBtn.dataset.scrollTarget = rowDomId;
+                nextBtn.dataset.dir = "1";
+                nextBtn.setAttribute("aria-label", `Scroll ${def.title} right`);
+                nextBtn.textContent = "›";
+                nextBtn.addEventListener("click", () => scrollRowByArrowBtn(nextBtn));
+
+                arrows.appendChild(viewBtn);
+                arrows.appendChild(prevBtn);
+                arrows.appendChild(nextBtn);
+                hdr.appendChild(titles);
+                hdr.appendChild(arrows);
+
+                const row = document.createElement("div");
+                row.id = rowDomId;
+                row.className = "discover-horizontal-row";
+                for (const fam of items.slice(0, 24)) {
+                    row.appendChild(buildDiscoverFontCard(fam));
+                }
+
+                sec.appendChild(hdr);
+                sec.appendChild(row);
+                discoverShelvesContainer.appendChild(sec);
+            }
+        }
+    }
+
+    if (discoverScriptPills) {
+        discoverScriptPills.querySelectorAll(".seg-pill[data-dscript]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                state.discoverScript = btn.dataset.dscript || "ALL";
+                discoverScriptPills.querySelectorAll(".seg-pill").forEach((b) => b.classList.toggle("active", b === btn));
+                renderDiscoverView();
+            });
+        });
+    }
+
+    // Horizontal Quick-Tag Bar + Sidebar Tags + Adobe/MyFonts Facets
+    function renderQuickTagsBar() {
+        if (!quickTagsBar) return;
+        quickTagsBar.innerHTML = "";
+        const allBtn = document.createElement("button");
+        allBtn.type = "button";
+        allBtn.className = "quick-tag-pill" + (state.selectedTags.size === 0 ? " active" : "");
+        allBtn.textContent = "All Moods";
+        allBtn.addEventListener("click", () => {
+            state.selectedTags.clear();
+            renderQuickTagsBar();
+            renderTagsSidebar();
+            renderMainViewport();
+        });
+        quickTagsBar.appendChild(allBtn);
+
+        for (const tg of QUICK_TAG_LIST) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "quick-tag-pill" + (state.selectedTags.has(tg) ? " active" : "");
+            btn.textContent = tg;
+            btn.addEventListener("click", () => {
+                if (state.selectedTags.has(tg)) state.selectedTags.delete(tg);
+                else state.selectedTags.add(tg);
+                renderQuickTagsBar();
+                renderTagsSidebar();
+                renderMainViewport();
+            });
+            quickTagsBar.appendChild(btn);
+        }
+    }
+
+    function renderTagsSidebar() {
+        const entries = state._cachedTagEntries || [];
+        if (tagsCountBadge) tagsCountBadge.textContent = String(entries.length);
+        if (!sidebarTagsList) return;
+        const tq = (state.tagSearchQuery || "").trim().toLowerCase();
+        const filtered = tq ? entries.filter(([name]) => name.toLowerCase().includes(tq)) : entries;
+        const shown = state.showAllTags || tq ? filtered : filtered.slice(0, 10);
+        sidebarTagsList.innerHTML = "";
+        for (const [name, cnt] of shown) {
+            const row = document.createElement("div");
+            row.className = "foundry-check-row";
+            const lbl = document.createElement("label");
+            lbl.className = "foundry-check-left";
+            const chk = document.createElement("input");
+            chk.type = "checkbox";
+            chk.checked = state.selectedTags.has(name);
+            chk.addEventListener("change", () => {
+                if (chk.checked) state.selectedTags.add(name);
+                else state.selectedTags.delete(name);
+                renderQuickTagsBar();
+                renderMainViewport();
+            });
+            const span = document.createElement("span");
+            span.className = "foundry-check-name";
+            span.textContent = name;
+            lbl.appendChild(chk);
+            lbl.appendChild(span);
+
+            const cntEl = document.createElement("span");
+            cntEl.className = "nav-count";
+            cntEl.textContent = Number(cnt).toLocaleString();
+            row.appendChild(lbl);
+            row.appendChild(cntEl);
+            sidebarTagsList.appendChild(row);
+        }
+        if (btnShowAllTags) {
+            btnShowAllTags.classList.toggle("hidden", filtered.length <= 10 || Boolean(tq));
+            btnShowAllTags.innerHTML = state.showAllTags
+                ? '<span>Show fewer tags</span><span class="show-all-chev">⌃</span>'
+                : '<span>Show all tags</span><span class="show-all-chev">⌄</span>';
+        }
+    }
+
+    function syncFacetPillsUI() {
+        document.querySelectorAll("[data-case-filter]").forEach((b) => {
+            b.classList.toggle("active", state.caseFilter === b.dataset.caseFilter);
+        });
+        document.querySelectorAll("#family-size-pills [data-fsize]").forEach((b) => {
+            b.classList.toggle("active", state.familySizeFilter === b.dataset.fsize);
+        });
+        document.querySelectorAll(".ot-tag-btn[data-ot]").forEach((b) => {
+            b.classList.toggle("active", state.selectedOtFeatures.has(b.dataset.ot));
+        });
+        if (pillTechVariable) pillTechVariable.classList.toggle("active", state.techVariable);
+        if (pillTechColor) pillTechColor.classList.toggle("active", state.techColor);
+        if (pillVerifiedFoundry) pillVerifiedFoundry.classList.toggle("active", state.verifiedFoundryOnly);
+        if (pillFiuFeatured) pillFiuFeatured.classList.toggle("active", state.fiuFeaturedOnly);
+    }
+
+    if (btnToggleFilters && sidebarEl) {
+        btnToggleFilters.addEventListener("click", () => {
+            state.sidebarCollapsed = !state.sidebarCollapsed;
+            sidebarEl.classList.toggle("collapsed", state.sidebarCollapsed);
+            btnToggleFilters.textContent = state.sidebarCollapsed ? "Show Filters" : "Filters";
+        });
+    }
+
+    if (btnToggleAllAcc) {
+        btnToggleAllAcc.addEventListener("click", () => {
+            const accs = Array.from(document.querySelectorAll("#sidebar .mf-accordion"));
+            const anyOpen = accs.some((a) => a.open);
+            accs.forEach((a) => { a.open = !anyOpen; });
+            btnToggleAllAcc.textContent = anyOpen ? "Expand all" : "Collapse all";
+        });
+    }
+
+    if (btnToggleMoreProps && moreVisualProps) {
+        btnToggleMoreProps.addEventListener("click", () => {
+            const expanding = moreVisualProps.classList.contains("hidden");
+            moreVisualProps.classList.toggle("hidden", !expanding);
+            btnToggleMoreProps.innerHTML = expanding
+                ? '<span>Show less</span><span class="show-all-chev">⌃</span>'
+                : '<span>Show more</span><span class="show-all-chev">⌄</span>';
+        });
+    }
+
+    if (xHeightMinSlider && xHeightMaxSlider) {
+        const handleXHeightSlide = (ev) => {
+            let lo = Number(xHeightMinSlider.value);
+            let hi = Number(xHeightMaxSlider.value);
+            if (lo > hi) {
+                if (ev.target === xHeightMinSlider) hi = lo;
+                else lo = hi;
+            }
+            state.xHeightMin = lo;
+            state.xHeightMax = hi;
+            updateDualRangeUI();
+            renderMainViewport();
+        };
+        xHeightMinSlider.addEventListener("input", handleXHeightSlide);
+        xHeightMaxSlider.addEventListener("input", handleXHeightSlide);
+    }
+
+    document.querySelectorAll("[data-case-filter]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const val = btn.dataset.caseFilter;
+            state.caseFilter = state.caseFilter === val ? "ALL" : val;
+            syncFacetPillsUI();
+            renderMainViewport();
+        });
+    });
+
+    document.querySelectorAll("#family-size-pills [data-fsize]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            state.familySizeFilter = btn.dataset.fsize || "all";
+            syncFacetPillsUI();
+            renderMainViewport();
+        });
+    });
+
+    document.querySelectorAll(".ot-tag-btn[data-ot]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+            const ft = btn.dataset.ot;
+            if (state.selectedOtFeatures.has(ft)) state.selectedOtFeatures.delete(ft);
+            else state.selectedOtFeatures.add(ft);
+            syncFacetPillsUI();
+            renderMainViewport();
+        });
+    });
+
+    if (pillTechVariable) {
+        pillTechVariable.addEventListener("click", () => {
+            state.techVariable = !state.techVariable;
+            syncFacetPillsUI();
+            renderMainViewport();
+        });
+    }
+    if (pillTechColor) {
+        pillTechColor.addEventListener("click", () => {
+            state.techColor = !state.techColor;
+            syncFacetPillsUI();
+            renderMainViewport();
+        });
+    }
+    if (pillVerifiedFoundry) {
+        pillVerifiedFoundry.addEventListener("click", () => {
+            state.verifiedFoundryOnly = !state.verifiedFoundryOnly;
+            syncFacetPillsUI();
+            renderMainViewport();
+        });
+    }
+    if (pillFiuFeatured) {
+        pillFiuFeatured.addEventListener("click", () => {
+            state.fiuFeaturedOnly = !state.fiuFeaturedOnly;
+            syncFacetPillsUI();
+            renderMainViewport();
+        });
+    }
+    if (tagSearchInput) {
+        tagSearchInput.addEventListener("input", () => {
+            state.tagSearchQuery = tagSearchInput.value || "";
+            renderTagsSidebar();
+        });
+    }
+    if (btnShowAllTags) {
+        btnShowAllTags.addEventListener("click", () => {
+            state.showAllTags = !state.showAllTags;
+            renderTagsSidebar();
+        });
+    }
+
+    function populateDrawerMirrorsDropdown(fam) {
+        if (!btnDrawerMirrors || !drawerMirrorsMenu) return;
+        const mirrors = Array.isArray(fam?.mirrors) ? fam.mirrors : [];
+        const totalMirrors = mirrors.length || fam?._mirrorsCount || 0;
+        drawerMirrorsMenu.classList.add("hidden");
+        if (totalMirrors === 0) {
+            btnDrawerMirrors.classList.add("hidden");
+            return;
+        }
+        btnDrawerMirrors.classList.remove("hidden");
+        btnDrawerMirrors.textContent = `Sources (${totalMirrors}) ▾`;
+        drawerMirrorsMenu.innerHTML = "";
+        if (mirrors.length === 0) {
+            drawerMirrorsMenu.innerHTML = '<div class="mirror-sub" style="padding:4px 6px;">Loading mirrors…</div>';
+            return;
+        }
+
+        mirrors.forEach((m, idx) => {
+            const row = document.createElement("div");
+            row.className = "mirror-row";
+
+            const info = document.createElement("div");
+            info.className = "mirror-info";
+            const lbl = document.createElement("div");
+            lbl.className = "mirror-label";
+            lbl.textContent = m.label || m.source || `Mirror ${idx + 1}`;
+            const sub = document.createElement("div");
+            sub.className = "mirror-sub";
+            const kind = m.downloadType === "direct_archive" ? "Direct Archive" : "External Page";
+            const stNote = m.stylesCount ? ` · ${m.stylesCount} styles` : "";
+            sub.textContent = `${kind}${stNote}`;
+            info.appendChild(lbl);
+            info.appendChild(sub);
+
+            if (m.passwordHint) {
+                const pwRow = document.createElement("div");
+                pwRow.className = "mirror-pw-row";
+                const code = document.createElement("span");
+                code.className = "mirror-pw-code";
+                code.textContent = m.passwordHint;
+                const cpBtn = document.createElement("button");
+                cpBtn.type = "button";
+                cpBtn.className = "btn-outline btn-xs";
+                cpBtn.textContent = "Copy PW";
+                cpBtn.addEventListener("click", async (ev) => {
+                    ev.stopPropagation();
+                    await navigator.clipboard.writeText(m.passwordHint);
+                    showToast(`Copied archive password "${m.passwordHint}" ✓`, "success");
+                });
+                pwRow.appendChild(code);
+                pwRow.appendChild(cpBtn);
+                info.appendChild(pwRow);
+            }
+
+            const actBtn = document.createElement("button");
+            actBtn.type = "button";
+            actBtn.className = "btn-outline btn-xs";
+            actBtn.textContent = m.downloadType === "direct_archive" ? "Get" : "Open ↗";
+            actBtn.addEventListener("click", async (ev) => {
+                ev.stopPropagation();
+                drawerMirrorsMenu.classList.add("hidden");
+                if (m.downloadType === "external_page" || !m.url) {
+                    const extUrl = m.pageUrl || m.url;
+                    if (extUrl) {
+                        if (m.passwordHint) {
+                            try { await navigator.clipboard.writeText(m.passwordHint); } catch {}
+                        }
+                        window.fontVault.openExternalUrl(extUrl);
+                        showToast(`Opened ${m.label || m.source} in browser`, "info");
+                    }
+                    return;
+                }
+                showToast(`Downloading from ${m.label || m.source}…`, "info");
+                const dlRes = await window.fontVault.v8DownloadMirror({
+                    familyId: fam.id,
+                    mirrorIndex: idx,
+                    activateAfter: true,
+                });
+                if (dlRes && dlRes.ok) {
+                    if (dlRes.v8Family || dlRes.family) {
+                        applyDownloadedV8FamilyUpdate(dlRes.v8Family || dlRes.family, dlRes.vaultFamily);
+                    }
+                    state.activationMap = dlRes.activationMap || state.activationMap;
+                    renderDiscoverView();
+                    renderMainViewport();
+                    if (state.selectedFamilyId === fam.id) openDetailDrawer(fam.id);
+                    showToast(`Downloaded & activated ${fam.family} via ${m.label || m.source} ✓`, "success");
+                } else {
+                    const extUrl = m.pageUrl || dlRes?.externalUrl || dlRes?.externalFallback?.url;
+                    showToast(dlRes?.error || "Mirror download failed", "error", extUrl ? {
+                        actionLabel: "Open Page ↗",
+                        onAction: () => window.fontVault.openExternalUrl(extUrl),
+                    } : null);
+                }
+            });
+
+            row.appendChild(info);
+            row.appendChild(actBtn);
+            drawerMirrorsMenu.appendChild(row);
+        });
+    }
+
+    if (btnDrawerMirrors && drawerMirrorsMenu) {
+        btnDrawerMirrors.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            drawerMirrorsMenu.classList.toggle("hidden");
+        });
+    }
+    document.addEventListener("click", () => {
+        if (drawerMirrorsMenu) drawerMirrorsMenu.classList.add("hidden");
+    });
+
+    if (btnSyncSnapshots) {
+        btnSyncSnapshots.addEventListener("click", async () => {
+            if (!window.fontVault.v8SyncSnapshots) return;
+            const prevUrl = setSnapshotBaseUrl ? setSnapshotBaseUrl.value.trim() : "";
+            await window.fontVault.savePreferences({ snapshotBaseUrl: prevUrl, settings: { ...(state.savedConfigHint?.settings || {}), snapshotBaseUrl: prevUrl } });
+            showToast("Checking snapshot updates…", "info");
+            try {
+                const res = await window.fontVault.v8SyncSnapshots();
+                if (res && res.ok) {
+                    if (Array.isArray(res.catalogFonts) && res.catalogFonts.length > 0) {
+                        applyV8BootPayload(res);
+                    }
+                    showToast(res.message || `Snapshots synced (${res.mode}) ✓`, "success");
+                } else {
+                    showToast(res?.error || "Snapshot sync unavailable", "error");
+                }
+            } catch (err) {
+                showToast(`Snapshot sync failed: ${err.message}`, "error");
+            }
+        });
+    }
+
+    function resolvePrefixedAssetRef(ref, prefixes, kind) {
+        if (!ref) return "";
+        if (ref.startsWith("L:")) return (kind === "thumb" ? prefixes.localThumb : prefixes.localPreview) + ref.slice(2);
+        if (ref.startsWith("C:")) return (kind === "thumb" ? prefixes.cacheThumb : prefixes.cachePreview) + ref.slice(2);
+        if (ref.startsWith("R:")) return (kind === "thumb" ? prefixes.r2Thumb : prefixes.r2Preview) + ref.slice(2);
+        return ref;
+    }
+
+    const AR_STYLE_REV = {
+        "نسخ": "naskh", "كوفي": "kufic", "رقعة": "ruqaa", "ديواني": "diwani",
+        "ثلث": "thuluth", "حر": "handwritten", "عناوين": "display", "هندسي": "geometric", "مطبعي": "editorial",
+    };
+
+    function expandSlimCatalogRow(r, prefixes) {
+        const hasAr = (r.sc || []).some((s) => /arab/i.test(s));
+        const hasEn = (r.sc || []).some((s) => /latin/i.test(s));
+        const thumbUrl = resolvePrefixedAssetRef(r.th, prefixes, "thumb");
+        const prevUrl = resolvePrefixedAssetRef(r.pv, prefixes, "preview");
+        const styleTokens = new Set((r.ct || []).map((x) => String(x).toLowerCase()));
+        for (const a of r.ar || []) styleTokens.add(AR_STYLE_REV[a] || String(a).toLowerCase());
+        const cNames = ["", "low", "medium", "high"];
+        const wNames = ["", "condensed", "normal", "extended"];
+        return {
+            id: `v8_${r.c}`,
+            canonicalId: r.c,
+            isSnapshotCatalog: true,
+            downloaded: Boolean(r.dl),
+            family: r.f,
+            slug: r.s,
+            postscript: r.s,
+            foundry: r.fn || "",
+            foundryTier: r.ft || 0,
+            verifiedFoundry: Boolean(r.vf),
+            fontsInUseCount: r.fiu || 0,
+            scripts: r.sc || [],
+            script: hasAr && hasEn ? "AR/EN" : hasAr ? "AR" : "EN",
+            supports_arabic: hasAr,
+            languages: r.lg || [],
+            categories: r.ct || [],
+            arabicStyles: r.ar || [],
+            styles: Array.from(styleTokens),
+            stylesCount: r.st || 1,
+            isVariable: Boolean(r.v),
+            weightMin: r.w0 || 400,
+            weightMax: r.w1 || r.w0 || 400,
+            weightClass: r.w0 || 400,
+            opticalWeight: r.w0 || 400,
+            widthMin: r.wd || 2,
+            widthMax: r.wd || 2,
+            widthProportion: wNames[r.wd || 2] || "normal",
+            xHeight: r.xh || 0,
+            contrastNum: r.cn || 0,
+            contrast: cNames[r.cn || 0] || "medium",
+            hasItalic: Boolean(r.it),
+            isColor: Boolean(r.cl),
+            capsOnly: Boolean(r.cp),
+            capabilities: {
+                isVariable: Boolean(r.v),
+                hasItalic: Boolean(r.it),
+                supportsTashkeel: Boolean(r.tk),
+                supportsArabicIndicNumerals: Boolean(r.nu),
+            },
+            features: r.fe || [],
+            tags: r.tg || [],
+            popularity: { score: r.p || 0, trendingScore: r.tr || 0, badges: [] },
+            thumbnails: thumbUrl ? [thumbUrl] : [],
+            previewWoff2Url: prevUrl,
+            faces: [{ ps: r.s, style: "Regular", weightClass: r.w0 || 400, file_path: prevUrl }],
+            _hasDirectMirror: Boolean(r.dm),
+            _mirrorsCount: r.mc || 0,
+            source: "snapshot_v8",
+        };
+    }
+
+    function applyV8BootPayload(snapRes) {
+        if (!snapRes || !snapRes.ok) return;
+        state.v8Manifest = snapRes.manifest || null;
+        state.v8Popularity = snapRes.popularity || { shelves: {}, packs: [] };
+        const featList = snapRes.featuredFonts || snapRes.catalogFonts || [];
+        for (const f of featList) {
+            if (f && f.canonicalId) {
+                f._detailsLoaded = true;
+                state.v8ByCanonicalId.set(f.canonicalId, f);
+            }
+        }
+        if (snapRes.catalogFonts) state.v8Families = snapRes.catalogFonts;
+        renderDiscoverView();
+    }
+
+    async function loadV8SnapshotState() {
+        if (window.fontVault.v8GetDiscoverPayload) {
+            const discRes = await window.fontVault.v8GetDiscoverPayload();
+            if (discRes && discRes.ok) {
+                applyV8BootPayload(discRes);
+            } else {
+                renderDiscoverView();
+                renderQuickTagsBar();
+            }
+        }
+        if (window.fontVault.v8GetCatalogIndex) {
+            const idxRes = await window.fontVault.v8GetCatalogIndex();
+            if (idxRes && idxRes.ok && idxRes.json) {
+                const rawRows = JSON.parse(idxRes.json);
+                const prefixes = idxRes.prefixes || {};
+                const expanded = new Array(rawRows.length);
+                for (let i = 0; i < rawRows.length; i++) {
+                    const row = rawRows[i];
+                    const feat = state.v8ByCanonicalId.get(row.c);
+                    if (feat && feat._detailsLoaded) {
+                        expanded[i] = feat;
+                    } else {
+                        const obj = expandSlimCatalogRow(row, prefixes);
+                        state.v8ByCanonicalId.set(obj.canonicalId, obj);
+                        expanded[i] = obj;
+                    }
+                }
+                state.v8Families = expanded;
+                rebuildUnifiedPool();
+                renderLanguagesSidebar();
+                renderFoundriesSidebar();
+                renderTagsSidebar();
+                renderQuickTagsBar();
+                renderDiscoverView();
+                renderMainViewport();
+            }
+        } else if (window.fontVault.v8GetSnapshotState) {
+            const snapRes = await window.fontVault.v8GetSnapshotState();
+            if (snapRes && snapRes.ok) applyV8BootPayload(snapRes);
+        }
     }
 
     refreshVaultState();

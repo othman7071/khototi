@@ -96,6 +96,15 @@ contextBridge.exposeInMainWorld("fontVault", {
     expGetFoundryCatalogStats: () => ipcRenderer.invoke("exp:get-foundry-catalog-stats"),
     expSyncFoundryCatalog: () => ipcRenderer.invoke("exp:sync-foundry-catalog"),
 
+    // Khototi v8.0 Snapshot Sync & Multi-Mirror Engine
+    v8GetSnapshotState: () => ipcRenderer.invoke("v8:get-snapshot-state"),
+    v8GetDiscoverPayload: () => ipcRenderer.invoke("v8:get-discover-payload"),
+    v8GetCatalogIndex: () => ipcRenderer.invoke("v8:get-catalog-index"),
+    v8GetFontDetails: (familyId) => ipcRenderer.invoke("v8:get-font-details", familyId),
+    v8SyncSnapshots: () => ipcRenderer.invoke("v8:sync-snapshots"),
+    v8DownloadMirror: (payload) => ipcRenderer.invoke("v8:download-mirror", payload),
+    v8GetFontMirrors: (familyId) => ipcRenderer.invoke("v8:get-font-mirrors", familyId),
+
     // OS Helpers & App Updates
     openExternal: (url) => ipcRenderer.invoke("app:open-external", url),
     openExternalUrl: (url) => ipcRenderer.invoke("app:open-external", url),
