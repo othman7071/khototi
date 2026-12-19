@@ -65,18 +65,18 @@ async function main() {
 
     // Initialize or load 5 segments, preserving contiguous [0..existingPartSize] if switching from 1-stream linear
     let segments = null;
+    let preservedBytes = 0;
     if (fs.existsSync(segStatePath) && fs.existsSync(partPath)) {
         try {
             const saved = JSON.parse(fs.readFileSync(segStatePath, "utf8"));
             if (saved.totalExpected === totalExpected && Array.isArray(saved.segments) && saved.segments.length) {
                 segments = saved.segments;
-                preservedBytes = Number(saved.preservedBytes || 0);
+                preservedBytes = Number(saved.preservedBytes || saved.segments[0]?.start || 0);
                 console.log(`[multi-stream] Resuming ${segments.length} saved segments on ${fam.canonicalId} (preserved=${(preservedBytes / 1048576).toFixed(1)} MB)`);
             }
         } catch {}
     }
 
-    let preservedBytes = 0;
     if (!segments) {
         if (fs.existsSync(partPath)) {
             const st = fs.statSync(partPath);
