@@ -633,7 +633,7 @@
         queued: new Set(),
         queue: [],
         inFlight: 0,
-        maxInFlight: 2,
+        maxInFlight: 4,
         observer: null,
     };
 
@@ -682,9 +682,16 @@
         const thumbs = getFamilyThumbnails(fam);
         if (thumbs.length === 0) return;
 
+        // Warm browser image cache for the cover poster so switching views is instant
+        const preloader = new Image();
+        preloader.decoding = "async";
+        preloader.src = toFileUrl(thumbs[0]);
+
+        const escId = CSS.escape(familyId);
+
         // 1) Update visible Discover & Library cards matching this familyId
-        const selector = `.discover-font-card[data-family-id="${CSS.escape(familyId)}"], .font-card[data-family-id="${CSS.escape(familyId)}"]`;
-        document.querySelectorAll(selector).forEach((card) => {
+        const cardSelector = `.discover-font-card[data-family-id="${escId}"], .font-card[data-family-id="${escId}"]`;
+        document.querySelectorAll(cardSelector).forEach((card) => {
             const stage = card.querySelector(".dfc-stage, .card-stage");
             if (!stage) return;
             const isDiscover = card.classList.contains("discover-font-card");
@@ -755,8 +762,58 @@
             }
         });
 
-        // 2) Update open drawer poster strip if this font is currently displayed
-        if (state.selectedFamilyId === familyId && detailDrawer && !detailDrawer.classList.contains("hidden") && drawerThumbsStrip) {
+        // 2) Update visible List / Tester Mode rows (.tester-row) in place
+        document.querySelectorAll(`.tester-row[data-family-id="${escId}"]`).forEach((row) => {
+            let strip = row.querySelector(".list-filmstrip");
+            if (!strip) {
+                strip = document.createElement("div");
+                strip.className = "list-filmstrip";
+                row.appendChild(strip);
+            }
+            strip.innerHTML = "";
+            for (const tp of thumbs) {
+                const wrapThumb = document.createElement("div");
+                wrapThumb.className = "thumb-item-wrap";
+
+                const thumbImg = document.createElement("img");
+                thumbImg.className = "filmstrip-thumb";
+                thumbImg.src = toFileUrl(tp);
+                thumbImg.loading = "lazy";
+                thumbImg.decoding = "async";
+                thumbImg.title = "Click to zoom poster";
+                thumbImg.addEventListener("click", (ev) => {
+                    ev.stopPropagation();
+                    openLightbox(toFileUrl(tp));
+                });
+                thumbImg.onerror = () => wrapThumb.remove();
+
+                wrapThumb.appendChild(thumbImg);
+                strip.appendChild(wrapThumb);
+            }
+        });
+
+        // 3) Update visible Gallery Mode cards (.gallery-card) in place
+        document.querySelectorAll(`.gallery-card[data-family-id="${escId}"]`).forEach((card) => {
+            const wrap = card.querySelector(".gallery-img-wrap");
+            if (!wrap) return;
+            wrap.innerHTML = "";
+            const gImg = document.createElement("img");
+            gImg.src = toFileUrl(thumbs[0]);
+            gImg.loading = "lazy";
+            gImg.decoding = "async";
+            wrap.appendChild(gImg);
+        });
+
+        // 4) Update open drawer poster strip (match by familyId OR canonicalId)
+        const selFam = state.selectedFamilyId ? findKnownFamily(state.selectedFamilyId) : null;
+        const isDrawerMatch =
+            state.selectedFamilyId === familyId ||
+            (selFam && fam.canonicalId && selFam.canonicalId === fam.canonicalId);
+        if (isDrawerMatch && detailDrawer && !detailDrawer.classList.contains("hidden") && drawerThumbsStrip) {
+            if (selFam && selFam !== fam) {
+                selFam.thumbnails = [...thumbs];
+                selFam.posterUrls = [...thumbs];
+            }
             drawerThumbsStrip.innerHTML = "";
             if (drawerThumbsHint) drawerThumbsHint.classList.add("hidden");
             thumbs.forEach((tp) => {
@@ -766,6 +823,7 @@
                 dImg.className = "drawer-thumb-item";
                 dImg.src = toFileUrl(tp);
                 dImg.addEventListener("click", () => openLightbox(toFileUrl(tp)));
+                dImg.onerror = () => wrapThumb.remove();
                 wrapThumb.appendChild(dImg);
                 drawerThumbsStrip.appendChild(wrapThumb);
             });
@@ -797,6 +855,10 @@
                 .then((res) => {
                     if (res?.ok && Array.isArray(res.urls) && res.urls.length > 0) {
                         const changed = mergeVerifiedPostersIntoFamily(fam, res.urls);
+                        if (fam.canonicalId && state.v8ByCanonicalId?.has(fam.canonicalId)) {
+                            const v8Ref = state.v8ByCanonicalId.get(fam.canonicalId);
+                            if (v8Ref && v8Ref !== fam) mergeVerifiedPostersIntoFamily(v8Ref, res.urls);
+                        }
                         if (changed) updateCardCarouselInPlace(familyId, fam);
                     }
                 })
@@ -828,7 +890,7 @@
         } else {
             posterLazyState.queue.push(familyId);
             // Keep queue bounded so fast scrolling only prioritizes the latest visible items
-            if (posterLazyState.queue.length > 24) {
+            if (posterLazyState.queue.length > 40) {
                 const dropped = posterLazyState.queue.shift();
                 if (dropped) posterLazyState.queued.delete(dropped);
             }
@@ -851,8 +913,8 @@
                 }
             },
             {
-                // Fetch only visible cards plus a small 260px buffer outside the viewport
-                rootMargin: "260px 260px",
+                // Fetch visible cards plus a smooth 420px buffer outside the viewport
+                rootMargin: "420px 420px",
                 threshold: 0.01,
             }
         );
@@ -2266,6 +2328,7 @@
             row.appendChild(strip);
         }
 
+        observeCardForLazyPosters(row, fam.id);
         return row;
     }
 
@@ -2318,6 +2381,7 @@
         cap.appendChild(actBtn);
         card.appendChild(wrap);
         card.appendChild(cap);
+        observeCardForLazyPosters(card, fam.id);
         return card;
     }
 

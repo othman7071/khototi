@@ -36,8 +36,8 @@ const CACHE_VERSION = 4;
 const GOAL_COUNT = 5;
 const HIT_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const MISS_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
-const MAX_CONCURRENT = 2;
-const MIN_GAP_MS = 220;
+const MAX_CONCURRENT = 4;
+const MIN_GAP_MS = 80;
 
 // Tier-1 Official Font Stores, Foundries & Type Presentation Galleries
 // (FontsInUse and Typewolf are EXCLUDED because they show photos/sites *using* fonts, not font posters)
@@ -480,20 +480,19 @@ async function fetchFontPromoPosters(payload, limit = GOAL_COUNT) {
     const isArabic = /ar/i.test(String(payload.script || ""));
     let ranked = [];
 
-    // Pass 1 (Color): Foundry-scoped query for official store/foundry/designer promo posters
-    if (hasRealFoundry) {
-        const q1 = `"${family}" ${rawFoundry} font`;
-        ranked = await queryFontPromoIndex(q1, payload, famTokens, famSet, foundryTokens, foundryHost, true);
-    }
+    // Fire Pass 1 (foundry-scoped) and Pass 2 (type specimen / Behance font family) in parallel
+    // to cut per-font latency in half instead of waiting on a sequential waterfall.
+    const q2 = isArabic ? `"${family}" font family behance` : `"${family}" type specimen`;
+    const queries = hasRealFoundry
+        ? [`"${family}" ${rawFoundry} font`, q2]
+        : [q2];
+    const results = await Promise.all(
+        queries.map((q) => queryFontPromoIndex(q, payload, famTokens, famSet, foundryTokens, foundryHost, true))
+    );
+    for (const arr of results) ranked.push(...arr);
+    ranked.sort((a, b) => b.score - a.score);
 
-    // Pass 2 (Color): Dedicated type specimen / Behance font family presentation
-    if (dedupeCandidates(ranked, limit).length < 3 && !searchIndexDisabledForSession) {
-        const q2 = isArabic ? `"${family}" font family behance` : `"${family}" type specimen`;
-        const more = await queryFontPromoIndex(q2, payload, famTokens, famSet, foundryTokens, foundryHost, true);
-        ranked = [...ranked, ...more].sort((a, b) => b.score - a.score);
-    }
-
-    // Pass 3 (Color): General font family showcase if still < 2 verified color posters
+    // Only run Pass 3 if parallel passes returned fewer than 2 verified color posters
     if (dedupeCandidates(ranked, limit).length < 2 && !searchIndexDisabledForSession) {
         const q3 = `"${family}" font family`;
         const more = await queryFontPromoIndex(q3, payload, famTokens, famSet, foundryTokens, foundryHost, true);
