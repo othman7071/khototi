@@ -1478,6 +1478,7 @@ ipcMain.handle("vault:get-font-bio", async (_ev, familyId) => {
                 behanceUrl: cf.behanceUrl || "",
                 fontDescription: cf.fontDescription || "",
                 fontDescriptionSource: cf.foundrySource || "",
+                mirrors: Array.isArray(cf.mirrors) ? cf.mirrors : [],
             };
         }
     } else {

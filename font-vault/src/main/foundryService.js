@@ -219,7 +219,7 @@ function isBadScrapedBio(text, targetName = "", { requireNameMatch = false } = {
     if (!t || t.length < 40) return true;
     // Reject known site-wide boilerplate, footers, manifestos, truncated search snippets, and broken HTML comments
     if (
-        /fonts in use is a collaborative project|uploading tool makes it simple|back in february 2009|our courses and membership|may well cost you a million dollars|published in the google fonts open-source library|…\s*read more|\.\.\.\s*read more|cookies?|privacy\s+policy|terms\s+of\s+use|newsletter|subscribe|all\s+rights\s+reserved|skip\s+to\s+content|shopping\s+bag|add\s+to\s+cart|-->|<!--|&#x[0-9a-f]+;/i.test(
+        /fonts in use is a collaborative project|uploading tool makes it simple|back in february 2009|our courses and membership|may well cost you a million dollars|published in the google fonts open-source library|just google|typewolf is an independent|350,000 unique visitors|sustainable side project|receive a commission|if you sign up for|contributed by|…\s*read more|\.\.\.\s*read more|cookies?|privacy\s+policy|terms\s+of\s+use|newsletter|subscribe|all\s+rights\s+reserved|skip\s+to\s+content|shopping\s+bag|add\s+to\s+cart|-->|<!--|&#x[0-9a-f]+;/i.test(
             t
         )
     ) {
@@ -343,103 +343,109 @@ function slugifyHandle(name) {
         .replace(/^-+|-+$/g, "");
 }
 
-async function fetchMyFontsFoundry(foundryName, cache) {
-    if (Date.now() < Number(cache.myfontsCooldownUntil || 0)) return null;
-    const slug = slugifyHandle(foundryName);
-    if (!slug) return null;
-
-    const handles = [`${slug}-foundry`, slug];
-    for (const h of handles) {
-        try {
-            const url = `https://www.myfonts.com/collections/${h}.json`;
-            const res = await fetch(url, {
-                headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
-                signal: AbortSignal.timeout(7000),
-            });
-            if (res.status === 429) {
-                cache.myfontsCooldownUntil = Date.now() + 10 * 60 * 1000;
-                saveFoundryCache(cache);
-                return null;
-            }
-            if (!res.ok) continue;
-            const json = await res.json();
-            const col = json?.collection;
-            const bio = stripHtmlPreserveParagraphs(col?.body_html || "");
-            if (col && bio.length >= 25) {
-                return {
-                    name: col.title || foundryName,
-                    description: bio.slice(0, 3500),
-                    logoUrl: col.image?.src || null,
-                    source: "MyFonts",
-                    url: `https://www.myfonts.com/collections/${h}`,
-                };
-            }
-        } catch {}
-    }
-    return null;
+function titleMatchesExactly(candidateTitle, query) {
+    const a = String(candidateTitle || "").toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, " ").trim();
+    const b = String(query || "").toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, " ").trim();
+    if (!a || !b) return false;
+    return a === b || a.startsWith(b + " ");
 }
 
-async function fetchMyFontsFontBio(familyName, foundryName, cache) {
-    if (Date.now() < Number(cache.myfontsCooldownUntil || 0)) return null;
-    const fSlug = slugifyHandle(familyName);
-    if (!fSlug) return null;
+function cleanMyFontsBio(rawHtml) {
+    return stripHtmlPreserveParagraphs(rawHtml)
+        .replace(/\n*(?:Featured in|Designers?|Foundry|MyFonts debut|Licensing Options):[\s\S]*$/i, "")
+        .replace(/\n*The Premium Foundry page can be viewed Here\.?/gi, "")
+        .replace(/\n{2,}/g, "\n\n")
+        .trim();
+}
 
-    const candidates = [];
-    if (foundryName) {
-        const fnSlug = slugifyHandle(foundryName);
-        if (fnSlug) candidates.push(`${fSlug}-font-${fnSlug}`);
-    }
-    // Also discover collection handle via search if direct handle not known
+async function fetchMyFontsViaSuggest(query, cache, { isFoundry = false, foundryHint = "" } = {}) {
+    if (Date.now() < Number(cache.myfontsCooldownUntil || 0)) return null;
     try {
-        const srRes = await fetch(`https://www.myfonts.com/search?q=${encodeURIComponent(familyName)}`, {
-            headers: { "User-Agent": USER_AGENT },
-            signal: AbortSignal.timeout(7000),
-        });
-        if (srRes.status === 429) {
+        const sUrl = `https://www.myfonts.com/search/suggest.json?q=${encodeURIComponent(query)}&resources[type]=collection`;
+        const sr = await fetch(sUrl, { headers: { "User-Agent": UA_MF(), Accept: "application/json" }, signal: AbortSignal.timeout(7000) });
+        if (sr.status === 429) {
             cache.myfontsCooldownUntil = Date.now() + 10 * 60 * 1000;
             saveFoundryCache(cache);
             return null;
         }
-        if (srRes.ok) {
-            const html = await srRes.text();
-            const matched = Array.from(new Set(html.match(/\/collections\/([a-z0-9-]+-font-[a-z0-9-]+)/gi) || []));
-            for (const m of matched.slice(0, 4)) {
-                const handle = m.replace(/^\/collections\//i, "");
-                if (handle.startsWith(fSlug) && !candidates.includes(handle)) {
-                    candidates.push(handle);
-                }
-            }
-        }
-    } catch {}
+        if (!sr.ok) return null;
+        const sj = await sr.json();
+        const cols = sj?.resources?.results?.collections || [];
+        const fSlug = slugifyHandle(foundryHint);
 
-    for (const h of candidates.slice(0, 2)) {
-        try {
-            const res = await fetch(`https://www.myfonts.com/collections/${h}.json`, {
-                headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+        const ranked = cols
+            .filter((c) => titleMatchesExactly(c.title, query))
+            .map((c) => {
+                const titleLow = String(c.title || "").toLowerCase().trim();
+                const handleLow = String(c.handle || "").toLowerCase();
+                const body = cleanMyFontsBio(c.body || "");
+                let score = titleLow === query.toLowerCase().trim() ? 60 : 30;
+                if (isFoundry) {
+                    if (handleLow.endsWith("-foundry")) score += 40;
+                    if (/-font-/.test(handleLow)) score -= 50;
+                } else {
+                    if (/-font-/.test(handleLow)) score += 20;
+                    if (fSlug && handleLow.includes(fSlug)) score += 25;
+                }
+                if (body.length >= 60) score += 20;
+                return { c, body, score };
+            })
+            .filter((x) => x.score >= 30 && !isBadScrapedBio(x.body, query, { requireNameMatch: false }))
+            .sort((a, b) => b.score - a.score);
+
+        if (ranked.length > 0) {
+            const best = ranked[0].c;
+            const cr = await fetch(`https://www.myfonts.com/collections/${best.handle}.json`, {
+                headers: { "User-Agent": UA_MF(), Accept: "application/json" },
                 signal: AbortSignal.timeout(7000),
             });
-            if (res.status === 429) {
-                cache.myfontsCooldownUntil = Date.now() + 10 * 60 * 1000;
-                saveFoundryCache(cache);
-                return null;
+            if (cr.ok) {
+                const cj = await cr.json();
+                const col = cj?.collection;
+                const full = cleanMyFontsBio(col?.description || col?.body_html || ranked[0].body);
+                if (full.length >= 50 && !isBadScrapedBio(full, query, { requireNameMatch: false })) {
+                    return {
+                        name: col?.title || query,
+                        handle: best.handle,
+                        logoUrl: col?.image?.src || null,
+                        description: full.slice(0, 8000),
+                        source: "MyFonts",
+                        url: `https://www.myfonts.com/collections/${best.handle}`,
+                    };
+                }
             }
-            if (!res.ok) continue;
-            const json = await res.json();
-            const col = json?.collection;
-            const bio = stripHtmlPreserveParagraphs(col?.body_html || "");
-            if (col && bio.length >= 30) {
-                const fMatch = h.match(/-font-(.+)$/i);
-                const inferredFoundry = fMatch ? fMatch[1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "";
-                return {
-                    description: bio.slice(0, 8000),
-                    foundry: foundryName || inferredFoundry,
-                    source: "MyFonts",
-                    url: `https://www.myfonts.com/collections/${h}`,
-                };
-            }
-        } catch {}
-    }
+            return {
+                name: best.title || query,
+                handle: best.handle,
+                logoUrl: null,
+                description: ranked[0].body.slice(0, 8000),
+                source: "MyFonts",
+                url: `https://www.myfonts.com/collections/${best.handle}`,
+            };
+        }
+    } catch {}
     return null;
+}
+
+function UA_MF() {
+    return USER_AGENT;
+}
+
+async function fetchMyFontsFoundry(foundryName, cache) {
+    return await fetchMyFontsViaSuggest(foundryName, cache, { isFoundry: true });
+}
+
+async function fetchMyFontsFontBio(familyName, foundryName, cache) {
+    const mf = await fetchMyFontsViaSuggest(familyName, cache, { isFoundry: false, foundryHint: foundryName });
+    if (!mf) return null;
+    const fMatch = String(mf.handle || "").match(/-font-(.+)$/i);
+    const inferredFoundry = fMatch ? fMatch[1].replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()) : "";
+    return {
+        description: mf.description,
+        foundry: foundryName || inferredFoundry,
+        source: "MyFonts",
+        url: mf.url,
+    };
 }
 
 async function fetchFontsInUseBio(query, kind = "foundry") {
@@ -451,10 +457,10 @@ async function fetchFontsInUseBio(query, kind = "foundry") {
         });
         if (!srRes.ok) return null;
         const html = await srRes.text();
-        const rx = kind === "foundry" ? /\/foundry\/\d+\/[^"'\s<]+/gi : /\/typeface\/\d+\/[^"'\s<]+/gi;
+        const rx = kind === "foundry" ? /\/foundr(?:y|ies)\/\d+\/[^"'\s<]+/gi : /\/typefaces?\/\d+\/[^"'\s<]+/gi;
         const hits = Array.from(new Set(html.match(rx) || []));
         const cleanQ = slugifyHandle(query);
-        const bestPath = hits.find((p) => p.toLowerCase().includes(cleanQ)) || hits[0];
+        const bestPath = hits.find((p) => p.toLowerCase().includes(cleanQ));
         if (!bestPath) return null;
 
         const pageRes = await fetch(`https://fontsinuse.com${bestPath}`, {
@@ -500,9 +506,9 @@ async function fetchWikipediaFullBio(query, { anyMatch = false, preferTitle = ""
         const hits = srJson?.query?.search || [];
         const ptLow = String(preferTitle || "").toLowerCase().trim();
         const match =
-            (ptLow && hits.find((h) => String(h.title || "").toLowerCase() === ptLow || String(h.title || "").toLowerCase().startsWith(`${ptLow} (`))) ||
-            hits.find((h) => /typeface|type\s*foundry|type\s*designer|font|typography|calligraph/i.test(`${h.title} ${h.snippet}`)) ||
-            (anyMatch ? hits[0] : null);
+            (ptLow && hits.find((h) => titleMatchesExactly(h.title, ptLow))) ||
+            (!ptLow && hits.find((h) => /typeface|type\s*foundry|type\s*designer|font|typography|calligraph/i.test(`${h.title} ${h.snippet}`))) ||
+            (anyMatch && !ptLow ? hits[0] : null);
         if (!match?.title) return null;
 
         // Fetch full introductory prose (not truncated 1-sentence REST summary!)
@@ -780,6 +786,20 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
         cache.fonts[key] = { ...gfOfficial, fetchedAt: new Date().toISOString() };
         saveFoundryCache(cache);
         return { ok: true, ...cache.fonts[key] };
+    }
+
+    // 8. Mirror editorial pages attached to the font (e.g. fondfont.com)
+    if (Array.isArray(fam.mirrors) && fam.mirrors.length > 0) {
+        for (const m of fam.mirrors) {
+            const mUrl = m?.pageUrl || m?.url;
+            if (!mUrl || /vk\.com|vk\.ru|\.zip|\.rar|\.7z/i.test(mUrl)) continue;
+            const mRes = await fetchOfficialPageFullBio(mUrl, m?.sourceLabel || m?.source || "Catalog Source", familyName);
+            if (mRes && !isBadScrapedBio(mRes.description, familyName, { requireNameMatch: true })) {
+                cache.fonts[key] = { ...mRes, fetchedAt: new Date().toISOString() };
+                saveFoundryCache(cache);
+                return { ok: true, ...cache.fonts[key] };
+            }
+        }
     }
 
     // 5. Official font-specific page ONLY if URL contains the font's slug (never scrape foundry homepages for a font bio!)

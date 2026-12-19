@@ -1153,7 +1153,7 @@
             left.appendChild(foot);
 
             const right = document.createElement("div");
-            right.innerHTML = `<div class="af-ff-eyebrow">${meta.cat.toUpperCase()}</div><p class="af-ff-blurb">${meta.blurb}</p><h2 class="af-ff-name">${item.name}</h2><p class="af-ff-desc is-clamped" id="ff-bio-txt"></p>`;
+            right.innerHTML = `<h2 class="af-ff-name">${item.name}</h2><p class="af-ff-desc is-clamped" id="ff-bio-txt"></p>`;
             const bioTxtEl = right.querySelector("#ff-bio-txt");
             if (bioTxtEl) bioTxtEl.classList.add("hidden");
             const actions = document.createElement("div");
