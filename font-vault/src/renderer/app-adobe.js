@@ -204,7 +204,9 @@
               : "";
         bits.push(`${fam.family} is a ${styleDesc}${byWho ? ` ${byWho}` : ""}.`);
 
-        const stCount = (Array.isArray(fam.faces) && fam.faces.length > 0) ? fam.faces.length : (fam.stylesCount || 1);
+        const stCount = fam.isVariable
+            ? Math.max(fam.stylesCount || 1, Array.isArray(fam.faces) ? fam.faces.length : 0)
+            : ((Array.isArray(fam.faces) && fam.faces.length > 0) ? fam.faces.length : (fam.stylesCount || 1));
         const wMin = fam.weightMin || 400;
         const wMax = fam.weightMax || wMin;
         const weightLine = wMax > wMin ? `spanning weights ${wMin}–${wMax}` : `at weight ${wMin}`;
@@ -544,7 +546,9 @@
         nameEl.textContent = fam.family;
         const fEl = document.createElement("div");
         fEl.className = "af-fc-foundry";
-        const stylesN = (Array.isArray(fam.faces) && fam.faces.length > 0) ? fam.faces.length : (fam.stylesCount || 1);
+        const stylesN = fam.isVariable
+            ? Math.max(fam.stylesCount || 1, Array.isArray(fam.faces) ? fam.faces.length : 0)
+            : ((Array.isArray(fam.faces) && fam.faces.length > 0) ? fam.faces.length : (fam.stylesCount || 1));
         fEl.textContent = `${fam.foundry || "Independent"} · ${stylesN} ${stylesN === 1 ? "font" : "fonts"}`;
         metaLeft.appendChild(nameEl);
         metaLeft.appendChild(fEl);
@@ -1437,7 +1441,9 @@
             state.foundry = fam.foundry;
             navigate("browse");
         };
-        const stCount = (Array.isArray(fam.faces) && fam.faces.length > 0) ? fam.faces.length : (fam.stylesCount || 1);
+        const stCount = fam.isVariable
+            ? Math.max(fam.stylesCount || 1, Array.isArray(fam.faces) ? fam.faces.length : 0)
+            : ((Array.isArray(fam.faces) && fam.faces.length > 0) ? fam.faces.length : (fam.stylesCount || 1));
         $("af-fam-styles-count").textContent = `· ${stCount} ${stCount === 1 ? "font" : "fonts"}`;
 
         // Favorite button
@@ -1549,8 +1555,14 @@
         if (fam.isVariable || fam.capabilities?.isVariable || hasVariableFace) {
             axesBox?.classList.remove("hidden");
             axesBox?.classList.toggle("is-disabled", !isDownloadedFamily);
-            const wMin = Number(fam.weightMin || 100);
-            const wMax = Number(fam.weightMax || 900);
+            const varFaceObj = faces.find((fc) => fc.isVariable && Array.isArray(fc.variableAxes));
+            const wghtAxis = varFaceObj?.variableAxes?.find((ax) => String(ax.tag || "").toLowerCase() === "wght");
+            let wMin = Number(wghtAxis?.minValue ?? fam.weightMin ?? 100);
+            let wMax = Number(wghtAxis?.maxValue ?? fam.weightMax ?? 900);
+            if (!Number.isFinite(wMin) || !Number.isFinite(wMax) || wMin >= wMax) {
+                wMin = 100;
+                wMax = 900;
+            }
             axisVals.wght = Math.max(wMin, Math.min(wMax, 400));
             const row = document.createElement("label");
             row.className = "af-rail-field";
@@ -2009,7 +2021,6 @@
 
         // Filter bindings
         $("flt-language")?.addEventListener("change", (e) => { state.language = e.target.value; state.page = 1; renderBrowsePage(); });
-        $("flt-foundry")?.addEventListener("change", (e) => { state.foundry = e.target.value; state.page = 1; renderBrowsePage(); });
         document.querySelectorAll(".af-m-tile").forEach((b) => {
             b.addEventListener("click", () => {
                 const k = b.dataset.class;

@@ -335,8 +335,10 @@ function projectSnapshotFontForRenderer(f, dlRec = null, localMatch = null) {
         categories: Array.isArray(f.categories) ? f.categories : [],
         arabicStyles: Array.isArray(f.arabicStyles) ? f.arabicStyles : [],
         styles: Array.from(styleTokens),
-        stylesCount: Array.isArray(faces) && faces.length > 0 ? faces.length : Number(f.stylesCount || 1),
-        isVariable: Boolean(f.isVariable),
+        stylesCount: Boolean(f.isVariable || (faces || []).some((fc) => fc.isVariable))
+            ? Math.max(Array.isArray(faces) ? faces.length : 0, Number(f.stylesCount || 1))
+            : (Array.isArray(faces) && faces.length > 0 ? faces.length : Number(f.stylesCount || 1)),
+        isVariable: Boolean(f.isVariable || (faces || []).some((fc) => fc.isVariable)),
         weightMin: Number(f.weightMin || 400),
         weightMax: Number(f.weightMax || f.weightMin || 400),
         weightClass: Number(f.weightMin || 400),
@@ -467,7 +469,9 @@ function getSlimCatalogIndexJson(forceRebuild = false) {
             lg: f.languages || [],
             ct: f.categories || [],
             ar: f.arabicStyles || [],
-            st: (Array.isArray(f.weightManifest) && f.weightManifest.length > 0) ? f.weightManifest.length : (f.stylesCount || 1),
+            st: f.isVariable
+                ? Math.max(Number(f.stylesCount || 1), Array.isArray(f.weightManifest) ? f.weightManifest.length : 0)
+                : ((Array.isArray(f.weightManifest) && f.weightManifest.length > 0) ? f.weightManifest.length : (f.stylesCount || 1)),
             v: f.isVariable ? 1 : 0,
             w0: f.weightMin || 400,
             w1: f.weightMax || f.weightMin || 400,
