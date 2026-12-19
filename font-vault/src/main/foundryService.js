@@ -214,9 +214,13 @@ function stripHtmlPreserveParagraphs(html) {
         .trim();
 }
 
+const CACHE_VERSION = 3;
+
 function isBadScrapedBio(text, targetName = "", { requireNameMatch = false } = {}) {
     const t = String(text || "").trim();
     if (!t || t.length < 40) return true;
+    // Reject truncated meta/search snippets ending in "..." or "…"
+    if (/(?:\.\.\.|…)$/.test(t)) return true;
     // Reject known site-wide boilerplate, footers, manifestos, truncated search snippets, and broken HTML comments
     if (
         /fonts in use is a collaborative project|uploading tool makes it simple|back in february 2009|our courses and membership|may well cost you a million dollars|published in the google fonts open-source library|just google|typewolf is an independent|350,000 unique visitors|sustainable side project|receive a commission|if you sign up for|contributed by|…\s*read more|\.\.\.\s*read more|cookies?|privacy\s+policy|terms\s+of\s+use|newsletter|subscribe|all\s+rights\s+reserved|skip\s+to\s+content|shopping\s+bag|add\s+to\s+cart|-->|<!--|&#x[0-9a-f]+;/i.test(
@@ -566,6 +570,7 @@ async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
     if (
         !forceWeb &&
         cached &&
+        Number(cached.v || 0) >= CACHE_VERSION &&
         TRUSTED_WEB_SOURCES.has(cached.source) &&
         !isBadScrapedBio(cached.description, clean, { requireNameMatch: false }) &&
         !/typefaces manufactured or designed by/i.test(String(cached.description || "")) &&
@@ -577,7 +582,7 @@ async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
     // 1. Built-in Curated Reference (instant, rich multi-paragraph)
     const curated = CURATED_FOUNDRY_BIOS[key];
     if (curated && curated.description.length >= 160) {
-        cache.foundries[key] = { ...curated, logoUrl: null, fetchedAt: new Date().toISOString() };
+        cache.foundries[key] = { ...curated, v: CACHE_VERSION, logoUrl: null, fetchedAt: new Date().toISOString() };
         saveFoundryCache(cache);
         return { ok: true, profile: cache.foundries[key] };
     }
@@ -585,7 +590,7 @@ async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
     // 2. MyFonts official foundry collection JSON
     const mf = await fetchMyFontsFoundry(clean, cache);
     if (mf) {
-        cache.foundries[key] = { ...mf, fetchedAt: new Date().toISOString() };
+        cache.foundries[key] = { ...mf, v: CACHE_VERSION, fetchedAt: new Date().toISOString() };
         saveFoundryCache(cache);
         return { ok: true, profile: cache.foundries[key] };
     }
@@ -594,6 +599,7 @@ async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
     const fiu = await fetchFontsInUseBio(clean, "foundry");
     if (fiu && !isBadScrapedBio(fiu.description, clean, { requireNameMatch: false })) {
         cache.foundries[key] = {
+            v: CACHE_VERSION,
             name: clean,
             description: fiu.description,
             logoUrl: cached?.logoUrl || null,
@@ -612,6 +618,7 @@ async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
         (await fetchWikipediaFullBio(`${clean} type designer`, { preferTitle: clean }));
     if (wiki) {
         cache.foundries[key] = {
+            v: CACHE_VERSION,
             name: clean,
             description: wiki.description,
             logoUrl: wiki.logoUrl,
@@ -624,7 +631,7 @@ async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
     }
 
     if (curated) {
-        cache.foundries[key] = { ...curated, logoUrl: null, fetchedAt: new Date().toISOString() };
+        cache.foundries[key] = { ...curated, v: CACHE_VERSION, logoUrl: null, fetchedAt: new Date().toISOString() };
         saveFoundryCache(cache);
         return { ok: true, profile: cache.foundries[key] };
     }
@@ -717,6 +724,7 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
     if (
         !forceWeb &&
         cached &&
+        Number(cached.v || 0) >= CACHE_VERSION &&
         !hasGithubUrl &&
         cached.source !== "Google Fonts Official" &&
         !isBadScrapedBio(cached.description, familyName, { requireNameMatch: true }) &&

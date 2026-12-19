@@ -1612,10 +1612,7 @@ button, input, select {
     font-size: 13.5px;
     line-height: 1.65;
     color: var(--ink-2);
-    display: -webkit-box;
-    -webkit-line-clamp: 5;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
+    white-space: pre-line;
 }
 
 .af-ff-actions {
