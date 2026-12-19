@@ -40,6 +40,7 @@ const {
 } = require("./vaultStore");
 const { inspectFontGlyphs, renderSpecimenSvg } = require("./fontParser");
 const { getFoundryProfile, getFontEditorialBio } = require("./foundryService");
+const { fetchVerifiedPostersForFont } = require("./posterEnricher");
 const {
     loadExpDb,
     findExpFamilyById,
@@ -1552,6 +1553,10 @@ ipcMain.handle("v8:get-cnn-weights", async () => {
 
 ipcMain.handle("v8:match-font-embedding", async (_ev, payload) => {
     return await matchFontEmbedding(payload || {});
+});
+
+ipcMain.handle("v8:fetch-font-posters", async (_ev, payload) => {
+    return await fetchVerifiedPostersForFont(payload || {});
 });
 
 ipcMain.handle("adobe:activate-batch", async (_ev, { familyIds = [], deactivateOthers = false }) => {

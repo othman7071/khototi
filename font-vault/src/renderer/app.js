@@ -607,6 +607,223 @@
         return [];
     }
 
+    // -----------------------------------------------------------------
+    // Viewport-Only Lazy Poster Enrichment (Discover + Library + Drawer)
+    // Only fetches fonts visible on screen (+260px buffer) or opened in drawer.
+    // -----------------------------------------------------------------
+    const posterLazyState = {
+        checked: new Set(),
+        queued: new Set(),
+        queue: [],
+        inFlight: 0,
+        maxInFlight: 2,
+        observer: null,
+    };
+
+    function getPosterUrlStem(u) {
+        const clean = String(u || "").split("?")[0].toLowerCase();
+        const file = clean.split("/").pop() || clean;
+        return file
+            .replace(/\.(jpg|jpeg|png|webp|gif)$/i, "")
+            .replace(/@\dx$/i, "")
+            .replace(/_\d+x\d+$/i, "")
+            .replace(/-\d+x\d+$/i, "");
+    }
+
+    function mergeVerifiedPostersIntoFamily(fam, newUrls) {
+        const existing = getFamilyThumbnails(fam);
+        const merged = [];
+        const seen = new Set();
+        const add = (u) => {
+            if (!u) return;
+            const k = /^https?:\/\//i.test(u) ? getPosterUrlStem(u) : String(u).toLowerCase();
+            if (!k || seen.has(k)) return;
+            seen.add(k);
+            merged.push(u);
+        };
+        for (const u of newUrls || []) add(u);
+        for (const u of existing) add(u);
+        const capped = merged.slice(0, 6);
+        const changed =
+            capped.length !== existing.length || capped.some((u, i) => u !== existing[i]);
+        if (changed) {
+            fam.thumbnails = capped;
+            if (!fam.posterUrls) fam.posterUrls = [...newUrls];
+        }
+        return changed;
+    }
+
+    function updateCardCarouselInPlace(familyId, fam) {
+        const thumbs = getFamilyThumbnails(fam);
+        if (thumbs.length === 0) return;
+
+        // 1) Update visible Discover & Library cards matching this familyId
+        const selector = `.discover-font-card[data-family-id="${CSS.escape(familyId)}"], .font-card[data-family-id="${CSS.escape(familyId)}"]`;
+        document.querySelectorAll(selector).forEach((card) => {
+            const stage = card.querySelector(".dfc-stage, .card-stage");
+            if (!stage) return;
+            const isDiscover = card.classList.contains("discover-font-card");
+
+            let img = stage.querySelector("img.dfc-thumb, img.card-poster-img");
+            if (!img) {
+                const spec = stage.querySelector(".dfc-specimen, .card-generated-specimen");
+                if (spec) spec.remove();
+                img = document.createElement("img");
+                img.className = isDiscover ? "dfc-thumb" : "card-poster-img";
+                img.loading = "lazy";
+                img.decoding = "async";
+                stage.insertBefore(img, stage.firstChild);
+                stage.classList.add("show-live-hover");
+            }
+            img.src = toFileUrl(thumbs[0]);
+
+            // Rebuild carousel arrows/dots cleanly
+            stage.querySelectorAll(".carousel-btn, .carousel-dots").forEach((el) => el.remove());
+            if (thumbs.length > 1) {
+                let idx = 0;
+                const dotsWrap = document.createElement("div");
+                dotsWrap.className = "carousel-dots";
+                const dotEls = thumbs.map((_, dIdx) => {
+                    const dot = document.createElement("span");
+                    dot.className = "carousel-dot" + (dIdx === 0 ? " active" : "");
+                    dotsWrap.appendChild(dot);
+                    return dot;
+                });
+                const updateSlide = (nextIdx) => {
+                    idx = (nextIdx + thumbs.length) % thumbs.length;
+                    if (!isDiscover) state.carouselIndexByFamily.set(fam.id, idx);
+                    img.src = toFileUrl(thumbs[idx]);
+                    dotEls.forEach((d, i) => d.classList.toggle("active", i === idx));
+                };
+                const prevBtn = document.createElement("button");
+                prevBtn.type = "button";
+                prevBtn.className = "carousel-btn prev";
+                prevBtn.textContent = "‹";
+                prevBtn.addEventListener("mouseenter", () => stage.classList.remove("show-live-hover"));
+                prevBtn.addEventListener("mouseleave", () => stage.classList.add("show-live-hover"));
+                prevBtn.addEventListener("click", (ev) => { ev.stopPropagation(); updateSlide(idx - 1); });
+
+                const nextBtn = document.createElement("button");
+                nextBtn.type = "button";
+                nextBtn.className = "carousel-btn next";
+                nextBtn.textContent = "›";
+                nextBtn.addEventListener("mouseenter", () => stage.classList.remove("show-live-hover"));
+                nextBtn.addEventListener("mouseleave", () => stage.classList.add("show-live-hover"));
+                nextBtn.addEventListener("click", (ev) => { ev.stopPropagation(); updateSlide(idx + 1); });
+
+                stage.appendChild(prevBtn);
+                stage.appendChild(nextBtn);
+                stage.appendChild(dotsWrap);
+            }
+        });
+
+        // 2) Update open drawer poster strip if this font is currently displayed
+        if (state.selectedFamilyId === familyId && detailDrawer && !detailDrawer.classList.contains("hidden") && drawerThumbsStrip) {
+            drawerThumbsStrip.innerHTML = "";
+            if (drawerThumbsHint) drawerThumbsHint.classList.add("hidden");
+            thumbs.forEach((tp) => {
+                const wrapThumb = document.createElement("div");
+                wrapThumb.className = "thumb-item-wrap";
+                const dImg = document.createElement("img");
+                dImg.className = "drawer-thumb-item";
+                dImg.src = toFileUrl(tp);
+                dImg.addEventListener("click", () => openLightbox(toFileUrl(tp)));
+                wrapThumb.appendChild(dImg);
+                drawerThumbsStrip.appendChild(wrapThumb);
+            });
+        }
+    }
+
+    function drainLazyPosterQueue() {
+        while (posterLazyState.inFlight < posterLazyState.maxInFlight && posterLazyState.queue.length > 0) {
+            const familyId = posterLazyState.queue.shift();
+            posterLazyState.queued.delete(familyId);
+            if (posterLazyState.checked.has(familyId)) continue;
+
+            const fam = findKnownFamily(familyId);
+            if (!fam) continue;
+            posterLazyState.checked.add(familyId);
+            posterLazyState.inFlight++;
+
+            window.fontVault
+                .v8FetchFontPosters({
+                    canonicalId: fam.canonicalId || fam.id,
+                    id: fam.id,
+                    family: fam.family,
+                    slug: fam.slug || fam.canonicalId || "",
+                    fontsInUseUrl: fam.fontsInUseUrl || "",
+                })
+                .then((res) => {
+                    if (res?.ok && Array.isArray(res.urls) && res.urls.length > 0) {
+                        const changed = mergeVerifiedPostersIntoFamily(fam, res.urls);
+                        if (changed) updateCardCarouselInPlace(familyId, fam);
+                    }
+                })
+                .catch(() => {})
+                .finally(() => {
+                    posterLazyState.inFlight = Math.max(0, posterLazyState.inFlight - 1);
+                    drainLazyPosterQueue();
+                });
+        }
+    }
+
+    function queueLazyPosterFetch(familyId, highPriority = false) {
+        if (!familyId || !window.fontVault?.v8FetchFontPosters) return;
+        if (posterLazyState.checked.has(familyId) || posterLazyState.queued.has(familyId)) return;
+        const fam = findKnownFamily(familyId);
+        if (!fam || isIconOrSymbolFont(fam)) return;
+
+        // Only enrich fonts with fewer than 2 showcase posters
+        const curThumbs = getFamilyThumbnails(fam);
+        if (curThumbs.length >= 2) {
+            posterLazyState.checked.add(familyId);
+            return;
+        }
+
+        posterLazyState.queued.add(familyId);
+        if (highPriority) {
+            posterLazyState.queue.unshift(familyId);
+        } else {
+            posterLazyState.queue.push(familyId);
+            // Keep queue bounded so fast scrolling only prioritizes the latest visible items
+            if (posterLazyState.queue.length > 24) {
+                const dropped = posterLazyState.queue.shift();
+                if (dropped) posterLazyState.queued.delete(dropped);
+            }
+        }
+        drainLazyPosterQueue();
+    }
+
+    function getPosterLazyObserver() {
+        if (posterLazyState.observer || typeof IntersectionObserver === "undefined") {
+            return posterLazyState.observer;
+        }
+        posterLazyState.observer = new IntersectionObserver(
+            (entries) => {
+                for (const entry of entries) {
+                    if (!entry.isIntersecting) continue;
+                    const el = entry.target;
+                    const fid = el.dataset.familyId;
+                    posterLazyState.observer.unobserve(el);
+                    if (fid) queueLazyPosterFetch(fid, false);
+                }
+            },
+            {
+                // Fetch only visible cards plus a small 260px buffer outside the viewport
+                rootMargin: "260px 260px",
+                threshold: 0.01,
+            }
+        );
+        return posterLazyState.observer;
+    }
+
+    function observeCardForLazyPosters(cardEl, familyId) {
+        if (!cardEl || !familyId || !window.fontVault?.v8FetchFontPosters) return;
+        const obs = getPosterLazyObserver();
+        if (!obs) return;
+        obs.observe(cardEl);
+    }
+
     function showToast(msg, type = "info", opts = null) {
         const container = $("toast-container");
         const el = document.createElement("div");
@@ -1905,6 +2122,7 @@
 
         card.appendChild(stage);
         card.appendChild(footer);
+        observeCardForLazyPosters(card, fam.id);
         return card;
     }
 
@@ -2705,6 +2923,7 @@
             }
         }
         populateDrawerMirrorsDropdown(fam);
+        queueLazyPosterFetch(fam.id, true);
         if (fam.isSnapshotCatalog && !fam._detailsLoaded && window.fontVault.v8GetFontDetails) {
             const curCid = fam.canonicalId || fam.id;
             window.fontVault.v8GetFontDetails(curCid).then((dRes) => {
@@ -6043,6 +6262,7 @@
 
         card.appendChild(stage);
         card.appendChild(body);
+        observeCardForLazyPosters(card, fam.id);
         return card;
     }
 

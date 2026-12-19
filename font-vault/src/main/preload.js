@@ -106,6 +106,7 @@ contextBridge.exposeInMainWorld("fontVault", {
     v8GetFontMirrors: (familyId) => ipcRenderer.invoke("v8:get-font-mirrors", familyId),
     v8GetCnnWeights: () => ipcRenderer.invoke("v8:get-cnn-weights"),
     v8MatchFontEmbedding: (payload) => ipcRenderer.invoke("v8:match-font-embedding", payload),
+    v8FetchFontPosters: (payload) => ipcRenderer.invoke("v8:fetch-font-posters", payload),
 
     // OS Helpers & App Updates
     openExternal: (url) => ipcRenderer.invoke("app:open-external", url),
