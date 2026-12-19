@@ -238,11 +238,42 @@ function projectSnapshotFontForRenderer(f, dlRec = null, localMatch = null) {
     // Snapshot catalog fonts rely exclusively on lazy client-side font promo poster fetching.
     const thumbs = [];
 
+    const inferStyleFromFace = (fc, famName) => {
+        const rawStyle = String(fc?.style || "").trim();
+        const psOrFile = String(fc?.ps || path.basename(fc?.file_path || "", path.extname(fc?.file_path || "")) || "");
+        if (rawStyle && (!/^regular$/i.test(rawStyle) || (Number(fc?.weightClass || 400) === 400 && !/italic|oblique/i.test(psOrFile)))) {
+            return rawStyle;
+        }
+        const m = psOrFile.match(/[-_]([^-_]+)$/);
+        if (m && m[1]) {
+            const clean = m[1]
+                .replace(/([a-z])([A-Z])/g, "$1 $2")
+                .replace(/\b(ttf|otf|woff2?)\b/gi, "")
+                .trim();
+            if (clean && clean.toLowerCase() !== String(famName || "").toLowerCase()) return clean;
+        }
+        return rawStyle || "Regular";
+    };
+
+    const dedupeFaces = (rawList) => {
+        const seen = new Set();
+        const out = [];
+        for (const fc of rawList) {
+            const st = inferStyleFromFace(fc, f.family);
+            const wc = Number(fc.weightClass || 400);
+            const key = `${st.toLowerCase()}|${wc}`;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            out.push({ ...fc, style: st });
+        }
+        return out;
+    };
+
     let faces = null;
     if (dlRec?.faces?.length) {
-        faces = dlRec.faces;
+        faces = dedupeFaces(dlRec.faces);
     } else if (localMatch?.faces?.length) {
-        faces = localMatch.faces;
+        faces = dedupeFaces(localMatch.faces);
     } else if (Array.isArray(f.weightManifest) && f.weightManifest.length > 0) {
         const fallbackPreview = f._previewUrl || "";
         const resolver = memoryCache?.resolvePreviewUrl;
@@ -745,7 +776,7 @@ async function downloadMirrorForFont(canonicalIdRaw, preferredMirrorIndex = null
                 if (!bestParsed) bestParsed = parsed;
                 parsedFaces.push({
                     ps: parsed.postscript || path.basename(fp, path.extname(fp)),
-                    style: parsed.styleName || "Regular",
+                    style: parsed.style || parsed.styleName || "Regular",
                     file_path: fp,
                     weightClass: parsed.weightClass || 400,
                     opticalWeight: parsed.opticalWeight || parsed.weightClass || 400,

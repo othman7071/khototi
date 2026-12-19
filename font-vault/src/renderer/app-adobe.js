@@ -1625,20 +1625,20 @@
             lockedFaces = faces.filter((fc) => !activeSet.has(fc));
         }
 
-        const renderWeightRow = (fc, locked) => {
+        const renderWeightRow = (fc, locked, idx = 0) => {
             const r = document.createElement("div");
             r.className = "af-weight-row" + (locked ? " is-locked" : "");
             const fa = locked
                 ? ""
-                : ensureFontFace(fc.file_path || fc.previewUrl || getPrimaryPreviewUrl(fam), `${fam.canonicalId || fam.id}_${fc.style || "reg"}`, fam.isVariable);
+                : ensureFontFace(fc.file_path || fc.previewUrl || getPrimaryPreviewUrl(fam), `${fam.canonicalId || fam.id}_w_${idx}_${fc.style || "reg"}`, fam.isVariable);
             const rightMeta = locked
                 ? `<span class="af-weight-lock-badge">Download to preview</span>`
                 : `<span>${fc.weightClass || 400}</span>`;
             r.innerHTML = `<div class="af-weight-meta"><span>${fam.family} ${fc.style || "Regular"}</span>${rightMeta}</div><div class="af-weight-spec${locked ? " is-blurred" : ""}" style="${fa ? `font-family:'${fa}', sans-serif` : ""}" dir="${fam.supports_arabic ? "rtl" : "ltr"}">${fam.supports_arabic ? "ولما كان تناسي حقوق الإنسان" : "The quick brown fox jumps over the lazy dog"}</div>`;
             wList.appendChild(r);
         };
-        (activeFaces.length > 0 ? activeFaces : [{ style: "Regular", weightClass: fam.weightMin || 400, file_path: getPrimaryPreviewUrl(fam) }]).forEach((fc) => renderWeightRow(fc, false));
-        lockedFaces.forEach((fc) => renderWeightRow(fc, true));
+        (activeFaces.length > 0 ? activeFaces : [{ style: "Regular", weightClass: fam.weightMin || 400, file_path: getPrimaryPreviewUrl(fam) }]).forEach((fc, i) => renderWeightRow(fc, false, i));
+        lockedFaces.forEach((fc, i) => renderWeightRow(fc, true, i + activeFaces.length));
 
         // Glyph map (only downloaded/available preview weights!)
         renderGlyphMapForFamily(fam, activeFaces);
