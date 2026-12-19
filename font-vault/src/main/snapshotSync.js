@@ -234,18 +234,9 @@ function projectSnapshotFontForRenderer(f, dlRec = null, localMatch = null) {
 
     const contrastNum = Number(f.contrast || 0);
     const widthNum = Number(f.widthMin || 2);
+    // All saved local thumbnails turned off except Telegram fonts (handled in renderer).
+    // Snapshot catalog fonts rely exclusively on lazy client-side font promo poster fetching.
     const thumbs = [];
-    const seenThumbSet = new Set();
-    const pushThumb = (u) => {
-        if (!u || seenThumbSet.has(u)) return;
-        seenThumbSet.add(u);
-        thumbs.push(u);
-    };
-    // Switch off snapshot .webp thumbnails & pre-baked posterUrls for now;
-    // rely on user-downloaded/local thumbs and lazy client-side poster fetching.
-    if (dlRec?.thumbnails?.length) {
-        for (const t of dlRec.thumbnails) pushThumb(t);
-    }
 
     let faces = null;
     if (dlRec?.faces?.length) {

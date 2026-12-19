@@ -598,12 +598,29 @@
         return encodeURI("file:///" + normalized).replace(/#/g, "%23").replace(/\?/g, "%3F");
     }
 
+    function isTelegramFont(fam) {
+        if (!fam) return false;
+        return /telegram/i.test(String(fam.source || "")) || Boolean(fam.tgMessageId);
+    }
+
+    function isAllowedThumbPath(fam, tp) {
+        if (!tp) return false;
+        const s = String(tp);
+        const low = s.toLowerCase();
+        if (low.includes("generated_thumbnails")) return false;
+        // Always allow live client-fetched HTTPS font promo posters
+        if (/^https?:\/\//i.test(s)) return true;
+        // Turn off ALL saved local thumbnails on the device EXCEPT Telegram fonts' own posters
+        if (!isTelegramFont(fam)) return false;
+        if (low.includes("web_thumbnails") || low.includes("vault_snapshots")) return false;
+        return true;
+    }
+
     function getFamilyThumbnails(fam) {
-        const clean = (arr) =>
-            (arr || []).filter((tp) => tp && !String(tp).toLowerCase().includes("generated_thumbnails"));
+        const clean = (arr) => (arr || []).filter((tp) => isAllowedThumbPath(fam, tp));
         if (Array.isArray(fam.thumbnails) && fam.thumbnails.length > 0) return clean(fam.thumbnails);
-        if (fam.posterPath) return clean([fam.posterPath]);
-        if (fam.remoteThumbUrl) return [fam.remoteThumbUrl];
+        if (fam.posterPath && isAllowedThumbPath(fam, fam.posterPath)) return [fam.posterPath];
+        if (fam.remoteThumbUrl && isAllowedThumbPath(fam, fam.remoteThumbUrl)) return [fam.remoteThumbUrl];
         return [];
     }
 
@@ -797,9 +814,10 @@
         const fam = findKnownFamily(familyId);
         if (!fam || isIconOrSymbolFont(fam)) return;
 
-        // Only enrich fonts with fewer than 2 showcase posters
+        // Preserve Telegram fonts' own posters without mixing remote fetches;
+        // for all other fonts, enrich when fewer than 2 promo posters exist.
         const curThumbs = getFamilyThumbnails(fam);
-        if (curThumbs.length >= 2) {
+        if ((isTelegramFont(fam) && curThumbs.length >= 1) || curThumbs.length >= 2) {
             posterLazyState.checked.add(familyId);
             return;
         }
@@ -1247,7 +1265,9 @@
             const cid = lf.canonicalId || "";
             const norm = normalizeFamilyMatchKey(lf.family);
             const v8Match = (cid && state.v8ByCanonicalId.get(cid)) || (norm && state.v8ByNormName.get(norm)) || null;
-            const mergedThumbs = Array.from(new Set([...(lf.thumbnails || []), ...(v8Match?.thumbnails || [])].filter(Boolean)));
+            const mergedThumbs = Array.from(
+                new Set([...getFamilyThumbnails(lf), ...(v8Match ? getFamilyThumbnails(v8Match) : [])].filter(Boolean))
+            );
             const enriched = v8Match
                 ? {
                       ...v8Match,
@@ -3066,7 +3086,8 @@
         };
 
         const thumbs = getFamilyThumbnails(fam);
-        const allDrawerImgs = thumbs.length > 0 ? thumbs : (fam.packPosterPath ? [fam.packPosterPath] : []);
+        const allDrawerImgs =
+            thumbs.length > 0 ? thumbs : (fam.packPosterPath && isAllowedThumbPath(fam, fam.packPosterPath) ? [fam.packPosterPath] : []);
         drawerThumbsWrap.classList.remove("hidden");
         drawerThumbsStrip.innerHTML = "";
         if (drawerThumbsHint) drawerThumbsHint.classList.toggle("hidden", allDrawerImgs.length > 0);
