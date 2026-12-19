@@ -518,6 +518,7 @@
     const drawerVariableAxes = $("drawer-variable-axes");
     const varAxesInstanceSelect = $("var-axes-instance-select");
     const btnVarAxesReset = $("btn-var-axes-reset");
+    const btnVarAxesCopy = $("btn-var-axes-copy");
     const varAxesList = $("var-axes-list");
     const drawerWeightsList = $("drawer-weights-list");
     const drawerGlyphStatus = $("drawer-glyph-status");
@@ -2677,8 +2678,44 @@
             .filter(([, val]) => Number.isFinite(Number(val)))
             .map(([tag, val]) => `"${tag}" ${val}`);
         const cssVal = pairs.length > 0 ? pairs.join(", ") : "normal";
+        const wghtVal = Number(activeDrawerAxisValues.wght);
+        const wdthVal = Number(activeDrawerAxisValues.wdth);
+
+        // If the open family has multiple static weight faces, swap to the closest matching face
+        // so dragging the Weight slider works smoothly even when previews are static .woff2 files.
+        let closestAlias = null;
+        if (Number.isFinite(wghtVal) && state.selectedFamilyId) {
+            const curFam = findKnownFamily(state.selectedFamilyId);
+            if (curFam && Array.isArray(curFam.faces) && curFam.faces.length > 1) {
+                let bestFace = null;
+                let bestDist = Infinity;
+                for (const fc of curFam.faces) {
+                    const fcW = Number(fc.weightClass || fc.opticalWeight || 400);
+                    const dist = Math.abs(fcW - wghtVal);
+                    if (dist < bestDist && (fc.file_path || fc.previewUrl)) {
+                        bestDist = dist;
+                        bestFace = fc;
+                    }
+                }
+                if (bestFace) {
+                    closestAlias = ensureFontFaceLoaded(bestFace, curFam.family, {
+                        isVariable: Boolean(curFam.isVariable || curFam.capabilities?.isVariable),
+                    });
+                }
+            }
+        }
+
         drawerWeightsList?.querySelectorAll(".weight-specimen").forEach((spec) => {
             spec.style.fontVariationSettings = cssVal;
+            if (Number.isFinite(wghtVal)) {
+                spec.style.fontWeight = String(Math.round(wghtVal));
+            }
+            if (Number.isFinite(wdthVal)) {
+                spec.style.fontStretch = `${Math.round(wdthVal)}%`;
+            }
+            if (closestAlias) {
+                spec.style.fontFamily = `"${closestAlias}", sans-serif`;
+            }
         });
     }
 
@@ -2785,6 +2822,20 @@
             };
         }
 
+        if (btnVarAxesCopy) {
+            btnVarAxesCopy.onclick = async () => {
+                const pairs = Object.entries(activeDrawerAxisValues)
+                    .filter(([, val]) => Number.isFinite(Number(val)))
+                    .map(([tag, val]) => `"${tag}" ${Math.round(Number(val) * 100) / 100}`);
+                const css = pairs.length > 0 ? `font-variation-settings: ${pairs.join(", ")};` : "font-variation-settings: normal;";
+                try {
+                    await navigator.clipboard.writeText(css);
+                    showToast(`Copied: ${css}`, "success");
+                } catch {
+                    showToast("Clipboard unavailable", "error");
+                }
+            };
+        }
         if (btnVarAxesReset) {
             btnVarAxesReset.onclick = () => {
                 for (const ax of activeDrawerAxes) {
@@ -6776,12 +6827,23 @@
         });
     }
 
+    const btnSidebarCollapseIcon = $("btn-sidebar-collapse-icon");
+    if (btnSidebarCollapseIcon && btnToggleFilters) {
+        btnSidebarCollapseIcon.addEventListener("click", () => {
+            btnToggleFilters.click();
+        });
+    }
+
+    const btnExpandAllAcc = $("btn-expand-all-acc");
+    if (btnExpandAllAcc) {
+        btnExpandAllAcc.addEventListener("click", () => {
+            document.querySelectorAll("#sidebar .mf-accordion").forEach((a) => { a.open = true; });
+        });
+    }
+
     if (btnToggleAllAcc) {
         btnToggleAllAcc.addEventListener("click", () => {
-            const accs = Array.from(document.querySelectorAll("#sidebar .mf-accordion"));
-            const anyOpen = accs.some((a) => a.open);
-            accs.forEach((a) => { a.open = !anyOpen; });
-            btnToggleAllAcc.textContent = anyOpen ? "Expand all" : "Collapse all";
+            document.querySelectorAll("#sidebar .mf-accordion").forEach((a) => { a.open = false; });
         });
     }
 

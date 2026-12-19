@@ -464,6 +464,95 @@ select:focus-visible {
     gap: 8px;
     padding: 24px 0 18px;
 }
+
+/* =====================================================================
+   Adobe Fonts-Inspired Editorial Polish (Hierarchy, Icons, Calm Hairlines)
+   ===================================================================== */
+.sidebar-collapse-circle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 9999px;
+    border: 1px solid transparent;
+    background: var(--bg-hover, rgba(128, 128, 128, 0.1));
+    color: var(--text-muted);
+    cursor: pointer;
+    transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+.sidebar-collapse-circle:hover {
+    color: var(--text-main);
+    border-color: var(--border-strong);
+}
+
+.sidebar-sticky-footer {
+    position: sticky;
+    bottom: 0;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding: 12px 14px;
+    margin-top: 12px;
+    background: var(--bg-panel);
+    border-top: 1px solid var(--border);
+    z-index: 4;
+}
+.sidebar-footer-pill {
+    height: 30px;
+    border-radius: 9999px;
+    border: 1px solid var(--border-strong);
+    background: transparent;
+    color: var(--text-main);
+    font-size: 11.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+}
+.sidebar-footer-pill:hover {
+    background: var(--bg-hover);
+}
+
+.view-btn {
+    display: inline-flex !important;
+    align-items: center;
+    gap: 5px;
+}
+.view-btn svg {
+    flex-shrink: 0;
+    opacity: 0.78;
+}
+.view-btn.active svg {
+    opacity: 1;
+}
+
+.font-card,
+.discover-font-card {
+    border-radius: 10px;
+    transition: border-color 140ms ease, background 140ms ease;
+}
+.font-card:hover,
+.discover-font-card:hover {
+    border-color: var(--text-muted);
+}
+.font-card .card-stage,
+.discover-font-card .dfc-stage {
+    border-bottom: 1px solid var(--border);
+}
+.card-family-name,
+.dfc-name {
+    letter-spacing: -0.01em;
+}
+.card-sub-meta,
+.dfc-meta,
+.nav-count,
+.visible-count {
+    font-variant-numeric: tabular-nums;
+}
+.btn-activate {
+    border-radius: 9999px;
+    padding-inline: 12px;
+}
 .pagination-pages {
     display: flex;
     align-items: center;
@@ -476,25 +565,34 @@ select:focus-visible {
     padding: 0 10px;
     font-size: 12px;
     font-weight: 500;
-    border-radius: 6px;
-    border: 1px solid var(--border);
-    background: var(--bg-surface);
-    color: var(--text-primary);
+    font-variant-numeric: tabular-nums;
+    border-radius: 9999px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-muted);
     cursor: pointer;
-    transition: background 120ms ease, border-color 120ms ease;
+    transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.page-nav-btn {
+    border-color: var(--border-strong);
+    color: var(--text-main);
+    padding: 0 14px;
+    font-weight: 600;
 }
 .page-nav-btn:hover:not(:disabled),
 .page-num-btn:hover:not(.active) {
     background: var(--bg-hover);
+    color: var(--text-main);
 }
 .page-nav-btn:disabled {
-    opacity: 0.4;
+    opacity: 0.35;
     cursor: not-allowed;
 }
 .page-num-btn.active {
-    background: var(--text-primary);
-    color: var(--bg-surface);
-    border-color: var(--text-primary);
+    background: var(--bg-hover);
+    color: var(--text-main);
+    border-color: var(--border-strong);
+    font-weight: 600;
 }
 .page-ellipsis {
     padding: 0 4px;
