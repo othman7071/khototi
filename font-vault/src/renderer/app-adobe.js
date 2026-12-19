@@ -1507,7 +1507,8 @@
         {
             name: "Arabic",
             arOnly: true,
-            chars: "ءآأؤإئابةتثجحخدذرزسشصضطظعغفقكلمنهوىيپچڈڑژگکڤںہۂۃےۓ٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹،؛؟٪٫٬٭﷼۞ـًٌٍَُِّْﻻﻷﻹﻵﷲ",
+            isArabicRange: true,
+            chars: "ابتثجحخدذرزسشصضطظعغفقكلمنهويىةءآأؤإئپچڈڑژگکڤںہۂۃےۓ٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹،؛؟٪٫٬٭﷼۞ـًٌٍَُِّْﻻﻷﻹﻵﷲ",
         },
         { name: "Uppercase", chars: "ABCDEFGHIJKLMNOPQRSTUVWXYZ" },
         { name: "Uppercase Extended", chars: "ÀÁÂÃÄÅÆÇÈÉÊËÌÍÎÏÐÑÒÓÔÕÖØÙÚÛÜÝÞĀĂĄĆĈĊČĎĐĒĔĖĘĚĜĞĠĢĤĦĨĪĬĮİĲĴĶĹĻĽĿŁŃŅŇŌŎŐŒŔŖŘŚŜŞŠŢŤŦŨŪŬŮŰŲŴŶŸŹŻŽ" },
@@ -1530,10 +1531,40 @@
             name: "OpenType feature glyphs",
             collapsible: true,
             initialCount: 36,
-            chars: "ﬀﬁﬂﬃﬄﬅﬆag®ª0123456789.,:;-()[]{}«»<>@áăâäàāąåãğĝġģíĭîïìīįĩł",
-            arChars: "ﺏﺐﺑﺒﺕﺖﺗﺘﺙﺚﺛﺜﺝﺞﺟﺠﺡﺢﺣﺤﺥﺦﺧﺨﺩﺪﺫﺬﺭﺮﺯﺰﺱﺲﺳﺴﺵﺶﺷﺸﺹﺺﺻﺼﺽﺾﺿﻀﻁﻂﻃﻄﻅﻆﻇﻈﻉﻊﻋﻌﻍﻎﻏﻐﻑﻒﻓﻔﻕﻖﻗﻘﻙﻚﻛﻜﻝﻞﻟﻠﻡﻢﻣﻤﻥﻦﻧﻨﻩﻪﻫﻬﻭﻮﻯﻰﻱﻲﻳﻴﻵﻶﻷﻸﻹﻺﻻﻼﷲ",
+            chars: "ﬀﬁﬂﬃﬄﬅﬆ",
+            arChars: "ﻵﻶﻷﻸﻹﻺﻻﻼﷲ",
         },
     ];
+
+    const glyphSupportCanvas = document.createElement("canvas");
+    glyphSupportCanvas.width = 28;
+    glyphSupportCanvas.height = 28;
+    const glyphSupportCtx = glyphSupportCanvas.getContext("2d", { willReadFrequently: true });
+    function isCharSupportedInFont(fontAlias, ch) {
+        if (!glyphSupportCtx || !fontAlias) return true;
+        try {
+            glyphSupportCtx.clearRect(0, 0, 28, 28);
+            glyphSupportCtx.font = `18px "${fontAlias}", monospace`;
+            glyphSupportCtx.fillText(ch, 2, 20);
+            const a = glyphSupportCtx.getImageData(0, 0, 28, 28).data;
+
+            glyphSupportCtx.clearRect(0, 0, 28, 28);
+            glyphSupportCtx.font = `18px "${fontAlias}", serif`;
+            glyphSupportCtx.fillText(ch, 2, 20);
+            const b = glyphSupportCtx.getImageData(0, 0, 28, 28).data;
+
+            let ink = 0;
+            for (let i = 3; i < a.length; i += 4) {
+                if (a[i] > 10) ink++;
+                if (Math.abs(a[i] - b[i]) > 18) return false;
+            }
+            return ink > 0;
+        } catch {
+            return true;
+        }
+    }
+
+    const glyphInspectCache = new Map();
 
     function renderGlyphMapForFamily(fam, availableFaces) {
         const weightSel = $("af-glyph-weight-select");
@@ -1548,6 +1579,7 @@
         const validFaces = availableFaces.filter((fc) => Boolean(fc?.file_path || fc?.previewUrl));
         const menuFaces = validFaces.length > 0 ? validFaces : [{ style: "Preview", weightClass: fam.weightMin || 400, file_path: getPrimaryPreviewUrl(fam) }];
 
+        const prevIdx = Math.min(Number(weightSel.value) || 0, Math.max(0, menuFaces.length - 1));
         weightSel.innerHTML = "";
         menuFaces.forEach((fc, idx) => {
             const o = document.createElement("option");
@@ -1555,25 +1587,88 @@
             o.textContent = `${fam.family} ${fc.style || "Regular"}`;
             weightSel.appendChild(o);
         });
+        weightSel.value = String(prevIdx);
 
         let selectedChar = fam.supports_arabic ? "أ" : "A";
-        const updateInspector = (ch, fontAlias) => {
-            selectedChar = ch;
+        let otExpanded = false;
+        let renderToken = 0;
+
+        const updateInspector = (item, fontAlias, fc) => {
+            const ch = typeof item === "string" ? item : (item?.char || "");
+            selectedChar = ch || item?.name || "";
+            if (typeof item === "object" && item?.pathData && !item?.char) {
+                bigEl.innerHTML = `<svg viewBox="${item.viewBox}" style="width:72px;height:72px;"><path d="${item.pathData}" fill="currentColor"/></svg>`;
+                if (utfEl) utfEl.textContent = `GID ${item.gid}`;
+                if (htmlEl) htmlEl.textContent = item.features?.length ? item.features.slice(0, 3).join(", ") : item.name;
+                return;
+            }
             bigEl.textContent = ch;
             if (fontAlias) bigEl.style.fontFamily = `'${fontAlias}', sans-serif`;
+            bigEl.style.fontVariationSettings = fc?._fvs || "";
+            bigEl.style.fontWeight = fc?.weightClass ? String(fc.weightClass) : "";
             const cp = ch.codePointAt(0) || 65;
             if (utfEl) utfEl.textContent = `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
             if (htmlEl) htmlEl.textContent = `&#${cp};`;
         };
 
-        const renderCellsForFaceIdx = (idx) => {
+        const renderCellsForFaceIdx = async (idx) => {
+            const myToken = ++renderToken;
             const fc = menuFaces[idx] || menuFaces[0];
-            const fa = ensureFontFace(fc?.file_path || fc?.previewUrl || getPrimaryPreviewUrl(fam), `${fam.canonicalId || fam.id}_gm_${idx}`, fam.isVariable);
-            cellsHost.innerHTML = "";
-            const frag = document.createDocumentFragment();
+            const srcPath = fc?.file_path || fc?.previewUrl || getPrimaryPreviewUrl(fam);
+            const fa = ensureFontFace(srcPath, `${fam.canonicalId || fam.id}_gm_${idx}`, Boolean(fam.isVariable || fc?.isVariable));
+            if (fa && document.fonts?.load) {
+                await document.fonts.load(`20px "${fa}"`).catch(() => {});
+            }
+
+            let inspected = null;
+            if (srcPath && /\.(ttf|otf)(\?.*)?$/i.test(srcPath) && window.fontVault?.inspectGlyphs) {
+                if (glyphInspectCache.has(srcPath)) {
+                    inspected = glyphInspectCache.get(srcPath);
+                } else {
+                    const res = await window.fontVault.inspectGlyphs(srcPath).catch(() => null);
+                    if (res?.ok) {
+                        inspected = res;
+                        glyphInspectCache.set(srcPath, res);
+                    }
+                }
+            }
+            if (myToken !== renderToken) return;
+
+            const supportedSet = inspected?.supportedUnicodes ? new Set(inspected.supportedUnicodes) : null;
             const isArFam = Boolean(fam.supports_arabic || fam.script === "AR" || fam.script === "AR/EN");
+            const isArabicCp = (cp) =>
+                (cp >= 0x0600 && cp <= 0x06ff) ||
+                (cp >= 0x0750 && cp <= 0x077f) ||
+                (cp >= 0x08a0 && cp <= 0x08ff) ||
+                (cp >= 0xfb50 && cp <= 0xfdff) ||
+                (cp >= 0xfe70 && cp <= 0xfeff);
+
+            const frag = document.createDocumentFragment();
             const cats = GLYPH_CATEGORIES.filter((c) => !c.arOnly || isArFam);
             cats.forEach((cat) => {
+                let items = [];
+                if (cat.collapsible && inspected?.featureGlyphs?.length) {
+                    items = inspected.featureGlyphs.map((g) => ({ ...g }));
+                } else {
+                    let charsList = [...(cat.chars + (isArFam && cat.arChars ? cat.arChars : ""))];
+                    if (cat.isArabicRange && supportedSet) {
+                        const existing = new Set(charsList.map((c) => c.codePointAt(0)));
+                        for (const cp of inspected.supportedUnicodes) {
+                            if (isArabicCp(cp) && !existing.has(cp)) {
+                                existing.add(cp);
+                                try { charsList.push(String.fromCodePoint(cp)); } catch {}
+                            }
+                        }
+                    }
+                    if (supportedSet) {
+                        charsList = charsList.filter((ch) => supportedSet.has(ch.codePointAt(0)));
+                    } else if (fa) {
+                        charsList = charsList.filter((ch) => isCharSupportedInFont(fa, ch));
+                    }
+                    items = charsList;
+                }
+                if (items.length === 0) return;
+
                 const block = document.createElement("div");
                 block.className = "af-glyph-cat-block";
                 const h = document.createElement("h4");
@@ -1581,22 +1676,29 @@
                 h.textContent = cat.name;
                 const grid = document.createElement("div");
                 grid.className = "af-glyph-grid";
-                const allChars = [...(cat.chars + (isArFam && cat.arChars ? cat.arChars : ""))];
-                let expanded = !cat.collapsible;
+
                 const drawGrid = () => {
                     grid.innerHTML = "";
-                    const slice = expanded ? allChars : allChars.slice(0, cat.initialCount || 36);
-                    for (const ch of slice) {
+                    const slice = (!cat.collapsible || otExpanded) ? items : items.slice(0, cat.initialCount || 36);
+                    for (const it of slice) {
                         const btn = document.createElement("button");
                         btn.type = "button";
-                        btn.className = "af-glyph-cell" + (ch === selectedChar ? " active" : "");
-                        if (fa) btn.style.fontFamily = `'${fa}', sans-serif`;
-                        if (cat.collapsible) btn.style.fontFeatureSettings = '"liga" 1, "dlig" 1, "calt" 1, "ss01" 1';
-                        btn.textContent = ch;
+                        const isObj = typeof it === "object";
+                        const ch = isObj ? (it.char || "") : it;
+                        btn.className = "af-glyph-cell" + (ch && ch === selectedChar ? " active" : "");
+                        if (isObj && it.pathData && !it.char) {
+                            btn.innerHTML = `<svg viewBox="${it.viewBox}" class="af-glyph-svg"><path d="${it.pathData}" fill="currentColor"/></svg>`;
+                        } else {
+                            if (fa) btn.style.fontFamily = `'${fa}', sans-serif`;
+                            if (fc?._fvs) btn.style.fontVariationSettings = fc._fvs;
+                            if (fc?.weightClass) btn.style.fontWeight = String(fc.weightClass);
+                            if (cat.collapsible) btn.style.fontFeatureSettings = '"liga" 1, "dlig" 1, "calt" 1, "ss01" 1';
+                            btn.textContent = ch;
+                        }
                         btn.onclick = () => {
                             cellsHost.querySelectorAll(".af-glyph-cell.active").forEach((x) => x.classList.remove("active"));
                             btn.classList.add("active");
-                            updateInspector(ch, fa);
+                            updateInspector(it, fa, fc);
                         };
                         grid.appendChild(btn);
                     }
@@ -1604,22 +1706,23 @@
                 drawGrid();
                 block.appendChild(h);
                 block.appendChild(grid);
-                if (cat.collapsible && allChars.length > (cat.initialCount || 36)) {
+                if (cat.collapsible && items.length > (cat.initialCount || 36)) {
                     const toggleBtn = document.createElement("button");
                     toggleBtn.type = "button";
                     toggleBtn.className = "af-glyph-show-more";
-                    toggleBtn.textContent = "⌄ Show all";
+                    toggleBtn.textContent = otExpanded ? "⌃ Show less" : "⌄ Show all";
                     toggleBtn.onclick = () => {
-                        expanded = !expanded;
-                        toggleBtn.textContent = expanded ? "⌃ Show less" : "⌄ Show all";
+                        otExpanded = !otExpanded;
+                        toggleBtn.textContent = otExpanded ? "⌃ Show less" : "⌄ Show all";
                         drawGrid();
                     };
                     block.appendChild(toggleBtn);
                 }
                 frag.appendChild(block);
             });
+            cellsHost.innerHTML = "";
             cellsHost.appendChild(frag);
-            updateInspector(selectedChar, fa);
+            updateInspector(selectedChar, fa, fc);
         };
 
         weightSel.onchange = () => renderCellsForFaceIdx(Number(weightSel.value) || 0);
@@ -1629,7 +1732,7 @@
                 toast(`Copied "${selectedChar}"`);
             };
         }
-        renderCellsForFaceIdx(0);
+        renderCellsForFaceIdx(prevIdx);
     }
 
     function renderFamilyPosters(fam) {
@@ -1778,15 +1881,14 @@
         const copyCssBtn = $("af-copy-css-btn");
         if (axesHost) axesHost.innerHTML = "";
         const axisVals = {};
-        // Show Variable Axes slider ONLY for real variable fonts:
-        // - If downloaded: ONLY when an actual variable font file (fvar) exists in faces (never fake with static weights!)
-        // - If undownloaded: show greyed-out disabled slider only when catalog marks it variable
-        const showVariableAxes = isDownloadedFamily
-            ? hasVariableFace
-            : Boolean(fam.isVariable || fam.capabilities?.isVariable);
-        if (showVariableAxes) {
+        // Show Variable Axes slider whenever the font is variable:
+        // - Active when downloaded & an fvar variable font file is present
+        // - Greyed out & disabled if undownloaded or if the downloaded mirror only has static weights
+        const isVarFamily = Boolean(fam.isVariable || fam.capabilities?.isVariable || hasVariableFace);
+        const canSlideVar = isDownloadedFamily && hasVariableFace;
+        if (isVarFamily) {
             axesBox?.classList.remove("hidden");
-            axesBox?.classList.toggle("is-disabled", !isDownloadedFamily);
+            axesBox?.classList.toggle("is-disabled", !canSlideVar);
             const varFaceObj = faces.find((fc) => fc.isVariable && Array.isArray(fc.variableAxes));
             const wghtAxis = varFaceObj?.variableAxes?.find((ax) => String(ax.tag || "").toLowerCase() === "wght");
             let wMin = Number(wghtAxis?.minValue ?? fam.weightMin ?? 100);
@@ -1798,11 +1900,11 @@
             axisVals.wght = Math.max(wMin, Math.min(wMax, 400));
             const row = document.createElement("label");
             row.className = "af-rail-field";
-            row.innerHTML = `<span>Weight (<span id="af-ax-w-val">${axisVals.wght}</span>)</span><input type="range" min="${wMin}" max="${wMax}" step="10" value="${axisVals.wght}" ${isDownloadedFamily ? "" : "disabled"} />`;
+            row.innerHTML = `<span>Weight (<span id="af-ax-w-val">${axisVals.wght}</span>)</span><input type="range" min="${wMin}" max="${wMax}" step="10" value="${axisVals.wght}" ${canSlideVar ? "" : "disabled"} />`;
             const inp = row.querySelector("input");
             let rafId = 0;
             inp.oninput = () => {
-                if (!isDownloadedFamily) return;
+                if (!canSlideVar) return;
                 axisVals.wght = Number(inp.value);
                 $("af-ax-w-val").textContent = String(axisVals.wght);
                 if (rafId) return;
@@ -1815,14 +1917,16 @@
                 });
             };
             axesHost?.appendChild(row);
-            if (!isDownloadedFamily && axesHost) {
+            if (!canSlideVar && axesHost) {
                 const hint = document.createElement("div");
                 hint.className = "af-axes-lock-hint";
-                hint.textContent = "Download font to unlock variable axes";
+                hint.textContent = isDownloadedFamily
+                    ? "Downloaded archive has static weights only (no variable file)"
+                    : "Download font to unlock variable axes";
                 axesHost.appendChild(hint);
             }
             if (copyCssBtn) {
-                copyCssBtn.disabled = !isDownloadedFamily;
+                copyCssBtn.disabled = !canSlideVar;
                 copyCssBtn.onclick = async () => {
                     const css = `font-variation-settings: "wght" ${axisVals.wght}; font-weight: ${axisVals.wght};`;
                     await navigator.clipboard.writeText(css).catch(() => {});

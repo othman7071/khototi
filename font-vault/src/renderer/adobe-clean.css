@@ -2547,6 +2547,11 @@ button, input, select {
     background: var(--bg-hover);
     border-color: var(--border-strong);
 }
+.af-glyph-svg {
+    width: 24px;
+    height: 24px;
+    display: block;
+}
 
 /* Dedicated Font Pack Detail Page (Adobe Fonts Parity) */
 .af-pack-hero {

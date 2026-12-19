@@ -874,6 +874,7 @@ function inspectFontGlyphs(filePath, opts = {}) {
 
     const unicodeCandidates = [];
     const featureCandidates = [];
+    const supportedSet = new Set();
 
     for (let gid = 1; gid < totalGlyphs; gid++) {
         const glyph = font.glyphs.get(gid);
@@ -883,6 +884,7 @@ function inspectFontGlyphs(filePath, opts = {}) {
         const hasPriorityFeature = tags.some((t) => FEATURE_PRIORITY_TAGS.has(t));
 
         if (hasUnicode) {
+            supportedSet.add(glyph.unicode);
             unicodeCandidates.push({ glyph, gid, tags, prio: glyphPriorityUnicode(glyph.unicode) });
         }
         if (!hasUnicode || hasPriorityFeature) {
@@ -919,6 +921,7 @@ function inspectFontGlyphs(filePath, opts = {}) {
         unicodeTotal: unicodeCandidates.length,
         featureTotal: featureCandidates.length,
         availableFeatures,
+        supportedUnicodes: Array.from(supportedSet),
         unicodeGlyphs,
         featureGlyphs,
         variableAxes: extractVariableAxes(font),
