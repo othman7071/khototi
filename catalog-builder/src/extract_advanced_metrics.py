@@ -190,13 +190,16 @@ def handle_job(req):
             for pw in pws:
                 cmd = [SEVEN_ZIP_EXE, "x", "-y", "-bd", f"-p{pw}", f"-o{tmp_dir}", archive_path]
                 try:
-                    subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+                    subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=90)
                 except Exception:
                     continue
                 if collect_fonts(tmp_dir):
                     break
 
         font_files = collect_fonts(tmp_dir)
+        total_font_files = len(font_files)
+        if total_font_files > 60:
+            font_files = sorted(font_files, key=lambda p: (0 if "regular" in p.lower() else (1 if "bold" in p.lower() else 2), len(p)))[:60]
         faces = []
         for fp in font_files:
             try:
@@ -213,7 +216,7 @@ def handle_job(req):
 
         out = {
             "ok": True,
-            "stylesCount": len(faces),
+            "stylesCount": max(len(faces), total_font_files),
             "weightMin": min(f["wMin"] for f in faces),
             "weightMax": max(f["wMax"] for f in faces),
             "widthMin": min(widths),

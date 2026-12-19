@@ -51,12 +51,27 @@ function deriveFilterTags(fam, metrics) {
 
 class PythonMetricsWorker {
     constructor(scriptPath) {
-        this.proc = spawn("python", [scriptPath], { stdio: ["pipe", "pipe", "pipe"] });
+        this.scriptPath = scriptPath;
         this.pending = new Map();
         this.seq = 0;
         this.buf = "";
+        this.jobsDone = 0;
         this.dead = false;
-        this.proc.stdout.on("data", (chunk) => {
+        this.proc = null;
+        this._spawn();
+    }
+    _spawn() {
+        if (this.proc) {
+            try { this.proc.kill("SIGKILL"); } catch {}
+        }
+        this.buf = "";
+        this.jobsDone = 0;
+        this.dead = false;
+        const p = spawn("python", [this.scriptPath], { stdio: ["pipe", "pipe", "pipe"] });
+        this.proc = p;
+        p.stdin.on("error", () => {});
+        p.stdout.on("data", (chunk) => {
+            if (this.proc !== p) return;
             this.buf += chunk.toString("utf8");
             let idx;
             while ((idx = this.buf.indexOf("\n")) >= 0) {
@@ -73,33 +88,46 @@ class PythonMetricsWorker {
                 } catch {}
             }
         });
-        this.proc.on("exit", () => {
+        p.on("exit", () => {
+            if (this.proc !== p) return;
             this.dead = true;
             for (const cb of this.pending.values()) cb.resolve({ ok: false, error: "exit" });
             this.pending.clear();
         });
     }
     inspect(job) {
-        if (this.dead) return Promise.resolve({ ok: false, error: "dead" });
+        if (this.dead || (this.jobsDone >= 300 && this.pending.size === 0)) {
+            this._spawn();
+        }
         const id = ++this.seq;
+        this.jobsDone++;
         return new Promise((resolve) => {
             const timer = setTimeout(() => {
                 if (this.pending.has(id)) {
                     this.pending.delete(id);
+                    // Kill & respawn stuck worker immediately so stdout sequence never drifts
+                    this._spawn();
                     resolve({ ok: false, error: "timeout" });
                 }
-            }, 35000);
+            }, 110000);
             this.pending.set(id, {
                 resolve: (v) => {
                     clearTimeout(timer);
                     resolve(v);
                 },
             });
-            this.proc.stdin.write(JSON.stringify({ id, ...job }) + "\n");
+            try {
+                this.proc.stdin.write(JSON.stringify({ id, ...job }) + "\n");
+            } catch {
+                clearTimeout(timer);
+                this.pending.delete(id);
+                this._spawn();
+                resolve({ ok: false, error: "write_err" });
+            }
         });
     }
     close() {
-        try { this.proc.stdin.end(); this.proc.kill(); } catch {}
+        try { this.proc.stdin.end(); this.proc.kill("SIGKILL"); } catch {}
     }
 }
 
@@ -140,7 +168,7 @@ async function main() {
             if (!fam) continue;
             const pv = builderState.previews?.[cid];
             const needsRecovery = !pv || pv.failed || !Array.isArray(pv.weightManifest) || pv.weightManifest.every((w) => !w.previewWoff2);
-            if (metricsMap[cid]?.ok && !needsRecovery) continue;
+            if ((metricsMap[cid]?.ok || metricsMap[cid]?.error === "no_valid_fonts") && !needsRecovery) continue;
             queue.push({
                 fam,
                 job: {
