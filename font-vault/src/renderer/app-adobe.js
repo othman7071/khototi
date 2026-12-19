@@ -1616,35 +1616,103 @@
             axesBox.classList.remove("is-disabled");
         }
 
-        // Weights list: for undownloaded fonts, keep all ready-to-preview weights (e.g. Light, Regular, Bold)
-        // unblurred on TOP; blur & lock all remaining weights below with "Download to preview"
+        // Weights list: for downloaded variable fonts (like Fraunces with 2 variable .ttf files),
+        // expand fvar named instances (or standard wght stops) so all weights render individually;
+        // for undownloaded fonts, keep ready-to-preview weights on TOP and blur the rest below.
         const wList = $("af-weights-list");
         wList.innerHTML = "";
-        let activeFaces = faces;
+        let expandedFaces = faces;
+        if (isDownloadedFamily && faces.some((fc) => fc.isVariable && fc.file_path)) {
+            const expanded = [];
+            const seenRow = new Set();
+            const stdStops = [
+                [100, "Thin"],
+                [200, "ExtraLight"],
+                [300, "Light"],
+                [400, "Regular"],
+                [500, "Medium"],
+                [600, "SemiBold"],
+                [700, "Bold"],
+                [800, "ExtraBold"],
+                [900, "Black"],
+            ];
+            for (const fc of faces) {
+                if (fc.isVariable && fc.file_path) {
+                    const isIt = /italic|oblique/i.test(`${fc.style || ""} ${fc.ps || ""} ${fc.file_path || ""}`);
+                    if (Array.isArray(fc.variableInstances) && fc.variableInstances.length > 0) {
+                        for (const inst of fc.variableInstances) {
+                            const coords = inst.coordinates || {};
+                            const wVal = Math.round(Number(coords.wght ?? fc.weightClass ?? 400));
+                            const rawName = String(inst.name || "").trim() || `${wVal}`;
+                            const styleLbl = isIt && !/italic|oblique/i.test(rawName) ? `${rawName} Italic` : rawName;
+                            const k = `${styleLbl.toLowerCase()}|${wVal}`;
+                            if (seenRow.has(k)) continue;
+                            seenRow.add(k);
+                            const fvs = Object.entries(coords).map(([t, v]) => `"${t}" ${v}`).join(", ");
+                            expanded.push({ ...fc, style: styleLbl, weightClass: wVal, _fvs: fvs || `"wght" ${wVal}` });
+                        }
+                    } else {
+                        const wAx = (fc.variableAxes || []).find((a) => String(a.tag || "").toLowerCase() === "wght");
+                        const lo = Number(wAx?.minValue ?? 100);
+                        const hi = Number(wAx?.maxValue ?? 900);
+                        for (const [wVal, nm] of stdStops) {
+                            if (wVal < lo || wVal > hi) continue;
+                            const styleLbl = isIt ? `${nm} Italic` : nm;
+                            const k = `${styleLbl.toLowerCase()}|${wVal}`;
+                            if (seenRow.has(k)) continue;
+                            seenRow.add(k);
+                            expanded.push({ ...fc, style: styleLbl, weightClass: wVal, _fvs: `"wght" ${wVal}` });
+                        }
+                    }
+                } else {
+                    const k = `${String(fc.style || "Regular").toLowerCase()}|${Number(fc.weightClass || 400)}`;
+                    if (!seenRow.has(k)) {
+                        seenRow.add(k);
+                        expanded.push(fc);
+                    }
+                }
+            }
+            if (expanded.length > 0) expandedFaces = expanded;
+        }
+        // Sort weights cleanly Light (100) -> Black (900), upright before italic
+        const sortByWeight = (arr) =>
+            arr.slice().sort((a, b) => {
+                const wa = Number(a.weightClass || 400);
+                const wb = Number(b.weightClass || 400);
+                if (wa !== wb) return wa - wb;
+                const ia = /italic|oblique/i.test(a.style || "") ? 1 : 0;
+                const ib = /italic|oblique/i.test(b.style || "") ? 1 : 0;
+                return ia - ib;
+            });
+
+        let activeFaces = sortByWeight(expandedFaces);
         let lockedFaces = [];
         if (!isDownloadedFamily) {
-            activeFaces = faces.filter((fc) => fc && fc.isPreviewReady !== false && Boolean(fc.file_path || fc.previewUrl));
+            activeFaces = sortByWeight(expandedFaces.filter((fc) => fc && fc.isPreviewReady !== false && Boolean(fc.file_path || fc.previewUrl)));
             if (activeFaces.length === 0) {
                 const primaryFace =
-                    faces.find((fc) => /^(regular|normal|roman)$/i.test(fc.style || "") && (fc.file_path || fc.previewUrl)) ||
-                    faces.find((fc) => Boolean(fc?.file_path || fc?.previewUrl)) ||
-                    faces[0];
+                    expandedFaces.find((fc) => /^(regular|normal|roman)$/i.test(fc.style || "") && (fc.file_path || fc.previewUrl)) ||
+                    expandedFaces.find((fc) => Boolean(fc?.file_path || fc?.previewUrl)) ||
+                    expandedFaces[0];
                 activeFaces = primaryFace ? [primaryFace] : [];
             }
             const activeSet = new Set(activeFaces);
-            lockedFaces = faces.filter((fc) => !activeSet.has(fc));
+            lockedFaces = sortByWeight(expandedFaces.filter((fc) => !activeSet.has(fc)));
         }
+        const totalDisplayedRows = Math.max(1, activeFaces.length + lockedFaces.length);
+        $("af-fam-styles-count").textContent = `· ${totalDisplayedRows} ${totalDisplayedRows === 1 ? "font" : "fonts"}`;
 
         const renderWeightRow = (fc, locked, idx = 0) => {
             const r = document.createElement("div");
             r.className = "af-weight-row" + (locked ? " is-locked" : "");
             const fa = locked
                 ? ""
-                : ensureFontFace(fc.file_path || fc.previewUrl || getPrimaryPreviewUrl(fam), `${fam.canonicalId || fam.id}_w_${idx}_${fc.style || "reg"}`, fam.isVariable);
+                : ensureFontFace(fc.file_path || fc.previewUrl || getPrimaryPreviewUrl(fam), `${fam.canonicalId || fam.id}_w_${idx}_${fc.style || "reg"}`, Boolean(fam.isVariable || fc.isVariable));
             const rightMeta = locked
                 ? `<span class="af-weight-lock-badge">Download to preview</span>`
                 : `<span>${fc.weightClass || 400}</span>`;
-            r.innerHTML = `<div class="af-weight-meta"><span>${fam.family} ${fc.style || "Regular"}</span>${rightMeta}</div><div class="af-weight-spec${locked ? " is-blurred" : ""}" style="${fa ? `font-family:'${fa}', sans-serif` : ""}" dir="${fam.supports_arabic ? "rtl" : "ltr"}">${fam.supports_arabic ? "ولما كان تناسي حقوق الإنسان" : "The quick brown fox jumps over the lazy dog"}</div>`;
+            const varStyle = fc._fvs ? `;font-variation-settings:${fc._fvs};font-weight:${fc.weightClass || 400}` : "";
+            r.innerHTML = `<div class="af-weight-meta"><span>${fam.family} ${fc.style || "Regular"}</span>${rightMeta}</div><div class="af-weight-spec${locked ? " is-blurred" : ""}" style="${fa ? `font-family:'${fa}', sans-serif` : ""}${varStyle}" dir="${fam.supports_arabic ? "rtl" : "ltr"}">${fam.supports_arabic ? "ولما كان تناسي حقوق الإنسان" : "The quick brown fox jumps over the lazy dog"}</div>`;
             wList.appendChild(r);
         };
         (activeFaces.length > 0 ? activeFaces : [{ style: "Regular", weightClass: fam.weightMin || 400, file_path: getPrimaryPreviewUrl(fam) }]).forEach((fc, i) => renderWeightRow(fc, false, i));
