@@ -48,6 +48,7 @@
         spotlightIdx: 0,
         registeredFonts: new Set(),
         fontStyleNodes: new Map(),
+        posterCacheById: new Map(),
     };
 
     try {
@@ -137,10 +138,62 @@
                 out.push(s);
             }
         };
+        const cachedUrls = state.posterCacheById.get(fam.id) || (fam.canonicalId ? state.posterCacheById.get(fam.canonicalId) : null);
+        if (Array.isArray(cachedUrls)) cachedUrls.forEach(add);
         if (Array.isArray(fam.posterUrls)) fam.posterUrls.forEach(add);
         if (Array.isArray(fam.thumbnails)) fam.thumbnails.forEach(add);
         if (fam.posterPath) add(fam.posterPath);
         return [...new Set(out)];
+    }
+
+    function isCleanFoundryName(raw) {
+        const name = String(raw || "").trim();
+        if (!name || name.length < 2 || name.length > 38) return false;
+        // Must start with a clean letter (Latin or Arabic)
+        if (!/^[A-Za-z\u0600-\u06FF]/.test(name)) return false;
+        // Reject noisy release-title artifacts
+        if (/[|[\](){}"'`]/.test(name)) return false;
+        if (/\b(complete\s+family|upgrade|version|ver\.?\s*\d|beta|styles?|designed|by$|pro\s+family|bundle|collection|\d+x|ttf|otf|woff|font\s*\/|шрифт)\b/i.test(name)) {
+            return false;
+        }
+        return true;
+    }
+
+    function getFoundryMonogram(name) {
+        const clean = String(name || "").replace(/^[^A-Za-z0-9\u0600-\u06FF]+/, "").trim();
+        return (clean.charAt(0) || "F").toUpperCase();
+    }
+
+    function buildInstantFontOverview(fam) {
+        if (!fam) return "";
+        const bits = [];
+        const cats = (fam.categories || []).slice(0, 2).join(" / ");
+        const styleDesc = cats ? `${cats.toLowerCase()} typeface` : "typeface";
+        const byWho = fam.designer
+            ? `designed by ${fam.designer}${fam.foundry && fam.foundry !== fam.designer ? ` and published by ${fam.foundry}` : ""}`
+            : fam.foundry
+              ? `published by ${fam.foundry}`
+              : "";
+        bits.push(`${fam.family} is a ${styleDesc}${byWho ? ` ${byWho}` : ""}.`);
+
+        const stCount = fam.stylesCount || fam.faces?.length || 1;
+        const wMin = fam.weightMin || 400;
+        const wMax = fam.weightMax || wMin;
+        const weightLine = wMax > wMin ? `spanning weights ${wMin}–${wMax}` : `at weight ${wMin}`;
+        bits.push(
+            `The family includes ${stCount} ${stCount === 1 ? "style" : "styles"} ${weightLine}${fam.isVariable ? " with variable font axis support" : ""}${fam.hasItalic ? " and matching italics" : ""}.`
+        );
+
+        const langs = Array.isArray(fam.languages) ? fam.languages.slice(0, 6) : [];
+        if (langs.length > 0) {
+            bits.push(`Language coverage includes ${langs.join(", ")}${fam.languages.length > 6 ? ` and ${fam.languages.length - 6} more` : ""}.`);
+        }
+
+        const tags = Array.isArray(fam.tags) ? fam.tags.slice(0, 5) : [];
+        if (tags.length > 0) {
+            bits.push(`Recommended for ${tags.join(", ")}.`);
+        }
+        return bits.join(" ");
     }
 
     function isActivated(fam) {
@@ -190,7 +243,29 @@
 
     function applyPostersToVisibleCards(fid, urls) {
         const esc = CSS.escape(fid);
-        document.querySelectorAll(`[data-fid="${esc}"] .af-fc-stage, [data-fid="${esc}"] .af-shelf-stage`).forEach((stage) => {
+        document.querySelectorAll(`[data-fid="${esc}"]`).forEach((card) => {
+            // MyFonts-style horizontal poster strip ABOVE specimen in List mode
+            if (state.viewMode === "list" && card.classList.contains("af-font-card")) {
+                let strip = card.querySelector(".af-list-thumbs-strip");
+                if (!strip) {
+                    strip = document.createElement("div");
+                    strip.className = "af-list-thumbs-strip";
+                    card.insertBefore(strip, card.firstChild);
+                }
+                strip.innerHTML = "";
+                urls.slice(0, 5).forEach((u) => {
+                    const im = document.createElement("img");
+                    im.src = toFileUrl(u);
+                    im.loading = "lazy";
+                    im.decoding = "async";
+                    im.onerror = () => im.remove();
+                    strip.appendChild(im);
+                });
+                return;
+            }
+
+            const stage = card.querySelector(".af-fc-stage, .af-shelf-stage");
+            if (!stage) return;
             if (!state.showImages && stage.classList.contains("af-fc-stage")) return;
             const prevImg = stage.querySelector("img");
             if (prevImg) prevImg.remove();
@@ -260,6 +335,8 @@
                 })
                 .then((res) => {
                     if (res?.ok && Array.isArray(res.urls) && res.urls.length > 0) {
+                        state.posterCacheById.set(fid, res.urls);
+                        if (fam.canonicalId) state.posterCacheById.set(fam.canonicalId, res.urls);
                         fam.posterUrls = res.urls;
                         applyPostersToVisibleCards(fid, res.urls);
                     }
@@ -329,11 +406,27 @@
             ? "على غرار الكلمات والجمل، تتميز أشكال الأحرف بأسلوب"
             : state.sampleText;
         const thumbs = state.showImages ? getAllowedThumbs(fam) : [];
+        const isList = state.viewMode === "list";
+
+        // MyFonts-style horizontal poster strip ABOVE specimen in List mode
+        if (isList && thumbs.length > 0) {
+            const strip = document.createElement("div");
+            strip.className = "af-list-thumbs-strip";
+            thumbs.slice(0, 5).forEach((u) => {
+                const im = document.createElement("img");
+                im.src = toFileUrl(u);
+                im.loading = "lazy";
+                im.decoding = "async";
+                im.onerror = () => im.remove();
+                strip.appendChild(im);
+            });
+            card.appendChild(strip);
+        }
 
         const stage = document.createElement("div");
-        stage.className = "af-fc-stage" + (thumbs.length > 0 ? " has-img" : "");
+        stage.className = "af-fc-stage" + (!isList && thumbs.length > 0 ? " has-img" : "");
 
-        if (thumbs.length > 0) {
+        if (!isList && thumbs.length > 0) {
             const img = document.createElement("img");
             img.loading = "lazy";
             img.decoding = "async";
@@ -931,7 +1024,9 @@
             if (f.verifiedFoundry) rec.verified = true;
             if (rec.fonts.length < 5) rec.fonts.push(f);
         }
-        const byPop = [...map.values()].sort((a, b) => (Number(b.verified) - Number(a.verified)) || (b.count - a.count));
+        const byPop = [...map.values()]
+            .filter((r) => isCleanFoundryName(r.name))
+            .sort((a, b) => (Number(b.verified) - Number(a.verified)) || (b.count - a.count));
         const spots = byPop.slice(0, 8);
 
         const drawSpotlight = (idx) => {
@@ -1053,9 +1148,15 @@
         }
 
         const sortMode = $("af-dir-sort")?.value || "name";
-        const dirList = [...map.values()].sort((a, b) =>
-            sortMode === "popular" ? b.count - a.count : a.name.localeCompare(b.name)
-        );
+        const dirList = [...map.values()].sort((a, b) => {
+            const aClean = isCleanFoundryName(a.name) ? 1 : 0;
+            const bClean = isCleanFoundryName(b.name) ? 1 : 0;
+            if (bClean !== aClean) return bClean - aClean;
+            const aTrusted = (a.verified || a.count >= 3) ? 1 : 0;
+            const bTrusted = (b.verified || b.count >= 3) ? 1 : 0;
+            if (bTrusted !== aTrusted) return bTrusted - aTrusted;
+            return sortMode === "popular" ? b.count - a.count : a.name.localeCompare(b.name);
+        });
         dirGrid.innerHTML = "";
         const frag = document.createDocumentFragment();
         for (const r of dirList.slice(0, 200)) {
@@ -1067,7 +1168,7 @@
                 state.foundry = r.name;
                 navigate("browse");
             };
-            c.innerHTML = `<div class="af-dir-avatar">${r.name.charAt(0).toUpperCase()}</div><div style="min-width:0"><div class="af-dir-name">${r.name}</div><div class="af-dir-cnt">${r.count} ${r.count === 1 ? "font family" : "font families"}</div></div>`;
+            c.innerHTML = `<div class="af-dir-avatar">${getFoundryMonogram(r.name)}</div><div style="min-width:0"><div class="af-dir-name">${r.name}</div><div class="af-dir-cnt">${r.count} ${r.count === 1 ? "font family" : "font families"}</div></div>`;
             frag.appendChild(c);
         }
         dirGrid.appendChild(frag);
@@ -1089,17 +1190,13 @@
     // ==================== ROUTE 7: FULL-PAGE FAMILY VIEW ====================
     const OT_LABELS = {
         liga: { name: "Standard Ligatures", before: "fi fl", after: "ﬁ ﬂ" },
-        dlig: { name: "Discretionary Ligatures", before: "ct st", after: "ct st" },
-        calt: { name: "Contextual Alternates", before: "a-b", after: "a–b" },
         smcp: { name: "Small Caps", before: "Abcd", after: "ᴀʙᴄᴅ" },
         c2sc: { name: "Caps to Small Caps", before: "ABCD", after: "ᴀʙᴄᴅ" },
-        onum: { name: "Oldstyle Figures", before: "1234", after: "1234" },
-        lnum: { name: "Lining Figures", before: "1234", after: "1234" },
-        tnum: { name: "Tabular Figures", before: "11 88", after: "11 88" },
         frac: { name: "Fractions", before: "1/2 3/4", after: "½ ¾" },
-        swsh: { name: "Swashes", before: "A Q R", after: "A Q R" },
-        kern: { name: "Kerning", before: "AV To", after: "AV To" },
-        ss: { name: "Stylistic Sets", before: "y Y", after: "y Y" },
+        onum: { name: "Oldstyle Figures", before: "01234", after: "01234" },
+        lnum: { name: "Lining Figures", before: "01234", after: "01234" },
+        tnum: { name: "Tabular Figures", before: "1188", after: "1188" },
+        calt: { name: "Contextual Alternates", before: "a-b", after: "a–b" },
     };
 
     function renderFamilyPosters(fam) {
@@ -1228,18 +1325,18 @@
         renderFamilyPosters(fam);
         enqueuePosterFetch(fam.id, true);
 
-        // Full description
+        // Full description: show instant factual typographic overview immediately,
+        // then seamlessly upgrade with full web article if a trusted source returns one.
         const bioEl = $("af-fam-bio");
         const bioSrc = $("af-fam-bio-source");
-        bioEl.textContent = fam.fontDescription || "Loading description from trusted sources…";
-        bioSrc.textContent = fam.fontDescriptionSource || "";
+        const fallbackOverview = buildInstantFontOverview(fam);
+        bioEl.textContent = fam.fontDescription || fallbackOverview;
+        bioSrc.textContent = fam.fontDescriptionSource || "Khototi Typeface Metadata";
         window.fontVault?.getFontBio?.(fam.id).then((res) => {
             if (state.currentFamily?.id !== fam.id) return;
-            if (res?.ok && res.description) {
+            if (res?.ok && res.description && res.description.length >= 60) {
                 bioEl.textContent = res.description;
                 bioSrc.textContent = res.source ? `Source: ${res.source}` : "";
-            } else if (!fam.fontDescription) {
-                bioEl.textContent = `${fam.family} is a typeface${fam.foundry ? ` by ${fam.foundry}` : ""} available in your Khototi library.`;
             }
         }).catch(() => {});
 
@@ -1254,15 +1351,18 @@
             langsEl.appendChild(p);
         });
 
-        // OpenType cards
+        // OpenType cards rendered using the ACTUAL font family (never the UI font!)
         const otGrid = $("af-fam-ot-grid");
+        const otSec = $("sec-opentype");
         otGrid.innerHTML = "";
         const feats = [...new Set((fam.features || []).map((x) => String(x).toLowerCase()))].filter((x) => OT_LABELS[x]);
+        if (otSec) otSec.classList.toggle("hidden", feats.length === 0);
         feats.forEach((tag) => {
             const info = OT_LABELS[tag];
             const c = document.createElement("div");
             c.className = "af-ot-card";
-            c.innerHTML = `<div class="af-ot-card-head"><span>${info.name}</span><span class="af-ot-tag">${tag}</span></div><div class="af-ot-preview"><span>${info.before}</span><span style="opacity:.4;font-size:16px">→</span><span class="af-ot-after" style="font-feature-settings:'${tag}' 1">${info.after}</span></div>`;
+            const fontCss = alias ? `font-family:'${alias}', sans-serif;` : "";
+            c.innerHTML = `<div class="af-ot-card-head"><span>${info.name}</span><span class="af-ot-tag">${tag}</span></div><div class="af-ot-preview" style="${fontCss}"><span style="font-feature-settings:'${tag}' 0">${info.before}</span><span style="opacity:.4;font-size:15px">→</span><span class="af-ot-after" style="font-feature-settings:'${tag}' 1">${info.after}</span></div>`;
             otGrid.appendChild(c);
         });
 
@@ -1354,12 +1454,16 @@
         const fSel = $("flt-foundry");
         if (fSel) {
             fSel.innerHTML = `<option value="">All foundries</option>`;
-            [...foundryCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 120).forEach(([name]) => {
-                const o = document.createElement("option");
-                o.value = name;
-                o.textContent = name;
-                fSel.appendChild(o);
-            });
+            [...foundryCounts.entries()]
+                .filter(([name]) => isCleanFoundryName(name))
+                .sort((a, b) => b[1] - a[1])
+                .slice(0, 120)
+                .forEach(([name]) => {
+                    const o = document.createElement("option");
+                    o.value = name;
+                    o.textContent = name;
+                    fSel.appendChild(o);
+                });
         }
 
         const arHost = $("flt-ar-styles");

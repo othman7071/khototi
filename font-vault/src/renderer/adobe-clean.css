@@ -964,18 +964,34 @@ button, input, select {
 }
 
 .af-tag-cloud {
-    display: flex;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 6px;
 }
 
 .af-tag-pill {
-    padding: 4px 10px;
-    border-radius: 9999px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    height: 32px;
+    width: 100%;
+    padding: 0 8px;
+    border-radius: 5px;
     border: 1px solid var(--border);
     background: var(--bg);
     font-size: 11.5px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
     cursor: pointer;
+    transition: border-color 120ms ease, background 120ms ease;
+}
+
+.af-tag-pill:hover {
+    border-color: var(--border-hover);
+    background: var(--bg-hover);
 }
 
 .af-tag-pill.active {
@@ -1235,7 +1251,12 @@ button, input, select {
     background: var(--bg);
     overflow: hidden;
     cursor: pointer;
+    min-height: 356px;
     transition: border-color 140ms ease;
+}
+
+.af-cards-grid.is-list .af-font-card {
+    min-height: 0;
 }
 
 .af-font-card:hover {
@@ -1244,8 +1265,8 @@ button, input, select {
 
 .af-fc-stage {
     position: relative;
-    height: 186px;
-    padding: 20px 22px;
+    height: 214px;
+    padding: 24px;
     display: flex;
     align-items: center;
     border-bottom: 1px solid var(--border);
@@ -1253,10 +1274,33 @@ button, input, select {
     background: var(--bg);
 }
 
+/* MyFonts-style horizontal poster strip ABOVE specimen in List mode */
+.af-list-thumbs-strip {
+    display: flex;
+    gap: 8px;
+    padding: 12px 18px 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    background: var(--bg);
+}
+
+.af-list-thumbs-strip::-webkit-scrollbar {
+    display: none;
+}
+
+.af-list-thumbs-strip img {
+    flex: 0 0 144px;
+    height: 84px;
+    object-fit: cover;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--bg-subtle);
+}
+
 .af-cards-grid.is-list .af-fc-stage {
     height: auto;
-    min-height: 92px;
-    padding: 18px 22px;
+    min-height: 82px;
+    padding: 14px 18px 16px;
 }
 
 .af-fc-stage img {
