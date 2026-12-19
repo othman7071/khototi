@@ -157,12 +157,13 @@ async function main() {
     try {
         await Promise.all(
             segments.map(async (seg) => {
-                for (let attempt = 0; attempt < 10; attempt++) {
+                for (let attempt = 0; attempt < 30; attempt++) {
                     const curPos = seg.start + seg.done;
                     if (curPos > seg.end) return;
                     const ctrl = new AbortController();
-                    // Allow up to 240s for VK proxy initial seek on 1GB+ offsets, then 45s stall watchdog
-                    let stallTimer = setTimeout(() => ctrl.abort(new Error("seek/headers >240s")), 240000);
+                    // Allow up to 180s for headers + first byte (VK backend linear-seeks 1.5-2GB), then 45s stall watchdog
+                    let gotFirstByte = false;
+                    let stallTimer = setTimeout(() => ctrl.abort(new Error("headers/first-byte >180s")), 180000);
                     try {
                         const cdnUrl = await resolveVkCdn(vk.url);
                         const res = await fetch(cdnUrl, {
@@ -173,17 +174,17 @@ async function main() {
                             redirect: "follow",
                             signal: ctrl.signal,
                         });
-                        clearTimeout(stallTimer);
                         if (!res.ok && res.status !== 206) throw new Error(`HTTP ${res.status}`);
                         const reader = res.body.getReader();
                         const resetStall = () => {
                             clearTimeout(stallTimer);
-                            stallTimer = setTimeout(() => ctrl.abort(new Error("stalled >45s")), 45000);
+                            stallTimer = setTimeout(() => ctrl.abort(new Error(gotFirstByte ? "stalled >45s" : "seek >180s")), gotFirstByte ? 45000 : 180000);
                         };
                         resetStall();
                         while (true) {
                             const { done, value } = await reader.read();
                             if (done) break;
+                            gotFirstByte = true;
                             resetStall();
                             if (value && value.byteLength) {
                                 const buf = Buffer.from(value);
