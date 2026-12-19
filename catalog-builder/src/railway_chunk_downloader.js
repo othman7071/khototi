@@ -22,17 +22,17 @@ const HEAVY_LIVE_PATH = path.join(SNAPSHOT_DIR, "railway_heavy_live.json");
 function parseArgs(argv) {
     const args = {
         workers: [],
-        chunkMb: 6,
-        concPerWorker: 4, // 4 parallel chunks per worker = 16 streams across 4 IPs
-        fileConc: 1,      // focus full 16 streams per mega-pack when tail files remain
+        chunkMb: 3,
+        concPerWorker: 4, // 4 parallel 3MB chunks per worker = 16 streams across Railway
+        fileConc: 1,
         minMb: 25,
-        retryChunkErrors: argv.includes("--retry-chunk-errors"),
+        retryMidErrors: argv.includes("--retry-mid-errors") || argv.includes("--retry-chunk-errors"),
     };
     for (const a of argv) {
         if (a.startsWith("--workers=")) {
             args.workers = a.slice("--workers=".length).split(",").map((s) => s.trim().replace(/\/+$/, "")).filter(Boolean);
         } else if (a.startsWith("--chunk-mb=")) {
-            args.chunkMb = Math.max(2, Math.min(16, Number(a.split("=")[1] || 6)));
+            args.chunkMb = Math.max(2, Math.min(16, Number(a.split("=")[1] || 3)));
         } else if (a.startsWith("--conc-per-worker=")) {
             args.concPerWorker = Math.max(1, Math.min(8, Number(a.split("=")[1] || 4)));
         } else if (a.startsWith("--file-conc=")) {
@@ -62,7 +62,7 @@ function loadMergedPreviews() {
     return previews;
 }
 
-function buildHeavyJobs(minBytes, retryChunkErrors = false) {
+function buildHeavyJobs(minBytes, retryMidErrors = false) {
     const cat = JSON.parse(zlib.gunzipSync(fs.readFileSync(path.join(SNAPSHOT_DIR, "catalog_master.json.gz"))));
     const previews = loadMergedPreviews();
     const jobs = [];
@@ -73,7 +73,12 @@ function buildHeavyJobs(minBytes, retryChunkErrors = false) {
         if (bytes <= minBytes) continue;
         const pv = previews[f.canonicalId];
         if (pv && pv.done && !pv.dlFailed) continue;
-        if (pv && pv.dlFailed && (!retryChunkErrors || !/Chunk \d+ failed/i.test(String(pv.error || "")))) continue;
+        if (pv && pv.dlFailed) {
+            const errStr = String(pv.error || "");
+            const m = errStr.match(/Chunk (\d+) failed/i);
+            const isMidFileFail = m && Number(m[1]) >= 1;
+            if (!retryMidErrors || !isMidFileFail) continue;
+        }
         const rawExt = path.extname(vk.url.split("?")[0]) || ".zip";
         const ext = /\.(zip|rar|7z|otf|ttf|woff2?)$/i.test(rawExt) ? rawExt.toLowerCase() : ".zip";
         const archivePath = path.join(VK_ARCHIVES_DIR, `${f.canonicalId}${ext}`);
@@ -221,7 +226,7 @@ async function downloadFileChunked(job, workers, token, chunkSize, concTotal, on
                             dlBytes += buf.length;
                             newBytes += buf.length;
                             doneSet.add(ch.idx);
-                            if (Date.now() - lastBmFlush > 2500) {
+                            if (Date.now() - lastBmFlush > 1000) {
                                 lastBmFlush = Date.now();
                                 try { writeFileAtomic(bitmapPath, JSON.stringify({ totalBytes, chunkSize, done: Array.from(doneSet) })); } catch {}
                                 if (onChunkProgress) onChunkProgress(dlBytes, totalBytes, newBytes / Math.max(0.5, (Date.now() - t0) / 1000));
@@ -269,7 +274,7 @@ async function main() {
         process.exit(1);
     }
     const token = process.env.RAILWAY_SWARM_TOKEN || fs.readFileSync(TOKEN_PATH, "utf8").trim();
-    const jobs = buildHeavyJobs(args.minMb * 1048576, args.retryChunkErrors);
+    const jobs = buildHeavyJobs(args.minMb * 1048576, args.retryMidErrors);
     const totalGB = (jobs.reduce((s, j) => s + j.bytes, 0) / 1073741824).toFixed(2);
     console.log(`[chunk-swarm] Found ${jobs.length} remaining >${args.minMb}MB VK packs (${totalGB} GB) across ${args.workers.length} Railway workers`);
     if (!jobs.length) return;
