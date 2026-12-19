@@ -2513,3 +2513,17 @@ button, input, select {
     padding-top: 20px;
     border-top: 1px solid var(--border);
 }
+.af-drop-zone.is-dragover {
+    border-color: var(--ink);
+    background: var(--bg-subtle);
+}
+.af-match-badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 9999px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    color: var(--ink);
+    white-space: nowrap;
+}

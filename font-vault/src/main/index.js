@@ -345,7 +345,29 @@ function createWindow(forceShow = null) {
                     }))()`);
                     await snap("audit_family.png");
 
-                    console.log("ADOBE_AUDIT_OK", JSON.stringify({ browseStats, varFilterStats, listImgs, foundrySample, famStats }, null, 2));
+                    const identStats = await mainWindow.webContents.executeJavaScript(`(async () => {
+                        document.querySelector('.af-nav-link[data-route="recommendations"]')?.click();
+                        const cv = document.createElement('canvas');
+                        cv.width = 420; cv.height = 120;
+                        const ctx = cv.getContext('2d');
+                        ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 420, 120);
+                        ctx.fillStyle = '#000000'; ctx.font = 'bold 54px sans-serif';
+                        ctx.fillText('Handgloves', 36, 78);
+                        const img = document.getElementById('af-ident-img');
+                        document.getElementById('af-drop-zone')?.classList.add('hidden');
+                        document.getElementById('af-ident-preview-wrap')?.classList.remove('hidden');
+                        await new Promise((res) => { img.onload = res; img.src = cv.toDataURL('image/png'); });
+                        document.getElementById('af-ident-run-btn')?.click();
+                        await new Promise((res) => setTimeout(res, 1500));
+                        return {
+                            status: document.getElementById('af-ident-status')?.textContent,
+                            matchCount: document.querySelectorAll('#af-ident-results .af-font-card').length,
+                            topMatches: [...document.querySelectorAll('#af-ident-results .af-fc-name')].slice(0, 5).map(e => e.textContent),
+                        };
+                    })()`);
+                    await snap("audit_ident.png");
+
+                    console.log("ADOBE_AUDIT_OK", JSON.stringify({ browseStats, varFilterStats, listImgs, foundrySample, famStats, identStats }, null, 2));
                 } catch (e) {
                     console.error("ADOBE_AUDIT_ERR", e);
                 } finally {

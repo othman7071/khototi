@@ -204,7 +204,7 @@
               : "";
         bits.push(`${fam.family} is a ${styleDesc}${byWho ? ` ${byWho}` : ""}.`);
 
-        const stCount = fam.stylesCount || fam.faces?.length || 1;
+        const stCount = (Array.isArray(fam.faces) && fam.faces.length > 0) ? fam.faces.length : (fam.stylesCount || 1);
         const wMin = fam.weightMin || 400;
         const wMax = fam.weightMax || wMin;
         const weightLine = wMax > wMin ? `spanning weights ${wMin}–${wMax}` : `at weight ${wMin}`;
@@ -544,7 +544,7 @@
         nameEl.textContent = fam.family;
         const fEl = document.createElement("div");
         fEl.className = "af-fc-foundry";
-        const stylesN = fam.stylesCount || fam.faces?.length || 1;
+        const stylesN = (Array.isArray(fam.faces) && fam.faces.length > 0) ? fam.faces.length : (fam.stylesCount || 1);
         fEl.textContent = `${fam.foundry || "Independent"} · ${stylesN} ${stylesN === 1 ? "font" : "fonts"}`;
         metaLeft.appendChild(nameEl);
         metaLeft.appendChild(fEl);
@@ -1437,7 +1437,7 @@
             state.foundry = fam.foundry;
             navigate("browse");
         };
-        const stCount = fam.stylesCount || fam.faces?.length || 1;
+        const stCount = (Array.isArray(fam.faces) && fam.faces.length > 0) ? fam.faces.length : (fam.stylesCount || 1);
         $("af-fam-styles-count").textContent = `· ${stCount} ${stCount === 1 ? "font" : "fonts"}`;
 
         // Favorite button
@@ -2194,26 +2194,126 @@
             navigate("browse");
         });
 
-        // Visual Recommendations Upload
+        // Visual Recommendations / Phase 3 Offline Font Identifier (CNN + 58k embeddings)
         const identFile = $("af-ident-file");
-        $("af-ident-pick-btn")?.addEventListener("click", () => identFile?.click());
-        $("af-drop-zone")?.addEventListener("click", () => identFile?.click());
+        const dropZone = $("af-drop-zone");
+        const identImg = $("af-ident-img");
+        const identStatus = $("af-ident-status");
+        const identResults = $("af-ident-results");
+        let cachedCnnWeights = null;
+
+        const runVisualIdentify = async () => {
+            if (!identImg || !identImg.src || !identImg.naturalWidth) return;
+            if (!window.TypographicMatcher || !window.fontVault?.v8MatchFontEmbedding) {
+                if (identStatus) identStatus.textContent = "Visual matcher bridge unavailable";
+                return;
+            }
+            if (identStatus) identStatus.textContent = "Analyzing typography locally…";
+            try {
+                const maxW = 900;
+                const scale = Math.min(1, maxW / Math.max(1, identImg.naturalWidth));
+                const cw = Math.max(16, Math.round(identImg.naturalWidth * scale));
+                const ch = Math.max(16, Math.round(identImg.naturalHeight * scale));
+                const cv = document.createElement("canvas");
+                cv.width = cw;
+                cv.height = ch;
+                const ctx = cv.getContext("2d", { willReadFrequently: true });
+                ctx.fillStyle = "#ffffff";
+                ctx.fillRect(0, 0, cw, ch);
+                ctx.drawImage(identImg, 0, 0, cw, ch);
+                const imgData = ctx.getImageData(0, 0, cw, ch);
+
+                const invert = Boolean($("af-ident-invert")?.checked);
+                const prep = window.TypographicMatcher.preprocessImageData(imgData.data, cw, ch, { invert });
+
+                if (!cachedCnnWeights && window.fontVault?.v8GetCnnWeights) {
+                    const wRes = await window.fontVault.v8GetCnnWeights().catch(() => null);
+                    if (wRes?.ok && wRes.weights) cachedCnnWeights = wRes.weights;
+                }
+                const emb = cachedCnnWeights
+                    ? window.TypographicMatcher.extractCnnEmbeddingFromPrep(prep, cachedCnnWeights)
+                    : window.TypographicMatcher.extractDescriptorFromNormalizedInk(prep);
+
+                const script = $("af-ident-script")?.value || "ALL";
+                const res = await window.fontVault.v8MatchFontEmbedding({
+                    vector: Array.from(emb),
+                    script,
+                    topK: 16,
+                });
+
+                if (!res?.ok) {
+                    if (identStatus) identStatus.textContent = res?.error || "Visual match failed";
+                    return;
+                }
+                if (identStatus) {
+                    identStatus.textContent = `Top ${res.matches.length} matches across ${(res.totalIndexed || 0).toLocaleString()} indexed fonts (${res.latencyMs} ms)`;
+                }
+                if (identResults) {
+                    identResults.innerHTML = "";
+                    const frag = document.createDocumentFragment();
+                    for (const m of res.matches || []) {
+                        const fam = m.family;
+                        if (!fam) continue;
+                        const card = buildFontCard(fam);
+                        const badge = document.createElement("span");
+                        badge.className = "af-match-badge";
+                        badge.textContent = `${m.similarityPct}% match`;
+                        card.querySelector(".af-fc-meta")?.appendChild(badge);
+                        frag.appendChild(card);
+                    }
+                    identResults.appendChild(frag);
+                }
+            } catch (err) {
+                if (identStatus) identStatus.textContent = `Identify error: ${err?.message || err}`;
+            }
+        };
+
+        const loadIdentFile = (file) => {
+            if (!file || !file.type?.startsWith("image/")) return;
+            const reader = new FileReader();
+            reader.onload = () => {
+                identImg.onload = () => runVisualIdentify();
+                identImg.src = reader.result;
+                dropZone?.classList.add("hidden");
+                $("af-ident-preview-wrap")?.classList.remove("hidden");
+                if (identStatus) identStatus.textContent = "Image loaded — identifying…";
+            };
+            reader.readAsDataURL(file);
+        };
+
+        $("af-ident-pick-btn")?.addEventListener("click", (e) => { e.stopPropagation(); identFile?.click(); });
+        dropZone?.addEventListener("click", () => identFile?.click());
+        dropZone?.addEventListener("dragover", (e) => { e.preventDefault(); dropZone.classList.add("is-dragover"); });
+        dropZone?.addEventListener("dragleave", () => dropZone.classList.remove("is-dragover"));
+        dropZone?.addEventListener("drop", (e) => {
+            e.preventDefault();
+            dropZone.classList.remove("is-dragover");
+            const file = e.dataTransfer?.files?.[0];
+            if (file) loadIdentFile(file);
+        });
+        document.addEventListener("paste", (e) => {
+            if (state.route !== "recommendations") return;
+            const items = e.clipboardData?.items || [];
+            for (const it of items) {
+                if (it.type?.startsWith("image/")) {
+                    loadIdentFile(it.getAsFile());
+                    break;
+                }
+            }
+        });
+        $("af-ident-run-btn")?.addEventListener("click", runVisualIdentify);
+        $("af-ident-script")?.addEventListener("change", runVisualIdentify);
+        $("af-ident-invert")?.addEventListener("change", runVisualIdentify);
+        $("af-ident-wtf-btn")?.addEventListener("click", () => window.fontVault?.openExternalUrl?.("https://www.myfonts.com/pages/whatthefont"));
         $("af-ident-reset-btn")?.addEventListener("click", () => {
             $("af-ident-preview-wrap")?.classList.add("hidden");
-            $("af-drop-zone")?.classList.remove("hidden");
-            $("af-ident-results").innerHTML = "";
+            dropZone?.classList.remove("hidden");
+            if (identResults) identResults.innerHTML = "";
+            if (identFile) identFile.value = "";
         });
         identFile?.addEventListener("change", () => {
             const file = identFile.files?.[0];
-            if (!file) return;
-            const reader = new FileReader();
-            reader.onload = () => {
-                $("af-ident-img").src = reader.result;
-                $("af-drop-zone").classList.add("hidden");
-                $("af-ident-preview-wrap").classList.remove("hidden");
-                $("af-ident-status").textContent = "Image loaded — ready to identify";
-            };
-            reader.readAsDataURL(file);
+            if (file) loadIdentFile(file);
         });
 
         function mergeLocalAndCatalog(catalogList) {

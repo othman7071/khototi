@@ -463,8 +463,18 @@
                         <img id="af-ident-img" alt="Preview" />
                         <div class="af-ident-bar">
                             <span id="af-ident-status" class="af-results-count">Ready to identify</span>
+                            <select id="af-ident-script" class="af-sort-dd" title="Filter script">
+                                <option value="ALL">All scripts</option>
+                                <option value="AR">Arabic</option>
+                                <option value="EN">Latin</option>
+                            </select>
+                            <label class="af-toggle-lbl" style="font-size:12.5px;">
+                                <input id="af-ident-invert" type="checkbox" />
+                                <span>Invert</span>
+                            </label>
                             <button id="af-ident-run-btn" class="af-pill-solid" type="button">Identify font</button>
                             <button id="af-ident-reset-btn" class="af-pill-outline" type="button">Choose another</button>
+                            <button id="af-ident-wtf-btn" class="af-pill-outline" type="button" title="Open MyFonts WhatTheFont in browser">WhatTheFont ↗</button>
                         </div>
                     </div>
                     <div id="af-ident-results" class="af-cards-grid" style="margin-top:24px;"></div>
@@ -666,6 +676,7 @@
         <div id="af-toast" class="af-toast hidden"></div>
     </div>
 
+    <script src="../shared/visualDescriptor.js"></script>
     <script src="./app-adobe.js"></script>
 </body>
 </html>
