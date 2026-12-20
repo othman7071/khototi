@@ -2813,6 +2813,9 @@
             $("af-fam-sources-menu")?.classList.toggle("hidden");
         });
 
+        if ($("dd-toggle-theme")) {
+            $("dd-toggle-theme").textContent = document.documentElement.dataset.theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode";
+        }
         $("dd-toggle-theme")?.addEventListener("click", () => {
             const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
             document.documentElement.dataset.theme = next;
