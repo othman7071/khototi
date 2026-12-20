@@ -214,7 +214,7 @@ function stripHtmlPreserveParagraphs(html) {
         .trim();
 }
 
-const CACHE_VERSION = 5;
+const CACHE_VERSION = 6;
 
 function isBadScrapedBio(text, targetName = "", { requireNameMatch = false } = {}) {
     const t = String(text || "").trim();
