@@ -276,17 +276,54 @@
         return [...new Set(out)];
     }
 
+    function normalizeSearchText(str) {
+        return String(str || "")
+            .toLowerCase()
+            .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
+            .replace(/[أإآ]/g, "ا")
+            .replace(/ة/g, "ه")
+            .replace(/ى/g, "ي")
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .replace(/\s+/g, " ")
+            .trim();
+    }
+
+    function isJunkFamilyName(name) {
+        const s = String(name || "").trim();
+        if (!s) return true;
+        return /^(updated|untitled|download|free\s*download)$/i.test(s);
+    }
+
+    function normalizeFoundryDisplay(raw) {
+        let s = String(raw || "").trim();
+        if (!s) return "";
+        if (!/\s/.test(s) && !/[@]|^www\.|^https?:\/\//i.test(s)) {
+            s = s.replace(/\.(com|net|org|io|co)$/i, "");
+        }
+        return s.trim();
+    }
+
     function isCleanFoundryName(raw) {
         const name = String(raw || "").trim();
         if (!name || name.length < 2 || name.length > 55) return false;
         if (/^(unknown|__designer__|designer)$/i.test(name)) return false;
         // Must start with a letter or digit (Latin, Arabic, or numeric studio name like 177Studio)
         if (!/^[A-Za-z0-9\u0600-\u06FF]/.test(name)) return false;
-        // Reject emails, octal escapes, conversation-like sentences, or release-title artifacts
-        if (/\S+@\S+\.\S+|\\251/.test(name)) return false;
+        // Reject emails, octal escapes, URLs/domains, conversation-like sentences, or release-title artifacts
+        if (/\S+@\S+\.\S+|\\251|https?:\/\/|\bwww\./i.test(name)) return false;
+        if (/\.(com|net|org|io|co|ru|ir|info|biz|me|shop|store|tv|cc|uk|de|fr)\b/i.test(name)) return false;
+        // Reject dates ("23 Jun", "2024-01"), pure digits, style tokens ("160 Std"), hex tokens ("26A1"), or "2K22"
+        if (/^\d{1,4}\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*(\s+\d{2,4})?$/i.test(name)) return false;
+        if (/^\d{4}[-/.]\d{1,2}([-/.]\d{1,2})?$/.test(name)) return false;
+        if (/^\d+$/.test(name)) return false;
+        if (/^\d+\s*(std|pro|lt|pt|px|ot|tt|regular|bold|italic|light|medium|black|thin|vf)$/i.test(name)) return false;
+        if (/^\d+[a-f]\d+$/i.test(name) || /^\d[kK]\d{2}$/.test(name)) return false;
+        // Reject lowercase glued numeric-prefix spam ("10fourdesigngroup") while keeping "29LT", "7NTypes", "177Studio", "3Type"
+        if (/^\d{2,}[a-z]{6,}$/.test(name)) return false;
         if (name.split(/\s+/).length >= 6) return false;
         if (/[?!|[\]{}]|\.\.\.|:\s/.test(name) || /^["'`]/.test(name)) return false;
-        if (/\b(complete\s+family|upgrade|ver\.?\s*\d|beta\s*v?\d|a\s+big\s+pile|gift\s+for|thank\s+you|please|anyone|looking\s+for|help\s+me|free\s+for|pro\s+family|\d+x\s|ttf|otf|woff|font\s*\/|шрифт)\b/i.test(name)) {
+        if (/\b(complete\s+family|upgrade|ver\.?\s*\d|beta\s*v?\d|a\s+big\s+pile|gift\s+for|thank\s+you|please|anyone|looking\s+for|help\s+me|free\s+for|pro\s+family|\d+x\s|ttf|otf|woff|font\s*\/|шрифт|download|free\s*font|updated|click\s+here|buy\s+now)\b/i.test(name)) {
             return false;
         }
         return true;
@@ -822,7 +859,10 @@
         ];
         for (const def of defs) {
             const ids = Array.isArray(shelves[def.key]) ? shelves[def.key] : [];
-            const fams = ids.map((cid) => state.v8ById.get(`v8_${cid}`) || state.v8ById.get(cid)).filter(Boolean).slice(0, 14);
+            const fams = ids
+                .map((cid) => state.v8ById.get(`v8_${cid}`) || state.v8ById.get(cid))
+                .filter((f) => f && !isJunkFamilyName(f.family))
+                .slice(0, 14);
             if (fams.length === 0) continue;
 
             const sec = document.createElement("div");
@@ -890,12 +930,13 @@
 
     // ==================== ROUTE 2: BROWSE ALL ====================
     function getFilteredFamilies() {
-        const q = state.search.trim().toLowerCase();
+        const q = normalizeSearchText(state.search);
         const packsList = state.discover?.popularity?.packs || state.discover?.packs || [];
         const pack = state.packId ? packsList.find((p) => p.id === state.packId) : null;
         const packSet = pack ? new Set(pack.fontIds || []) : null;
 
         const out = state.families.filter((f) => {
+            if (isJunkFamilyName(f.family)) return false;
             const isIcon = isIconFont(f);
             if (state.iconsOnly) {
                 if (!isIcon) return false;
@@ -964,7 +1005,7 @@
                 }
             }
             if (q) {
-                const hay = f._search || `${f.family} ${f.foundry || ""}`.toLowerCase();
+                const hay = f._search || normalizeSearchText(`${f.family} ${f.foundry || ""} ${(f.tags || []).join(" ")}`);
                 if (!hay.includes(q)) return false;
             }
             return true;
@@ -991,6 +1032,20 @@
         if (state.favoritesOnly) chips.push({ label: "Favorites", fn: () => { state.favoritesOnly = false; } });
         if (state.activeOnly) chips.push({ label: "Active", fn: () => { state.activeOnly = false; } });
         if (state.iconsOnly) chips.push({ label: "Icon fonts only", fn: () => { state.iconsOnly = false; } });
+        if (state.weight) chips.push({ label: `Weight: ${state.weight}`, fn: () => { state.weight = ""; syncFilterButtons(); } });
+        if (state.width) {
+            const wLbl = { "1": "Condensed", "2": "Normal", "3": "Expanded" }[state.width] || state.width;
+            chips.push({ label: `Width: ${wLbl}`, fn: () => { state.width = ""; syncFilterButtons(); } });
+        }
+        if (state.xheight) chips.push({ label: `x-height: ${state.xheight}`, fn: () => { state.xheight = ""; syncFilterButtons(); } });
+        if (state.contrast) {
+            const cLbl = { "1": "Low", "2": "Medium", "3": "High" }[state.contrast] || state.contrast;
+            chips.push({ label: `Contrast: ${cLbl}`, fn: () => { state.contrast = ""; syncFilterButtons(); } });
+        }
+        if (state.italic) chips.push({ label: `Italic: ${state.italic === "yes" ? "Yes" : "No"}`, fn: () => { state.italic = ""; syncFilterButtons(); } });
+        if (state.capsonly) chips.push({ label: `Case: ${state.capsonly === "caps" ? "All caps" : "Standard"}`, fn: () => { state.capsonly = ""; syncFilterButtons(); } });
+        if (state.stylescount) chips.push({ label: `Styles: ${state.stylescount}`, fn: () => { state.stylescount = ""; syncFilterButtons(); } });
+        for (const s of state.arStyles) chips.push({ label: s, fn: () => { state.arStyles.delete(s); syncFilterButtons(); } });
         for (const c of state.classes) chips.push({ label: c, fn: () => { state.classes.delete(c); syncFilterButtons(); } });
         for (const f of state.features) chips.push({ label: f, fn: () => { state.features.delete(f); syncFilterButtons(); } });
         for (const t of state.tags) chips.push({ label: t, fn: () => { state.tags.delete(t); syncFilterButtons(); } });
@@ -1016,6 +1071,12 @@
         document.querySelectorAll(".af-ot-tile").forEach((b) => b.classList.toggle("active", state.features.has(b.dataset.feat)));
         document.querySelectorAll("#flt-tags .af-tag-pill").forEach((b) => b.classList.toggle("active", state.tags.has(b.dataset.val)));
         document.querySelectorAll("#flt-ar-styles .af-tag-pill").forEach((b) => b.classList.toggle("active", state.arStyles.has(b.dataset.val)));
+        document.querySelectorAll("[data-prop] button").forEach((b) => {
+            const prop = b.parentElement?.dataset?.prop;
+            if (prop) b.classList.toggle("active", state[prop] === b.dataset.val);
+        });
+        $("flt-tech-var")?.classList.toggle("active", Boolean(state.techVar));
+        $("flt-tech-color")?.classList.toggle("active", Boolean(state.techColor));
     }
 
     function clearAllFilters() {
@@ -1041,6 +1102,7 @@
         state.iconsOnly = false;
         state.page = 1;
         if ($("af-top-search")) $("af-top-search").value = "";
+        $("af-top-search-clear")?.classList.add("hidden");
         if ($("flt-language")) $("flt-language").value = "ALL";
         if ($("flt-foundry-input")) $("flt-foundry-input").value = "";
         document.querySelectorAll(".af-seg3 button, .af-seg2 button, .af-tech-pill").forEach((b) => b.classList.remove("active"));
@@ -1063,6 +1125,28 @@
         if (!grid) return;
         grid.classList.toggle("is-list", state.viewMode === "list");
         grid.innerHTML = "";
+        if (slice.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "af-empty-state";
+            const msg = state.search
+                ? `No font families matched "${state.search.trim()}".`
+                : "No font families match the selected filters.";
+            empty.innerHTML = `<div class="af-empty-title">No fonts found</div><p class="af-empty-sub"></p>`;
+            empty.querySelector(".af-empty-sub").textContent = msg;
+            const clr = document.createElement("button");
+            clr.type = "button";
+            clr.id = "btn-empty-clear-filters";
+            clr.className = "af-pill-outline";
+            clr.textContent = "Clear filters";
+            clr.onclick = () => {
+                clearAllFilters();
+                renderBrowsePage();
+            };
+            empty.appendChild(clr);
+            grid.appendChild(empty);
+            renderPagination(1);
+            return;
+        }
         const frag = document.createDocumentFragment();
         for (const fam of slice) frag.appendChild(buildFontCard(fam));
         grid.appendChild(frag);
@@ -2492,13 +2576,14 @@
         const tags = (r.tg || []).map((x) => String(x));
         const hasAr = (r.sc || []).some((s) => /arab/i.test(s));
         const hasEn = (r.sc || []).some((s) => /latin/i.test(s));
+        const normFoundry = normalizeFoundryDisplay(r.fn || "");
         return {
             id: `v8_${r.c}`,
             canonicalId: r.c,
             isSnapshotCatalog: true,
             family: r.f || r.s || r.c,
             slug: r.s,
-            foundry: r.fn || "",
+            foundry: normFoundry,
             foundryTier: r.ft || 0,
             verifiedFoundry: Boolean(r.vf),
             script: hasAr && hasEn ? "AR/EN" : hasAr ? "AR" : "EN",
@@ -2525,40 +2610,59 @@
             popScore: r.p || 0,
             trendingScore: r.tr || 0,
             previewWoff2Url: ref(r.pv),
-            _search: `${r.f || ""} ${r.fn || ""} ${tags.join(" ")}`.toLowerCase(),
+            _search: normalizeSearchText(`${r.f || ""} ${normFoundry} ${r.fn || ""} ${tags.join(" ")}`),
         };
     }
 
     function populateDynamicFacets() {
-        const foundryCounts = new Map();
+        const foundryMeta = new Map();
         const arCounts = new Map();
         const tagCounts = new Map();
         for (const f of state.families) {
-            if (f.foundry && !/^unknown$/i.test(f.foundry)) foundryCounts.set(f.foundry, (foundryCounts.get(f.foundry) || 0) + 1);
+            const rawFn = normalizeFoundryDisplay(f.foundry || "");
+            if (rawFn && isCleanFoundryName(rawFn)) {
+                const key = rawFn.toLowerCase();
+                let entry = foundryMeta.get(key);
+                if (!entry) {
+                    entry = { display: rawFn, count: 0, trusted: false };
+                    foundryMeta.set(key, entry);
+                }
+                entry.count += 1;
+                if (f.verifiedFoundry || (f.foundryTier || 0) >= 3) entry.trusted = true;
+            }
             (f.arStyles || []).forEach((s) => arCounts.set(s, (arCounts.get(s) || 0) + 1));
             (f.tags || []).forEach((t) => tagCounts.set(t, (tagCounts.get(t) || 0) + 1));
         }
 
-        // Searchable Foundries Combobox (Search + Dropdown in one, matching Adobe screenshot)
-        const cleanFoundries = [...foundryCounts.entries()]
-            .filter(([name]) => isCleanFoundryName(name))
-            .sort((a, b) => b[1] - a[1])
-            .map(([name]) => name);
+        // Searchable Foundries Combobox (trusted foundries first, then count desc, then A-Z)
+        const cleanFoundries = [...foundryMeta.values()]
+            .sort((a, b) => {
+                if (a.trusted !== b.trusted) return a.trusted ? -1 : 1;
+                if (b.count !== a.count) return b.count - a.count;
+                return a.display.localeCompare(b.display);
+            })
+            .map((e) => e.display);
 
         const comboInput = $("flt-foundry-input");
         const comboToggle = $("flt-foundry-toggle");
         const comboMenu = $("flt-foundry-menu");
         if (comboInput && comboMenu) {
             const renderComboOptions = (filterText = "") => {
-                const q = String(filterText || "").trim().toLowerCase();
-                const list = cleanFoundries.filter((n) => !q || n.toLowerCase().includes(q)).slice(0, 80);
+                const q = normalizeSearchText(filterText);
+                const list = cleanFoundries.filter((n) => !q || normalizeSearchText(n).includes(q)).slice(0, 120);
                 comboMenu.innerHTML = "";
                 const addOpt = (val, label) => {
                     const b = document.createElement("button");
                     b.type = "button";
                     const sel = state.foundry === val;
                     b.className = "af-combo-opt" + (sel ? " selected" : "");
-                    b.innerHTML = `<span class="af-combo-check">${sel ? "✓" : ""}</span><span>${label}</span>`;
+                    const chk = document.createElement("span");
+                    chk.className = "af-combo-check";
+                    chk.textContent = sel ? "✓" : "";
+                    const lbl = document.createElement("span");
+                    lbl.textContent = label;
+                    b.appendChild(chk);
+                    b.appendChild(lbl);
                     b.onclick = (ev) => {
                         ev.stopPropagation();
                         state.foundry = val;
