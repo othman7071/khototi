@@ -2715,7 +2715,18 @@
                 if (!res || res.canceled) return res;
                 await refreshLocalVaultState();
                 const count = Number(res.parsedFaces || res.added || res.familiesAdded || 0);
-                toast(count > 0 ? `Imported ${count} font face(s) ✓` : "Folder linked & scanned ✓");
+                const skipped = Number(res.skippedFiles || 0);
+                if (count > 0 && skipped > 0) {
+                    toast(`Imported ${count} font face(s), skipped ${skipped} invalid file(s)`);
+                } else if (count > 0) {
+                    toast(`Imported ${count} font face(s) ✓`);
+                } else if (skipped > 0) {
+                    toast(`No valid fonts found — skipped ${skipped} invalid or empty file(s)`);
+                } else if (mode === "folder") {
+                    toast("Folder linked & scanned ✓");
+                } else {
+                    toast("No new font files imported");
+                }
                 return res;
             } catch (err) {
                 toast("Import failed: " + (err?.message || "Unknown error"));

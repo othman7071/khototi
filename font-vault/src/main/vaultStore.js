@@ -1336,6 +1336,7 @@ async function importLocalSources(inputPaths, onProgress = null, opts = {}) {
     const tempDirs = [];
     const extractedFontTasks = [];
     let processedUnits = 0;
+    let skippedFiles = 0;
     let lastEmitTs = 0;
 
     const emitProgress = (currentName, totalUnits, force = false) => {
@@ -1389,13 +1390,18 @@ async function importLocalSources(inputPaths, onProgress = null, opts = {}) {
                                 meta: mergedMeta,
                             });
                         }
+                        if (!extracted.fonts || extracted.fonts.length === 0) {
+                            skippedFiles++;
+                        }
                         const archName = path.basename(archItem.archivePath);
                         const st = fs.statSync(archItem.archivePath);
                         const archKey = `${archName}:${st.size}`;
                         if (!db.processedArchives.includes(archKey)) {
                             db.processedArchives.push(archKey);
                         }
-                    } catch {}
+                    } catch {
+                        skippedFiles++;
+                    }
                     processedUnits++;
                     emitProgress(path.basename(archItem.archivePath), directFontTasks.length + archiveQueue.length);
                 }
@@ -1422,7 +1428,10 @@ async function importLocalSources(inputPaths, onProgress = null, opts = {}) {
                             processedUnits++;
                             const taskObj = indexed[r.taskIndex];
                             const meta = taskObj?.meta || { source: "local" };
-                            if (!r.ok || !r.parsed) continue;
+                            if (!r.ok || !r.parsed) {
+                                skippedFiles++;
+                                continue;
+                            }
                             if (seenWorkerHashes.has(r.parsed.fileHash)) continue;
                             seenWorkerHashes.add(r.parsed.fileHash);
 
@@ -1481,6 +1490,7 @@ async function importLocalSources(inputPaths, onProgress = null, opts = {}) {
         totalFiles: directFontTasks.length + archiveQueue.length,
         importedFamilies: touchedSet.size,
         parsedFaces,
+        skippedFiles,
         db,
     };
 }
