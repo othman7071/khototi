@@ -22,7 +22,6 @@
         osMod = require("os");
     } catch (e) {}
 
-    var SYNC_ROOT = "c:\\Users\\othman\\Documents\\AdobePlugins\\FontsSync";
     function resolveEngineScript() {
         var candidates = [];
         try {
@@ -35,19 +34,18 @@
                 if (extRoot) candidates.push(pathMod.join(extRoot, "sync_engine.py"));
             }
         } catch (e) {}
-        candidates.push(SYNC_ROOT + "\\sync_engine.py");
         for (var i = 0; i < candidates.length; i++) {
             try {
                 if (fs && fs.existsSync && fs.existsSync(candidates[i])) return candidates[i];
             } catch (e2) {}
         }
-        return candidates[0];
+        return candidates[0] || "";
     }
     var ENGINE_SCRIPT = resolveEngineScript();
 
     var APPDATA_DIR = (process && process.env && process.env.APPDATA)
         ? process.env.APPDATA
-        : (osMod ? pathMod.join(osMod.homedir(), "AppData", "Roaming") : "C:\\Users\\othman\\AppData\\Roaming");
+        : (osMod && pathMod ? pathMod.join(osMod.homedir(), "AppData", "Roaming") : "");
 
     var SYNC_DIR = pathMod ? pathMod.join(APPDATA_DIR, "AdobeFontSync") : (APPDATA_DIR + "\\AdobeFontSync");
     var MASTER_JSON = pathMod ? pathMod.join(SYNC_DIR, "master_favorites.json") : (SYNC_DIR + "\\master_favorites.json");
