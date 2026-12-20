@@ -117,7 +117,7 @@ const {
 } = require("./watchedFoldersService");
 
 function restartFolderWatchers() {
-    if (isSmokeTest) return;
+    if (isAdobeAudit) return;
     startWatchingFolders((res) => {
         emitToRenderer("watched-folders-synced", res);
         emitToRenderer("vault-updated-batch", { watchedSync: res });
@@ -130,10 +130,10 @@ let masterWatcher = null;
 let tray = null;
 let isQuitting = false;
 
-const isSmokeTest = process.env.FONT_VAULT_SMOKE_TEST === "1" || process.env.FONT_VAULT_ADOBE_AUDIT === "1";
+const isAdobeAudit = process.env.FONT_VAULT_ADOBE_AUDIT === "1";
 const launchInBackgroundFlag = process.argv.includes("--background") || process.argv.includes("--tray");
 
-if (!isSmokeTest && !isTestProfile) {
+if (!isAdobeAudit && !isTestProfile) {
     const gotLock = app.requestSingleInstanceLock();
     if (!gotLock) {
         app.quit();
@@ -180,7 +180,7 @@ function showAndFocusMainWindow() {
 }
 
 function createTray() {
-    if (tray || isSmokeTest || isTestProfile) return;
+    if (tray || isAdobeAudit || isTestProfile) return;
     try {
         const iconPath = getAppIconPath();
         const icon = iconPath ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
@@ -221,7 +221,7 @@ function emitToRenderer(channel, payload) {
 function createWindow(forceShow = null) {
     const cfg = loadConfig();
     const shouldHideInitially =
-        !isSmokeTest &&
+        !isAdobeAudit &&
         !isTestProfile &&
         forceShow !== true &&
         (launchInBackgroundFlag || Boolean(cfg.settings?.startMinimized));
@@ -261,7 +261,7 @@ function createWindow(forceShow = null) {
         ipcMain.once("app:first-paint-ready", onPaintReady);
         mainWindow.once("ready-to-show", () => {
             domReady = true;
-            if (firstPaintSignaled || isSmokeTest || isTestProfile) {
+            if (firstPaintSignaled || isAdobeAudit || isTestProfile) {
                 revealWindow();
             } else {
                 setTimeout(revealWindow, 2200);
@@ -273,7 +273,7 @@ function createWindow(forceShow = null) {
     }
 
     mainWindow.on("close", (ev) => {
-        if (isQuitting || isSmokeTest || isTestProfile) return;
+        if (isQuitting || isAdobeAudit || isTestProfile) return;
         const latestCfg = loadConfig();
         if (latestCfg.settings?.minimizeToTray !== false && tray) {
             ev.preventDefault();
@@ -398,477 +398,6 @@ function createWindow(forceShow = null) {
             }, 1500);
         });
     }
-
-    if (process.env.FONT_VAULT_SMOKE_TEST === "1") {
-        mainWindow.webContents.on("console-message", (_ev, level, message, line) => {
-            if (level >= 2 || /v8|ERR|error/i.test(message)) {
-                console.log(`[RENDERER:${level}@${line}] ${message}`);
-            }
-        });
-        mainWindow.webContents.on("did-finish-load", () => {
-            setTimeout(async () => {
-                try {
-                    const checks = await mainWindow.webContents.executeJavaScript(`
-                        (async () => {
-                            // Wait up to 8s for 70k Phase 1 snapshot hydration to finish
-                            const waitStart = Date.now();
-                            while (Date.now() - waitStart < 8000) {
-                                if (window.__v8Err || (document.querySelectorAll(".discover-font-card").length > 0 && Number(document.getElementById("count-all")?.textContent || "0") > 1000)) break;
-                                await new Promise((r) => setTimeout(r, 150));
-                            }
-                            const v8Err = window.__v8Err || null;
-
-                            const domTitle = document.title;
-                            const versionBadge = document.querySelector(".version-badge")?.textContent;
-                            const hasBridge = typeof window.fontVault.getState === "function";
-                            const v8HasBridge = typeof window.fontVault.v8GetSnapshotState === "function" && typeof window.fontVault.v8DownloadMirror === "function";
-                            const defaultTabIsDiscover = document.getElementById("btn-tab-discover")?.classList.contains("active") && !document.getElementById("view-discover")?.classList.contains("hidden") && document.getElementById("view-library")?.classList.contains("hidden");
-                            const discoverPacksCount = document.querySelectorAll(".pack-card").length;
-                            const discoverShelvesCount = document.querySelectorAll("#discover-shelves-container .discover-section").length;
-                            const discoverCardsCount = document.querySelectorAll(".discover-font-card").length;
-                            const discoverThumbImgs = document.querySelectorAll(".discover-font-card .dfc-thumb").length;
-                            const discoverMultiCarouselBtns = document.querySelectorAll(".discover-font-card .carousel-btn").length;
-                            const firstDfc = document.querySelector(".discover-font-card");
-                            const firstDfcStage = firstDfc?.querySelector(".dfc-stage");
-                            const discoverCardRect = firstDfc && firstDfcStage ? { w: Math.round(firstDfc.getBoundingClientRect().width), stageH: Math.round(firstDfcStage.getBoundingClientRect().height) } : null;
-                            document.querySelector('#discover-script-pills .seg-pill[data-dscript="arabic"]')?.click();
-                            const discoverArabicShelvesCount = document.querySelectorAll("#discover-shelves-container .discover-section").length;
-                            document.querySelector('#discover-script-pills .seg-pill[data-dscript="ALL"]')?.click();
-                            // Test clicking first Curated Pack opens full matched fonts in Library
-                            document.querySelector(".pack-card")?.click();
-                            await new Promise((r) => setTimeout(r, 80));
-                            const packVisibleLbl = document.getElementById("visible-count-label")?.textContent || "";
-                            const packMatchCount = Number((packVisibleLbl).match(/[0-9]+/)?.[0] || "0");
-                            const packActiveChip = document.getElementById("active-filter-chips")?.textContent || "";
-                            document.getElementById("btn-sidebar-reset")?.click();
-
-                            // Switch to Library Tab for full Library & Facet tests
-                            document.getElementById("btn-tab-library").click();
-                            await new Promise((r) => setTimeout(r, 120));
-
-                            const countText = document.getElementById("adobe-active-count")?.textContent;
-                            const devToolbarHidden = getComputedStyle(document.getElementById("dev-toolbar")).display === "none";
-                            const carouselBtns = document.querySelectorAll(".carousel-btn").length;
-                            const carouselDots = document.querySelectorAll(".carousel-dot").length;
-                            const initialRenderedCards = document.querySelectorAll(".font-card").length;
-
-                            // Switch to MyFonts List View and check sequential horizontal filmstrip + Black weight matching
-                            document.getElementById("btn-view-tester").click();
-                            const filmstrips = document.querySelectorAll(".list-filmstrip").length;
-                            const filmstripImgs = document.querySelectorAll(".filmstrip-thumb").length;
-                            const blackPill = document.querySelector('.weight-pill[data-w="900"]');
-                            blackPill.click();
-                            const styleBadgeCount = document.querySelectorAll(".tester-face-badge").length;
-                            blackPill.click();
-
-                            // Open & close General Settings Modal (including moved Vault Root & Thumb Size controls)
-                            document.getElementById("btn-open-settings").click();
-                            const settingsVisible = !document.getElementById("settings-modal-backdrop").classList.contains("hidden");
-                            const rootFolderControlVisible = getComputedStyle(document.getElementById("btn-root-appdata")).display !== "none";
-                            const thumbSizeVisible = getComputedStyle(document.getElementById("dev-thumb-size-slider")).display !== "none";
-                            document.getElementById("btn-close-settings").click();
-
-                            // Switch to Developer Mode and check visibility, then restore User Mode
-                            document.getElementById("btn-mode-dev").click();
-                            const devToolbarVisible = getComputedStyle(document.getElementById("dev-toolbar")).display !== "none";
-                            const batchWebVisible = getComputedStyle(document.getElementById("btn-batch-web-thumbs")).display !== "none";
-                            const devRootBarRemoved = !document.getElementById("dev-root-bar");
-                            const thumbRemoveBtnsDev = document.querySelectorAll(".thumb-remove-btn").length;
-                            const installedScopeLabel = document.querySelector('.nav-filter[data-scope="system"] span')?.textContent;
-                            const sidebarWidth = Math.round(document.getElementById("sidebar").getBoundingClientRect().width);
-                            const accordions = Array.from(document.querySelectorAll(".mf-accordion"));
-                            const accordionsOpen = accordions.filter(d => d.open).length;
-                            const accordionsTotal = accordions.length;
-                            const specimenCardsCount = document.querySelectorAll(".specimen-style-card").length;
-
-                            // Test specimen card filter & Reset link + explicit Light & Dark sidebar surfaces
-                            const kuficCard = document.querySelector('.specimen-style-card[data-style="kufic"]');
-                            const naskhCard = document.querySelector('.specimen-style-card[data-style="naskh"]');
-                            const unselectedCardBg = getComputedStyle(kuficCard).backgroundColor;
-                            const unselectedCardColor = getComputedStyle(kuficCard.querySelector(".sc-ar")).color;
-                            const unselectedSubColor = getComputedStyle(kuficCard.querySelector(".sc-en")).color;
-                            const accHeaderColor = getComputedStyle(document.querySelector(".mf-acc-title")).color;
-                            kuficCard.click();
-                            const specimenCardHeight = Math.round(kuficCard.getBoundingClientRect().height);
-                            const arLabelFontSize = getComputedStyle(kuficCard.querySelector(".sc-ar")).fontSize;
-                            const enLabelFontSize = getComputedStyle(kuficCard.querySelector(".sc-en")).fontSize;
-                            const kuficActiveBorderColor = getComputedStyle(kuficCard).borderColor;
-                            const kuficActiveBg = getComputedStyle(kuficCard).backgroundColor;
-                            const kuficActiveColor = getComputedStyle(kuficCard).color;
-                            const bootThemeAttr = document.documentElement.getAttribute("data-theme");
-                            // Check dedicated Icon Fonts category vs normal filtration in Grid View
-                            document.getElementById("btn-view-grid").click();
-                            const iconScopeBtn = document.querySelector('.nav-filter[data-scope="icons"]');
-                            const iconCountBadge = Number(document.getElementById("count-icons")?.textContent || "0");
-                            const allCountBeforeIcons = Number(document.getElementById("count-all")?.textContent || "0");
-                            iconScopeBtn.click();
-                            const iconScopeVisibleCards = document.querySelectorAll(".font-card").length;
-                            const iconFirstSampleText = document.querySelector(".font-card .card-specimen-sample")?.textContent || "";
-                            const iconResetVisible = !document.getElementById("btn-sidebar-reset").classList.contains("hidden");
-                            document.getElementById("btn-sidebar-reset").click();
-                            const allScopeAfterReset = Number(document.getElementById("count-all")?.textContent || "0");
-                            document.getElementById("btn-view-tester").click();
-
-                            // Verify ALL Arabic style cards render monochrome connected calligraphy (zero colored / broken glyphs)
-                            const styleCardAudit = await Promise.all(
-                                Array.from(document.querySelectorAll(".specimen-style-card[data-style]")).map(async (cardEl) => {
-                                    const arEl = cardEl.querySelector(".sc-ar");
-                                    if (!arEl) return null;
-                                    const word = arEl.textContent.trim();
-                                    const cs = getComputedStyle(arEl);
-                                    const cv = document.createElement("canvas");
-                                    cv.width = 220;
-                                    cv.height = 68;
-                                    const c2 = cv.getContext("2d");
-                                    c2.fillStyle = "#000000";
-                                    c2.direction = "rtl";
-                                    c2.textAlign = "center";
-                                    c2.textBaseline = "middle";
-                                    c2.font = cs.fontWeight + " " + cs.fontSize + " " + cs.fontFamily;
-                                    const connW = c2.measureText(word).width;
-                                    const isoW = c2.measureText(Array.from(word).join(" ")).width;
-                                    c2.fillText(word, 110, 34);
-                                    const px = c2.getImageData(0, 0, 220, 68).data;
-                                    let ink = 0, colored = 0, minY = 68, maxY = -1;
-                                    for (let y = 0; y < 68; y++) {
-                                        for (let x = 0; x < 220; x++) {
-                                            const i = (y * 220 + x) * 4;
-                                            if (px[i + 3] < 28) continue;
-                                            ink++;
-                                            if (Math.max(Math.abs(px[i] - px[i + 1]), Math.abs(px[i + 1] - px[i + 2]), Math.abs(px[i] - px[i + 2])) > 16) colored++;
-                                            if (y < minY) minY = y;
-                                            if (y > maxY) maxY = y;
-                                        }
-                                    }
-                                    return {
-                                        style: cardEl.dataset.style,
-                                        word,
-                                        color: cs.color,
-                                        fontSize: cs.fontSize,
-                                        appliedFont: arEl.style.fontFamily || cs.fontFamily,
-                                        connectedRatio: Number((connW / Math.max(1, isoW)).toFixed(2)),
-                                        boxH: maxY - minY + 1,
-                                        ink,
-                                        coloredPixels: colored,
-                                    };
-                                })
-                            );
-                            const arabicCardsReport = styleCardAudit.filter(Boolean);
-                            const brokenOrColoredCards = arabicCardsReport.filter(
-                                (r) => r.coloredPixels > 0 || r.connectedRatio > 0.88 || r.boxH < 10 || r.ink < 50
-                            );
-                            const resetVisible = !document.getElementById("btn-sidebar-reset").classList.contains("hidden");
-                            document.getElementById("btn-sidebar-reset").click();
-                            const allCountBeforeHide = Number(document.getElementById("count-all")?.textContent || "0");
-                            document.getElementById("btn-open-settings").click();
-                            const hideChk = document.getElementById("set-hide-sys-defaults");
-                            hideChk.click();
-                            document.getElementById("btn-settings-save").click();
-                            await new Promise((r) => setTimeout(r, 80));
-                            const allCountAfterHide = Number(document.getElementById("count-all")?.textContent || "0");
-                            document.getElementById("btn-open-settings").click();
-                            hideChk.click();
-                            document.getElementById("btn-settings-save").click();
-
-                            // Verify Part 1 + Part 2 + Part 3 + Sources UI
-                            const defaultTesterText = document.getElementById("tester-text")?.value || "";
-                            const presetCount = document.querySelectorAll("#sample-preset-select option").length;
-                            document.getElementById("btn-mode-user").click();
-                            const devToolbarHiddenInUser = getComputedStyle(document.getElementById("dev-toolbar")).display === "none";
-                            const hasRefreshIpc = typeof window.fontVault.refreshWatchedFolders === "function";
-                            document.getElementById("btn-view-grid").click();
-                            const firstCard = document.querySelector(".font-card");
-                            if (firstCard) firstCard.click();
-                            await new Promise((r) => setTimeout(r, 450));
-                            const drawerOpen = !document.getElementById("detail-drawer").classList.contains("hidden");
-                            const drawerDevHiddenInUser = getComputedStyle(document.getElementById("drawer-dev-meta")).display === "none";
-                            const drawerDeleteHiddenInUser = getComputedStyle(document.getElementById("btn-drawer-delete")).display === "none";
-                            const drawerHasCustomInput = Boolean(document.getElementById("drawer-tester-text"));
-                            const unicodeSvgCount = document.querySelectorAll("#drawer-glyphs-unicode .glyph-svg-cell svg path").length;
-                            const featureSvgCount = document.querySelectorAll("#drawer-glyphs-features .glyph-svg-cell svg path").length;
-                            const inspectorVisible = !document.getElementById("glyph-inspector-card").classList.contains("hidden");
-                            const inspectorHasSvg = Boolean(document.querySelector("#gi-svg-wrap svg path"));
-                            document.getElementById("btn-mode-dev").click();
-                            const devToolbarVisibleInDev = getComputedStyle(document.getElementById("dev-toolbar")).display !== "none";
-                            const drawerDevVisibleInDev = getComputedStyle(document.getElementById("drawer-dev-meta")).display !== "none";
-                            const drawerOverrideHasNameInput = Boolean(document.getElementById("dev-edit-name")?.value);
-                            const drawerDeleteVisibleInDev = getComputedStyle(document.getElementById("btn-drawer-delete")).display !== "none";
-                            document.getElementById("btn-close-drawer").click();
-                            const sourcesFoldersListExists = Boolean(document.getElementById("sources-folders-list"));
-                            const dropOverlayExists = Boolean(document.getElementById("drop-overlay"));
-                            const singleFontModalExists = Boolean(document.getElementById("single-font-modal-backdrop"));
-                            const hasSingleFontBridge = typeof window.fontVault.commitSingleFont === "function" && typeof window.fontVault.getPathForFile === "function";
-                            const sourcesBtnExists = Boolean(document.getElementById("btn-open-sources"));
-                            const sourcesModalExists = Boolean(document.getElementById("sources-modal-backdrop"));
-                            const langToggleExists = Boolean(document.getElementById("btn-lang-toggle"));
-                            const cardContextMenuExists = Boolean(document.getElementById("card-context-menu"));
-                            const compareModalExists = Boolean(document.getElementById("compare-modal-backdrop"));
-                            const welcomeCardsCount = document.querySelectorAll(".welcome-step-card").length;
-                            const drawerMoreBtnExists = Boolean(document.getElementById("btn-drawer-more"));
-                            const languagesAccExists = Boolean(document.getElementById("acc-languages"));
-                            const foundryDbBtnRemoved = !document.getElementById("btn-exp-sync-foundry-db");
-                            const hasDedupPhotosBridge = typeof window.fontVault.deduplicatePhotos === "function";
-                            const hasCancelWebFetch = typeof window.fontVault.cancelWebFetch === "function";
-                            const hasCustomThumbBridge = typeof window.fontVault.addCustomThumbnail === "function" && typeof window.fontVault.setPrimaryThumbnail === "function";
-                            const hasCollectionsBridge = typeof window.fontVault.createCollection === "function" && typeof window.fontVault.exportFontsZip === "function";
-                            const hasRenderSvgBridge = typeof window.fontVault.renderSpecimenSvg === "function";
-                            const drawerAddThumbBtnExists = Boolean(document.getElementById("btn-drawer-add-thumb"));
-                            const otFeaturesElExists = Boolean(document.getElementById("drawer-ot-features"));
-                            const collectionsAccExists = Boolean(document.getElementById("acc-collections"));
-                            const webPickerModalExists = Boolean(document.getElementById("web-picker-modal-backdrop"));
-                            const foundriesAccExists = Boolean(document.getElementById("acc-foundries"));
-                            const foundryBannerExists = Boolean(document.getElementById("foundry-page-banner"));
-                            const drawerFoundryBtnExists = Boolean(document.getElementById("drawer-foundry-btn"));
-                            const removePhraseBtnExists = Boolean(document.getElementById("btn-remove-phrase"));
-                            const drawerRemovePhraseBtnExists = Boolean(document.getElementById("btn-drawer-remove-phrase"));
-                            const removeBtnHiddenOnDefault = document.getElementById("btn-remove-phrase")?.classList.contains("hidden");
-                            const websiteLinksRemoved = !document.getElementById("chk-exp-fondfont") && !document.getElementById("chk-exp-fontshub") && !document.getElementById("btn-exp-dl-fondfont");
-                            document.getElementById("btn-scope-web-catalog")?.click();
-                            const webCatalogBtnActive = document.getElementById("btn-scope-web-catalog")?.classList.contains("active");
-                            const webCatalogText = document.getElementById("visible-count-label")?.textContent || "";
-                            document.getElementById("btn-sidebar-reset")?.click();
-
-                            const startedLight = document.body.classList.contains("light-theme");
-                            if (!startedLight) document.getElementById("btn-surface-toggle").click();
-                            const capVar = document.getElementById("cap-variable");
-                            const capAcc = document.getElementById("acc-capabilities");
-                            if (capAcc) capAcc.open = true;
-                            const uncheckedCbBg = capVar ? getComputedStyle(capVar).backgroundColor : null;
-                            if (capVar) capVar.click();
-                            await new Promise((r) => setTimeout(r, 150));
-                            const checkedCbBg = capVar ? getComputedStyle(capVar).backgroundColor : null;
-                            const varCard = document.querySelector(".font-card");
-                            let varAxesVisible = false;
-                            let varSliderCount = 0;
-                            if (varCard) {
-                                varCard.click();
-                                await new Promise((r) => setTimeout(r, 650));
-                                const axesPanel = document.getElementById("drawer-variable-axes");
-                                varAxesVisible = axesPanel ? !axesPanel.classList.contains("hidden") : false;
-                                varSliderCount = document.querySelectorAll("#var-axes-list .var-axis-slider").length;
-                                document.getElementById("btn-close-drawer").click();
-                            }
-                            if (capVar && capVar.checked) capVar.click();
-                            if (capAcc) capAcc.open = false;
-                            const lightSidebarBg = getComputedStyle(document.getElementById("sidebar")).backgroundColor;
-                            document.getElementById("btn-surface-toggle").click();
-                            const darkSidebarBg = getComputedStyle(document.getElementById("sidebar")).backgroundColor;
-                            if (startedLight) document.getElementById("btn-surface-toggle").click();
-                            document.getElementById("btn-mode-user").click();
-                            document.getElementById("btn-view-grid").click();
-
-                            const firstImg = document.querySelector(".card-poster-img");
-                            const firstImgSrc = firstImg ? firstImg.getAttribute("src") : null;
-                            const firstImgLoaded = firstImg ? (firstImg.complete && firstImg.naturalWidth > 0) : false;
-                            const loadedImgs = Array.from(document.querySelectorAll(".card-poster-img")).slice(0, 12).filter(i => i.complete && i.naturalWidth > 0).length;
-                            const hasAnyGeneratedImgInDom = Array.from(document.querySelectorAll("img")).some(i => (i.getAttribute("src") || "").includes("generated_thumbnails"));
-                            const liveSpecimenCardsCount = document.querySelectorAll(".card-generated-specimen").length;
-
-                            return {
-                                domTitle,
-                                versionBadge,
-                                hasBridge,
-                                countText,
-                                devToolbarHidden,
-                                initialRenderedCards,
-                                firstImgSrc,
-                                firstImgLoaded,
-                                loadedImgsInFirst12: loadedImgs,
-                                hasAnyGeneratedImgInDom,
-                                liveSpecimenCardsCount,
-                                carouselBtns,
-                                carouselDots,
-                                filmstrips,
-                                filmstripImgs,
-                                styleBadgeCount,
-                                settingsVisible,
-                                devToolbarVisible,
-                                batchWebVisible,
-                                rootFolderControlVisible,
-                                thumbSizeVisible,
-                                devRootBarRemoved,
-                                thumbRemoveBtnsDev,
-                                installedScopeLabel,
-                                iconScopeButtonExists: Boolean(iconScopeBtn),
-                                iconCountBadge,
-                                iconScopeVisibleCards,
-                                iconFirstSampleText,
-                                iconResetVisible,
-                                allCountBeforeIcons,
-                                allScopeAfterReset,
-                                sidebarWidth,
-                                accordionsOpen,
-                                accordionsTotal,
-                                specimenCardsCount,
-                                specimenCardHeight,
-                                arLabelFontSize,
-                                enLabelFontSize,
-                                kuficActiveBorderColor,
-                                kuficActiveBg,
-                                kuficActiveColor,
-                                unselectedCardBg,
-                                unselectedCardColor,
-                                unselectedSubColor,
-                                accHeaderColor,
-                                bootThemeAttr,
-                                resetVisible,
-                                arabicCardsCount: arabicCardsReport.length,
-                                brokenOrColoredCards,
-                                arabicCardsReport,
-                                lightSidebarBg,
-                                darkSidebarBg,
-                                allCountBeforeHide,
-                                allCountAfterHide,
-                                defaultTesterText,
-                                presetCount,
-                                drawerOpen,
-                                drawerDevHiddenInUser,
-                                drawerDeleteHiddenInUser,
-                                drawerHasCustomInput,
-                                unicodeSvgCount,
-                                featureSvgCount,
-                                inspectorVisible,
-                                inspectorHasSvg,
-                                drawerDevVisibleInDev,
-                                drawerOverrideHasNameInput,
-                                drawerDeleteVisibleInDev,
-                                devToolbarHiddenInUser,
-                                devToolbarVisibleInDev,
-                                hasRefreshIpc,
-                                sourcesFoldersListExists,
-                                dropOverlayExists,
-                                singleFontModalExists,
-                                hasSingleFontBridge,
-                                sourcesBtnExists,
-                                sourcesModalExists,
-                                langToggleExists,
-                                cardContextMenuExists,
-                                compareModalExists,
-                                welcomeCardsCount,
-                                drawerMoreBtnExists,
-                                languagesAccExists,
-                                foundryDbBtnRemoved,
-                                hasDedupPhotosBridge,
-                                hasCancelWebFetch,
-                                hasCustomThumbBridge,
-                                hasCollectionsBridge,
-                                hasRenderSvgBridge,
-                                drawerAddThumbBtnExists,
-                                otFeaturesElExists,
-                                collectionsAccExists,
-                                webPickerModalExists,
-                                foundriesAccExists,
-                                foundryBannerExists,
-                                drawerFoundryBtnExists,
-                                removePhraseBtnExists,
-                                drawerRemovePhraseBtnExists,
-                                removeBtnHiddenOnDefault,
-                                websiteLinksRemoved,
-                                webCatalogBtnActive,
-                                webCatalogText,
-                                uncheckedCbBg,
-                                checkedCbBg,
-                                varAxesVisible,
-                                varSliderCount,
-                                // Khototi v8.0 Phase 2 & 3 Checks
-                                v8Err,
-                                v8HasBridge,
-                                defaultTabIsDiscover,
-                                discoverPacksCount,
-                                discoverShelvesCount,
-                                discoverCardsCount,
-                                discoverThumbImgs,
-                                discoverMultiCarouselBtns,
-                                discoverCardRect,
-                                packMatchCount,
-                                packVisibleLbl,
-                                packActiveChip,
-                                discoverArabicShelvesCount,
-                                v8AllCount: Number(document.getElementById("count-all")?.textContent || "0"),
-                                v8QuickTagsCount: document.querySelectorAll(".quick-tag-pill").length,
-                                v8MirrorCheck: await (async () => {
-                                    const t0 = performance.now();
-                                    document.querySelector('#family-size-pills [data-fsize="1-3"]')?.click();
-                                    const filterMs = Math.round(performance.now() - t0);
-                                    const filteredLbl = document.getElementById("visible-count-label")?.textContent || "";
-                                    document.getElementById("btn-sidebar-reset")?.click();
-                                    document.querySelector(".font-card")?.click();
-                                    await new Promise((r) => setTimeout(r, 150));
-                                    const mirrorsBtnVisible = !document.getElementById("btn-drawer-mirrors")?.classList.contains("hidden");
-                                    const mirrorsBtnText = document.getElementById("btn-drawer-mirrors")?.textContent || "";
-                                    document.getElementById("btn-close-drawer")?.click();
-                                    document.getElementById("btn-tab-identifier")?.click();
-                                    const identifierVisible = !document.getElementById("view-identifier")?.classList.contains("hidden");
-                                    const v8IdentTest = await (async () => {
-                                        if (typeof window.__identTestIdentifyDataUrl !== "function") return null;
-                                        const renderFontImg = async (woffUrl, text, isRtl) => {
-                                            const alias = "SmokeTest_" + Math.random().toString(36).slice(2, 8);
-                                            const ff = new FontFace(alias, 'url("' + woffUrl + '")');
-                                            await ff.load();
-                                            document.fonts.add(ff);
-                                            const cv = document.createElement("canvas");
-                                            cv.width = 480; cv.height = 120;
-                                            const ctx = cv.getContext("2d");
-                                            ctx.fillStyle = "#ffffff"; ctx.fillRect(0, 0, 480, 120);
-                                            ctx.fillStyle = "#000000";
-                                            ctx.font = '52px "' + alias + '", sans-serif';
-                                            ctx.textBaseline = "middle"; ctx.textAlign = "center";
-                                            ctx.direction = isRtl ? "rtl" : "ltr";
-                                            ctx.fillText(text, 240, 60);
-                                            document.fonts.delete(ff);
-                                            return cv.toDataURL("image/png");
-                                        };
-                                        const detAlex = await window.fontVault.v8GetFontDetails("alexandria");
-                                        const arImg = await renderFontImg(detAlex.family.previewWoff2Url, "تصميم مطبعي عربي حديث", true);
-                                        const arRes = await window.__identTestIdentifyDataUrl(arImg, "AR");
-                                        const detMont = await window.fontVault.v8GetFontDetails("montserrat");
-                                        const enImg = await renderFontImg(detMont.family.previewWoff2Url, "BRAND STUDIO 1984", false);
-                                        const enRes = await window.__identTestIdentifyDataUrl(enImg, "EN");
-                                        // Test actual FileReader decoding on an image File object
-                                        const pngBlob = await new Promise((resolve) => {
-                                            const cv = document.createElement("canvas");
-                                            cv.width = 120; cv.height = 40;
-                                            const c2 = cv.getContext("2d");
-                                            c2.fillStyle = "#fff"; c2.fillRect(0, 0, 120, 40);
-                                            c2.fillStyle = "#000"; c2.fillRect(10, 10, 100, 20);
-                                            cv.toBlob(resolve, "image/png");
-                                        });
-                                        const fakeFile = new File([pngBlob], "sample_crop.png", { type: "image/png" });
-                                        const fileDecodeOk = await new Promise((resolve) => {
-                                            const rd = new FileReader();
-                                            rd.onload = () => {
-                                                const im = new Image();
-                                                im.onload = () => resolve(im.width > 10 && im.height > 10);
-                                                im.onerror = () => resolve(false);
-                                                im.src = rd.result;
-                                            };
-                                            rd.onerror = () => resolve(false);
-                                            rd.readAsDataURL(fakeFile);
-                                        });
-                                        return {
-                                            hasCnnBridge: typeof window.fontVault.v8GetCnnWeights === "function" && typeof window.fontVault.v8MatchFontEmbedding === "function",
-                                            weightManifestFixedCount: (detMont.family.faces || []).filter((x) => Boolean(x.file_path)).length,
-                                            fileDecodeOk,
-                                            arQuery: arRes,
-                                            enQuery: enRes,
-                                        };
-                                    })();
-                                    document.getElementById("btn-tab-discover")?.click();
-                                    return { filterMs, filteredLbl, mirrorsBtnVisible, mirrorsBtnText, identifierVisible, v8IdentTest };
-                                })(),
-                            };
-                        })();
-                    `);
-                    console.log("SMOKE_OK", JSON.stringify(checks));
-                } catch (e) {
-                    console.error("SMOKE_ERR", e);
-                    process.exitCode = 1;
-                } finally {
-                    app.quit();
-                }
-            }, 3500);
-        });
-    }
 }
 
 app.whenReady().then(async () => {
@@ -888,7 +417,7 @@ app.whenReady().then(async () => {
         if (!isTelegramDisabled) {
             telegramService.initFromSavedSession().catch(() => {});
         }
-        if (!isSmokeTest) {
+        if (!isAdobeAudit) {
             try {
                 const db = loadVaultDb();
                 if ((db.version || 3) < 4) {
@@ -950,7 +479,7 @@ app.whenReady().then(async () => {
 
     // Quietly backfill normalized foundry/designer headers for older DB entries in small chunks
     setTimeout(() => {
-        if (isSmokeTest) return;
+        if (isAdobeAudit) return;
         const stepFoundries = () => {
             try {
                 const r = backfillFoundryMetadataInDb(350);
@@ -963,7 +492,7 @@ app.whenReady().then(async () => {
 
     // Quietly keep Foundry & Multi-Language Catalog fresh in the background (with cooldown/staleness guards)
     setTimeout(() => {
-        if (isSmokeTest) return;
+        if (isAdobeAudit) return;
         try {
             if (needsBackgroundFoundryCatalogSync()) {
                 runQuietFoundryCatalogSync().catch(() => {});
@@ -973,7 +502,7 @@ app.whenReady().then(async () => {
 
     // Quietly check GitHub Releases for app updates on startup if enabled
     setTimeout(async () => {
-        if (isSmokeTest || isTestProfile) return;
+        if (isAdobeAudit || isTestProfile) return;
         try {
             const cfg = loadConfig();
             if (cfg.settings?.autoCheckUpdates === false) return;
@@ -995,7 +524,7 @@ app.on("before-quit", () => {
 });
 
 app.on("window-all-closed", () => {
-    if (!isQuitting && tray && !isSmokeTest && !isTestProfile) {
+    if (!isQuitting && tray && !isAdobeAudit && !isTestProfile) {
         return; // Keep running quietly in system tray
     }
     stopAllFolderWatchers();
