@@ -639,7 +639,7 @@ function registerExtractedSnapshotFamily(canonFont, parsedFaces, bestParsed, ext
     const dlState = loadDownloadsState();
     const record = {
         canonicalId: canonFont.canonicalId,
-        family: bestParsed?.family || canonFont.family,
+        family: canonFont.family || bestParsed?.family,
         foundry: canonFont.foundry || bestParsed?.foundry || "",
         faces: parsedFaces,
         glyphSample: bestParsed?.glyphSample || null,
