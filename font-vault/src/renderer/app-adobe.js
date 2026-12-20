@@ -297,7 +297,9 @@
     }
 
     function normalizeSearchText(str) {
-        return String(str || "")
+        const s = String(str || "");
+        if (!/[^\x00-\x7f]/.test(s)) return s.toLowerCase().replace(/\s+/g, " ").trim();
+        return s
             .toLowerCase()
             .replace(/[\u064B-\u065F\u0670\u0640]/g, "")
             .replace(/[أإآ]/g, "ا")
@@ -2649,8 +2651,8 @@
         const arCounts = new Map();
         const tagCounts = new Map();
         for (const f of state.families) {
-            const rawFn = normalizeFoundryDisplay(f.foundry || "");
-            if (rawFn && isCleanFoundryName(rawFn)) {
+            const rawFn = f.isSnapshotCatalog ? (f.foundry || "") : normalizeFoundryDisplay(f.foundry || "");
+            if (rawFn) {
                 const key = rawFn.toLowerCase();
                 let entry = foundryMeta.get(key);
                 if (!entry) {
@@ -2666,6 +2668,7 @@
 
         // Searchable Foundries Combobox (trusted foundries first, then count desc, then A-Z)
         const cleanFoundries = [...foundryMeta.values()]
+            .filter((e) => isCleanFoundryName(e.display))
             .sort((a, b) => {
                 if (a.trusted !== b.trusted) return a.trusted ? -1 : 1;
                 if (b.count !== a.count) return b.count - a.count;
@@ -3363,6 +3366,7 @@
                     for (const f of full) state.v8ById.set(f.id, f);
                     state.families = mergeLocalAndCatalog(full);
                     state.catalogLoaded = true;
+                    await new Promise((r) => setTimeout(r, 0));
                     populateDynamicFacets();
                     if (state.route === "browse") renderBrowsePage();
                     if (state.route === "foundries") renderFoundriesPage();
