@@ -3119,8 +3119,8 @@
             }
             if (identStatus) identStatus.textContent = "Analyzing typography locally…";
             try {
-                const maxW = 900;
-                const scale = Math.min(1, maxW / Math.max(1, identImg.naturalWidth));
+                const maxDim = 900;
+                const scale = Math.min(1, maxDim / Math.max(1, identImg.naturalWidth, identImg.naturalHeight));
                 const cw = Math.max(16, Math.round(identImg.naturalWidth * scale));
                 const ch = Math.max(16, Math.round(identImg.naturalHeight * scale));
                 const cv = document.createElement("canvas");
@@ -3134,6 +3134,11 @@
 
                 const invert = Boolean($("af-ident-invert")?.checked);
                 const prep = window.TypographicMatcher.preprocessImageData(imgData.data, cw, ch, { invert });
+                if (!prep || prep.inkW < 2 || prep.inkH < 2) {
+                    if (identStatus) identStatus.textContent = "No text detected in this image — try a clearer sample or toggle Invert";
+                    if (identResults) identResults.innerHTML = "";
+                    return;
+                }
 
                 if (!cachedCnnWeights && window.fontVault?.v8GetCnnWeights) {
                     const wRes = await window.fontVault.v8GetCnnWeights().catch(() => null);
@@ -3161,7 +3166,7 @@
                     identResults.innerHTML = "";
                     const frag = document.createDocumentFragment();
                     for (const m of res.matches || []) {
-                        const fam = m.family;
+                        const fam = state.v8ById.get(m.id) || state.v8ById.get("v8_" + m.canonicalId) || m.family;
                         if (!fam) continue;
                         const card = buildFontCard(fam);
                         const badge = document.createElement("span");
@@ -3178,9 +3183,21 @@
         };
 
         const loadIdentFile = (file) => {
-            if (!file || !file.type?.startsWith("image/")) return;
+            if (!file || !file.type?.startsWith("image/")) {
+                toast("Please select an image file (PNG, JPG, or WebP)");
+                if (identStatus) identStatus.textContent = "Unsupported file — please choose a PNG, JPG, or WebP image";
+                dropZone?.classList.add("hidden");
+                $("af-ident-preview-wrap")?.classList.remove("hidden");
+                if (identResults) identResults.innerHTML = "";
+                return;
+            }
             const reader = new FileReader();
             reader.onload = () => {
+                identImg.onerror = () => {
+                    if (identStatus) identStatus.textContent = "Could not decode image — try a valid PNG, JPG, or WebP";
+                    if (identResults) identResults.innerHTML = "";
+                    toast("Invalid or unreadable image file");
+                };
                 identImg.onload = () => runVisualIdentify();
                 identImg.src = reader.result;
                 dropZone?.classList.add("hidden");
