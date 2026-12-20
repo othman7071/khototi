@@ -1130,7 +1130,7 @@
         const list = getFilteredFamilies();
         state.filtered = list;
         const countEl = $("af-results-count");
-        if (countEl) countEl.textContent = `${list.length.toLocaleString()} font families`;
+        if (countEl) countEl.textContent = `${list.length.toLocaleString()} ${list.length === 1 ? "font family" : "font families"}`;
         renderActiveChips();
 
         const totalPages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
@@ -1308,6 +1308,16 @@
         { cat: "Fresh Faces", blurb: "Distinctive modern silhouettes", bg: "linear-gradient(135deg,#701a75,#c026d3)", fg: "#ffffff" },
     ];
 
+    function clampAtWordBoundary(text, maxChars = 220) {
+        const clean = String(text || "").replace(/\s+/g, " ").trim();
+        if (clean.length <= maxChars) return { text: clean, truncated: false };
+        let cut = clean.slice(0, maxChars);
+        const lastSpace = cut.lastIndexOf(" ");
+        if (lastSpace > Math.floor(maxChars * 0.5)) cut = cut.slice(0, lastSpace);
+        cut = cut.replace(/[,;:\-–—(]+$/, "").trim();
+        return { text: cut + "…", truncated: true };
+    }
+
     function renderFoundriesPage() {
         const showcase = $("af-ff-showcase");
         const picker = $("af-ff-picker");
@@ -1389,7 +1399,7 @@
             left.appendChild(foot);
 
             const right = document.createElement("div");
-            right.innerHTML = `<h2 class="af-ff-name">${item.name}</h2><p class="af-ff-desc is-clamped" id="ff-bio-txt"></p>`;
+            right.innerHTML = `<h2 class="af-ff-name">${item.name}</h2><p class="af-ff-desc" id="ff-bio-txt"></p>`;
             const bioTxtEl = right.querySelector("#ff-bio-txt");
             if (bioTxtEl) bioTxtEl.classList.add("hidden");
             const actions = document.createElement("div");
@@ -1399,9 +1409,11 @@
             rm.className = "af-blue-link hidden";
             rm.textContent = "Read more";
             let isExpanded = false;
+            let fullBio = "";
+            let clampedBio = "";
             rm.onclick = () => {
                 isExpanded = !isExpanded;
-                bioTxtEl?.classList.toggle("is-clamped", !isExpanded);
+                if (bioTxtEl) bioTxtEl.textContent = isExpanded ? fullBio : clampedBio;
                 rm.textContent = isExpanded ? "Read less" : "Read more";
             };
             const vb = document.createElement("button");
@@ -1422,10 +1434,13 @@
                 if (state.spotlightIdx !== idx) return;
                 const desc = String(r?.profile?.description || "").trim();
                 if (r?.ok && desc && !r.profile?.isGeneric && bioTxtEl) {
-                    bioTxtEl.textContent = desc;
+                    fullBio = desc;
+                    const clamped = clampAtWordBoundary(desc, 220);
+                    clampedBio = clamped.text;
+                    bioTxtEl.textContent = clampedBio;
+                    bioTxtEl.dataset.fullBio = fullBio;
                     bioTxtEl.classList.remove("hidden");
-                    const isLong = desc.length > 240;
-                    rm.classList.toggle("hidden", !isLong);
+                    rm.classList.toggle("hidden", !clamped.truncated);
                 }
             }).catch(() => {});
 
