@@ -2846,9 +2846,16 @@
             }
         });
 
-        // Stage 1: Fast Discover Payload
+        // Stage 1: Fast Discover Payload (auto-sync from Cloudflare R2 if no local/cached snapshot exists)
+        let dRes = null;
         try {
-            const dRes = await window.fontVault.v8GetDiscoverPayload();
+            dRes = await window.fontVault.v8GetDiscoverPayload();
+            if (!dRes?.ok && window.fontVault.v8SyncSnapshots) {
+                const syncRes = await window.fontVault.v8SyncSnapshots();
+                if (syncRes?.ok) {
+                    dRes = await window.fontVault.v8GetDiscoverPayload();
+                }
+            }
             if (dRes?.ok) {
                 state.discover = dRes;
                 const featList = Array.isArray(dRes.featuredFonts) ? dRes.featuredFonts : Object.values(dRes.families || {});
@@ -2868,20 +2875,34 @@
         } catch {}
 
         // Stage 2: Full 70,023 Catalog Index
-        try {
-            const idxRes = await window.fontVault.v8GetCatalogIndex();
-            if (idxRes?.ok && idxRes.json) {
-                const rows = JSON.parse(idxRes.json);
-                state.catalogPrefixes = idxRes.prefixes;
-                const full = rows.map((r) => normalizeSlimRow(r, idxRes.prefixes));
-                for (const f of full) state.v8ById.set(f.id, f);
-                state.families = mergeLocalAndCatalog(full);
-                state.catalogLoaded = true;
-                populateDynamicFacets();
-                if (state.route === "browse") renderBrowsePage();
-                if (state.route === "foundries") renderFoundriesPage();
-            }
-        } catch {}
+        const loadFullCatalogIndex = async () => {
+            try {
+                const idxRes = await window.fontVault.v8GetCatalogIndex();
+                if (idxRes?.ok && idxRes.json) {
+                    const rows = JSON.parse(idxRes.json);
+                    state.catalogPrefixes = idxRes.prefixes;
+                    const full = rows.map((r) => normalizeSlimRow(r, idxRes.prefixes));
+                    for (const f of full) state.v8ById.set(f.id, f);
+                    state.families = mergeLocalAndCatalog(full);
+                    state.catalogLoaded = true;
+                    populateDynamicFacets();
+                    if (state.route === "browse") renderBrowsePage();
+                    if (state.route === "foundries") renderFoundriesPage();
+                }
+            } catch {}
+        };
+        await loadFullCatalogIndex();
+
+        // Background R2 delta-sync check so installed apps pick up new snapshots automatically
+        if (dRes?.ok && window.fontVault.v8SyncSnapshots) {
+            window.fontVault.v8SyncSnapshots().then(async (syncRes) => {
+                if (syncRes?.ok && syncRes?.updated) {
+                    const freshDiscover = await window.fontVault.v8GetDiscoverPayload();
+                    if (freshDiscover?.ok) state.discover = freshDiscover;
+                    await loadFullCatalogIndex();
+                }
+            }).catch(() => {});
+        }
     }
 
     boot();
