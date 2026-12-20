@@ -91,6 +91,8 @@ function readJsonOrGzip(filePath) {
 
 function getConfiguredSnapshotBaseUrl() {
     try {
+        const envUrl = String(process.env.FONT_VAULT_SNAPSHOT_URL || "").trim();
+        if (envUrl) return envUrl.replace(/\/+$/, "");
         const cfg = loadConfig();
         const u = String(cfg.snapshotBaseUrl || cfg.settings?.snapshotBaseUrl || "").trim();
         return u ? u.replace(/\/+$/, "") : "";
@@ -855,12 +857,26 @@ async function syncSnapshotsFromRemote() {
     let currentManifest = null;
     try { if (fs.existsSync(localManifestPath)) currentManifest = JSON.parse(fs.readFileSync(localManifestPath, "utf8")); } catch {}
 
+    const fileKeyMap = {
+        "catalog_master.json.gz": "catalogMaster",
+        "popularity_and_packs.json.gz": "popularityAndPacks",
+        "foundry_db.json.gz": "foundryDb",
+    };
+    const getManifestSha = (m, relName) => {
+        if (!m) return "";
+        const k = fileKeyMap[relName];
+        return String(m.checksums?.[relName] || (k && m.files?.[k]?.sha256) || "");
+    };
+
     const requiredFiles = ["catalog_master.json.gz", "popularity_and_packs.json.gz", "foundry_db.json.gz"];
     const downloaded = [];
     for (const relName of requiredFiles) {
-        const expectedSha = remoteManifest.checksums?.[relName];
+        const expectedSha = getManifestSha(remoteManifest, relName);
+        const currentSha = getManifestSha(currentManifest, relName);
         const destPath = path.join(cacheDir, relName);
-        if (currentManifest && currentManifest.snapshotId === remoteManifest.snapshotId && fs.existsSync(destPath)) {
+        const sameSnapshot = currentManifest && currentManifest.snapshotId === remoteManifest.snapshotId;
+        const sameFileSha = expectedSha && currentSha && expectedSha === currentSha;
+        if ((sameSnapshot || sameFileSha) && fs.existsSync(destPath)) {
             continue;
         }
         const dl = await fetchUrlBuffer(`${baseUrl}/${relName}`, 120000);
