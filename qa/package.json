@@ -1,0 +1,16 @@
+{
+  "name": "khototi-qa-harness",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Isolated Playwright-for-Electron QA harness for Khototi Fonts (never bundled into installer)",
+  "scripts": {
+    "test": "playwright test",
+    "test:q0": "playwright test tests/q0-isolation-scenarios.spec.js tests/q0-routes-smoke.spec.js",
+    "build-fixtures": "node fixtures/build-fixtures.js",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.52.0",
+    "playwright": "^1.52.0"
+  }
+}

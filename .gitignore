@@ -2,6 +2,13 @@
 node_modules/
 font-vault/node_modules/
 catalog-builder/node_modules/
+qa/node_modules/
+qa/test-results/
+qa/playwright-report/
+qa/.profiles/
+qa/screenshots/
+qa/fixtures/.cache/
+qa/fixtures/generated/
 catalog-builder/raw_cache/
 catalog-builder/incoming/
 catalog-builder/external_todo.html
