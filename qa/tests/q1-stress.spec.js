@@ -18,7 +18,9 @@ test.describe("Q1 — Interaction stress & resize suite", () => {
             await page.locator("#af-fam-fav-btn").dblclick();
             await page.locator("#af-fam-back").click();
             await expect(page.locator("#page-browse")).toBeVisible();
-            await page.locator("#btn-clear-filters").click().catch(() => {});
+            if (await page.locator("#btn-clear-filters").isVisible().catch(() => false)) {
+                await page.locator("#btn-clear-filters").click();
+            }
 
             await page.locator(".af-nav-link[data-route='packs']").click();
             await page.locator("#af-packs-grid > *").first().dblclick();
