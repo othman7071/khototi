@@ -8,6 +8,10 @@
     const state = {
         route: "browse",
         prevRoute: "browse",
+        prevView: { route: "browse", scrollTop: 0, pack: null, packIdx: 0, foundry: "" },
+        activePack: null,
+        activePackIdx: 0,
+        activeFoundry: "",
         families: [],
         v8ById: new Map(),
         localById: new Map(),
@@ -521,9 +525,24 @@
     }
 
     // ==================== ROUTING ====================
+    function getScrollContainerForRoute(route) {
+        if (route === "browse") return document.querySelector(".af-browse-main");
+        return $(`page-${route}`);
+    }
+
     function navigate(route, opts = {}) {
         const valid = ["home", "browse", "packs", "foundries", "recommendations", "about", "family", "pack", "foundry"];
         if (!valid.includes(route)) route = "browse";
+        if (route === "family" && state.route !== "family") {
+            const curScroller = getScrollContainerForRoute(state.route);
+            state.prevView = {
+                route: state.route,
+                scrollTop: curScroller ? curScroller.scrollTop : 0,
+                pack: state.activePack || null,
+                packIdx: state.activePackIdx || 0,
+                foundry: state.activeFoundry || "",
+            };
+        }
         if (route !== "family" && route !== "pack" && route !== "foundry") state.prevRoute = route;
         state.route = route;
 
@@ -535,14 +554,24 @@
             btn.classList.toggle("active", btn.dataset.route === navKey);
         });
 
-        if (route === "home") renderHomePage();
-        if (route === "browse") renderBrowsePage();
-        if (route === "packs") renderPacksPage();
-        if (route === "foundries") renderFoundriesPage();
-        if (route === "about") renderVaultPage();
+        const skipBrowseRerender =
+            route === "browse" && opts.fromBack && ($("af-browse-cards")?.children?.length || 0) > 0;
+        if (route === "home" && !opts.fromBack) renderHomePage();
+        if (route === "browse" && !skipBrowseRerender) renderBrowsePage();
+        if (route === "packs" && !opts.fromBack) renderPacksPage();
+        if (route === "foundries" && !opts.fromBack) renderFoundriesPage();
+        if (route === "about" && !opts.fromBack) renderVaultPage();
         if (route === "pack" && opts.pack) openPackPage(opts.pack, opts.idx || 0);
         if (route === "foundry" && opts.foundry) openFoundryPage(opts.foundry);
         if (route === "family" && opts.family) openFamilyPage(opts.family);
+
+        if (opts.restoreScroll != null) {
+            const targetScroll = Number(opts.restoreScroll) || 0;
+            requestAnimationFrame(() => {
+                const scroller = getScrollContainerForRoute(route);
+                if (scroller) scroller.scrollTop = targetScroll;
+            });
+        }
     }
 
     // ==================== CARD BUILDERS ====================
@@ -1423,6 +1452,8 @@
 
     // ==================== DEDICATED FONT PACK DETAIL PAGE ====================
     function openPackPage(pk, idx = 0) {
+        state.activePack = pk;
+        state.activePackIdx = idx;
         const th = PACK_THEMES[idx % PACK_THEMES.length];
         const hero = $("af-pack-hero");
         if (hero) {
@@ -1550,6 +1581,7 @@
     function openFoundryPage(foundryName) {
         const clean = String(foundryName || "").trim();
         if (!clean) return;
+        state.activeFoundry = clean;
         if ($("af-foundry-back")) $("af-foundry-back").onclick = () => navigate("foundries");
         if ($("af-foundry-title")) $("af-foundry-title").textContent = clean;
 
@@ -1667,27 +1699,46 @@
 
     // ==================== ROUTE 7: FULL-PAGE FAMILY VIEW ====================
     const OT_LABELS = {
-        calt: { name: "Contextual Alternates", before: "fB", after: "fB" },
-        dnom: { name: "Denominators", before: "0", after: "0" },
-        frac: { name: "Standard Fractions", before: "0/0", after: "%" },
-        numr: { name: "Numerators", before: "0", after: "0" },
-        sinf: { name: "Scientific Inferiors", before: "0", after: "0" },
-        ss01: { name: "Stylistic Set 1", before: "س", after: "سـ" },
-        ss02: { name: "Stylistic Set 2", before: "۴", after: "۴" },
-        subs: { name: "Subscript", before: "0", after: "0" },
-        sups: { name: "Superscript", before: "0", after: "0" },
-        liga: { name: "Standard Ligatures", before: "fi fl", after: "ﬁ ﬂ" },
-        dlig: { name: "Discretionary Ligatures", before: "ct st", after: "ct st" },
-        smcp: { name: "Small Caps", before: "Abcd", after: "ᴀʙᴄᴅ" },
-        c2sc: { name: "Caps to Small Caps", before: "ABCD", after: "ᴀʙᴄᴅ" },
-        onum: { name: "Oldstyle Figures", before: "01234", after: "01234" },
-        lnum: { name: "Lining Figures", before: "01234", after: "01234" },
-        tnum: { name: "Tabular Figures", before: "1188", after: "1188" },
-        rlig: { name: "Required Ligatures", before: "لا", after: "ﻻ" },
-        init: { name: "Initial Forms", before: "س", after: "سـ" },
-        medi: { name: "Medial Forms", before: "س", after: "ـسـ" },
-        fina: { name: "Final Forms", before: "س", after: "ـس" },
+        calt: { name: "Contextual Alternates", before: "1x2 ->", after: "1×2 →", arBefore: "بسم", arAfter: "بـسـم", beforeCss: "'calt' 0", afterCss: "'calt' 1" },
+        dnom: { name: "Denominators", before: "1/4", after: "₁/₄", beforeCss: "'dnom' 0", afterCss: "'dnom' 1" },
+        frac: { name: "Standard Fractions", before: "1/2", after: "½", beforeCss: "'frac' 0", afterCss: "'frac' 1" },
+        numr: { name: "Numerators", before: "3/4", after: "³⁄4", beforeCss: "'numr' 0", afterCss: "'numr' 1" },
+        sinf: { name: "Scientific Inferiors", before: "CO2", after: "CO₂", beforeCss: "'sinf' 0", afterCss: "'sinf' 1" },
+        ss01: { name: "Stylistic Set 1", before: "Ag 14", after: "Ag 14", arBefore: "س", arAfter: "سـ", beforeCss: "'ss01' 0", afterCss: "'ss01' 1" },
+        ss02: { name: "Stylistic Set 2", before: "a g 4", after: "a g 4", arBefore: "٤", arAfter: "۴", beforeCss: "'ss02' 0", afterCss: "'ss02' 1" },
+        subs: { name: "Subscript", before: "H2O", after: "H₂O", beforeCss: "'subs' 0", afterCss: "'subs' 1" },
+        sups: { name: "Superscript", before: "x2", after: "x²", beforeCss: "'sups' 0", afterCss: "'sups' 1" },
+        liga: { name: "Standard Ligatures", before: "fi fl", after: "ﬁ ﬂ", arBefore: "ل ا", arAfter: "لا", beforeCss: "'liga' 0", afterCss: "'liga' 1" },
+        dlig: { name: "Discretionary Ligatures", before: "c t  s t", after: "ct ﬆ", beforeCss: "'dlig' 0", afterCss: "'dlig' 1" },
+        smcp: { name: "Small Caps", before: "Abcd", after: "ᴀʙᴄᴅ", beforeCss: "'smcp' 0", afterCss: "'smcp' 1" },
+        c2sc: { name: "Caps to Small Caps", before: "ABCD", after: "ᴀʙᴄᴅ", beforeCss: "'c2sc' 0", afterCss: "'c2sc' 1" },
+        onum: { name: "Oldstyle Figures", before: "01234", after: "01234", beforeCss: "'lnum' 1, 'onum' 0", afterCss: "'onum' 1, 'lnum' 0", beforeVariant: "lining-nums", afterVariant: "oldstyle-nums" },
+        lnum: { name: "Lining Figures", before: "01234", after: "01234", beforeCss: "'onum' 1, 'lnum' 0", afterCss: "'lnum' 1, 'onum' 0", beforeVariant: "oldstyle-nums", afterVariant: "lining-nums" },
+        tnum: { name: "Tabular Figures", before: "1111", after: "1111", beforeCss: "'pnum' 1, 'tnum' 0", afterCss: "'tnum' 1, 'pnum' 0", beforeVariant: "proportional-nums", afterVariant: "tabular-nums" },
+        rlig: { name: "Required Ligatures", before: "ل ا", after: "ﻻ", beforeCss: "'rlig' 0", afterCss: "'rlig' 1" },
+        init: { name: "Initial Forms", before: "س", after: "سـ", beforeCss: "'init' 0", afterCss: "'init' 1" },
+        medi: { name: "Medial Forms", before: "س", after: "ـسـ", beforeCss: "'medi' 0", afterCss: "'medi' 1" },
+        fina: { name: "Final Forms", before: "س", after: "ـس", beforeCss: "'fina' 0", afterCss: "'fina' 1" },
     };
+
+    function isDuplicateDescription(a, b) {
+        const norm = (s) =>
+            String(s || "")
+                .toLowerCase()
+                .replace(/[^a-z0-9\u0600-\u06ff\s]+/g, " ")
+                .replace(/\s+/g, " ")
+                .trim();
+        const na = norm(a);
+        const nb = norm(b);
+        if (!na || !nb) return false;
+        if (na === nb || na.includes(nb) || nb.includes(na)) return true;
+        const wa = new Set(na.split(" ").filter((w) => w.length >= 3));
+        const wb = new Set(nb.split(" ").filter((w) => w.length >= 3));
+        if (wa.size === 0 || wb.size === 0) return false;
+        let overlap = 0;
+        for (const w of wa) if (wb.has(w)) overlap++;
+        return overlap / Math.min(wa.size, wb.size) >= 0.7;
+    }
 
     const GLYPH_CATEGORIES = [
         {
@@ -1729,6 +1780,36 @@
     function isCharSupportedInFont(fontAlias, ch) {
         if (!glyphSupportCtx || !fontAlias) return true;
         try {
+            const cp = ch.codePointAt(0) || 0;
+            const isArabic =
+                (cp >= 0x0600 && cp <= 0x06ff) ||
+                (cp >= 0x0750 && cp <= 0x077f) ||
+                (cp >= 0x08a0 && cp <= 0x08ff) ||
+                (cp >= 0xfb50 && cp <= 0xfdff) ||
+                (cp >= 0xfe70 && cp <= 0xfeff);
+
+            if (isArabic) {
+                const differsFrom = (fallback) => {
+                    glyphSupportCtx.clearRect(0, 0, 28, 28);
+                    glyphSupportCtx.font = `18px "${fontAlias}", "${fallback}"`;
+                    glyphSupportCtx.fillText(ch, 2, 20);
+                    const withAlias = glyphSupportCtx.getImageData(0, 0, 28, 28).data;
+
+                    glyphSupportCtx.clearRect(0, 0, 28, 28);
+                    glyphSupportCtx.font = `18px "${fallback}"`;
+                    glyphSupportCtx.fillText(ch, 2, 20);
+                    const bare = glyphSupportCtx.getImageData(0, 0, 28, 28).data;
+
+                    let ink = 0;
+                    for (let i = 3; i < withAlias.length; i += 4) {
+                        if (withAlias[i] > 10) ink++;
+                        if (Math.abs(withAlias[i] - bare[i]) > 8) return ink > 0 || true;
+                    }
+                    return false;
+                };
+                return differsFrom("Tahoma") || differsFrom("Times New Roman");
+            }
+
             glyphSupportCtx.clearRect(0, 0, 28, 28);
             glyphSupportCtx.font = `18px "${fontAlias}", monospace`;
             glyphSupportCtx.fillText(ch, 2, 20);
@@ -1799,6 +1880,7 @@
 
         const renderCellsForFaceIdx = async (idx) => {
             const myToken = ++renderToken;
+            const prevScroll = cellsHost.scrollTop || 0;
             const fc = menuFaces[idx] || menuFaces[0];
             const srcPath = fc?.file_path || fc?.previewUrl || getPrimaryPreviewUrl(fam);
             const fa = ensureFontFace(srcPath, `${fam.canonicalId || fam.id}_gm_${idx}`, Boolean(fam.isVariable || fc?.isVariable));
@@ -1881,6 +1963,7 @@
                             if (cat.collapsible) btn.style.fontFeatureSettings = '"liga" 1, "dlig" 1, "calt" 1, "ss01" 1';
                             btn.textContent = ch;
                         }
+                        btn.onmouseenter = () => updateInspector(it, fa, fc);
                         btn.onclick = () => {
                             cellsHost.querySelectorAll(".af-glyph-cell.active").forEach((x) => x.classList.remove("active"));
                             btn.classList.add("active");
@@ -1908,6 +1991,7 @@
             });
             cellsHost.innerHTML = "";
             cellsHost.appendChild(frag);
+            if (prevScroll > 0) cellsHost.scrollTop = prevScroll;
             updateInspector(selectedChar, fa, fc);
         };
 
@@ -2193,10 +2277,22 @@
                 return ia - ib;
             });
 
-        let activeFaces = sortByWeight(expandedFaces);
+        const dedupeFaces = (arr) => {
+            const seen = new Set();
+            const out = [];
+            for (const fc of arr) {
+                if (!fc) continue;
+                const key = `${String(fc.style || "Regular").trim().toLowerCase()}|${Number(fc.weightClass || 400)}`;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                out.push(fc);
+            }
+            return out;
+        };
+        let activeFaces = dedupeFaces(sortByWeight(expandedFaces));
         let lockedFaces = [];
         if (!isDownloadedFamily) {
-            activeFaces = sortByWeight(expandedFaces.filter((fc) => fc && fc.isPreviewReady !== false && Boolean(fc.file_path || fc.previewUrl)));
+            activeFaces = dedupeFaces(sortByWeight(expandedFaces.filter((fc) => fc && fc.isPreviewReady !== false && Boolean(fc.file_path || fc.previewUrl))));
             if (activeFaces.length === 0) {
                 const primaryFace =
                     expandedFaces.find((fc) => /^(regular|normal|roman)$/i.test(fc.style || "") && (fc.file_path || fc.previewUrl)) ||
@@ -2204,8 +2300,12 @@
                     expandedFaces[0];
                 activeFaces = primaryFace ? [primaryFace] : [];
             }
-            const activeSet = new Set(activeFaces);
-            lockedFaces = sortByWeight(expandedFaces.filter((fc) => !activeSet.has(fc)));
+            const activeKeys = new Set(activeFaces.map((fc) => `${String(fc.style || "Regular").trim().toLowerCase()}|${Number(fc.weightClass || 400)}`));
+            lockedFaces = dedupeFaces(
+                sortByWeight(
+                    expandedFaces.filter((fc) => !activeKeys.has(`${String(fc.style || "Regular").trim().toLowerCase()}|${Number(fc.weightClass || 400)}`))
+                )
+            );
         }
         const totalDisplayedRows = Math.max(1, activeFaces.length + lockedFaces.length);
         $("af-fam-styles-count").textContent = `· ${totalDisplayedRows} ${totalDisplayedRows === 1 ? "font" : "fonts"}`;
@@ -2256,13 +2356,18 @@
         window.fontVault?.getFontBio?.(fam.id).then((res) => {
             if (state.currentFamily?.id !== fam.id) return;
             const d = cleanBioText(res?.description || "");
-            if (res?.ok && d.length >= 60 && !/published in the Google Fonts open-source library/i.test(d)) {
+            if (
+                res?.ok &&
+                d.length >= 60 &&
+                !/published in the Google Fonts open-source library/i.test(d) &&
+                (bioEl.textContent === fallbackOverview || d.length > bioEl.textContent.length || res.source !== "Google Fonts")
+            ) {
                 bioEl.textContent = d;
                 bioSrc.textContent = res.source ? `Source: ${res.source}` : "";
             }
         }).catch(() => {});
 
-        // Foundry Description inside About (only shown when a real bio exists — never generic filler!)
+        // Foundry Description inside About (only shown when a real bio exists & not duplicating font bio!)
         const fAboutWrap = $("af-fam-foundry-about");
         const fAboutTitle = $("af-fam-foundry-about-title");
         const fAboutBio = $("af-fam-foundry-bio");
@@ -2272,7 +2377,12 @@
                 window.fontVault?.getFoundryProfile?.(fam.foundry).then((pRes) => {
                     if (state.currentFamily?.id !== fam.id) return;
                     const desc = cleanBioText(pRes?.profile?.description || "");
-                    if (pRes?.ok && desc && !pRes.profile?.isGeneric) {
+                    if (
+                        pRes?.ok &&
+                        desc &&
+                        !pRes.profile?.isGeneric &&
+                        !isDuplicateDescription(desc, bioEl.textContent)
+                    ) {
                         fAboutTitle.textContent = fam.foundry;
                         fAboutBio.textContent = desc;
                         fAboutWrap.classList.remove("hidden");
@@ -2292,25 +2402,55 @@
             langsEl.appendChild(p);
         });
 
-        // OpenType cards rendered using the ACTUAL font family (both Arabic & English features!)
+        // OpenType cards rendered using the ACTUAL font family (only real features; script-aware; collapsible > 6)
         const otGrid = $("af-fam-ot-grid");
         const otSec = $("sec-opentype");
         otGrid.innerHTML = "";
+        const oldMoreBtn = $("af-ot-show-more-btn");
+        if (oldMoreBtn) oldMoreBtn.remove();
         let feats = [...new Set((fam.features || []).map((x) => String(x).toLowerCase()))].filter((x) => OT_LABELS[x]);
         if (fam.supports_arabic) {
-            ["calt", "rlig", "ss01", "ss02", "init", "medi", "fina"].forEach((af) => {
+            ["init", "medi", "fina", "rlig"].forEach((af) => {
                 if (!feats.includes(af)) feats.push(af);
             });
         }
         if (otSec) otSec.classList.toggle("hidden", feats.length === 0);
-        feats.forEach((tag) => {
-            const info = OT_LABELS[tag];
-            const c = document.createElement("div");
-            c.className = "af-ot-card";
-            const fontCss = alias ? `font-family:'${alias}', sans-serif;` : "";
-            c.innerHTML = `<div class="af-ot-card-head"><span>${info.name}</span><span class="af-ot-tag">${tag}</span></div><div class="af-ot-preview" style="${fontCss}"><span style="font-feature-settings:'${tag}' 0">${info.before}</span><span style="opacity:.4;font-size:15px">→</span><span class="af-ot-after" style="font-feature-settings:'${tag}' 1">${info.after}</span></div>`;
-            otGrid.appendChild(c);
-        });
+        const OT_COLLAPSE_LIMIT = 6;
+        let otShowAll = false;
+        const renderOtCards = () => {
+            otGrid.innerHTML = "";
+            const shown = otShowAll ? feats : feats.slice(0, OT_COLLAPSE_LIMIT);
+            shown.forEach((tag) => {
+                const info = OT_LABELS[tag];
+                const beforeTxt = fam.supports_arabic && info.arBefore ? info.arBefore : info.before;
+                const afterTxt = fam.supports_arabic && info.arAfter ? info.arAfter : info.after;
+                const beforeFfs = info.beforeCss || `'${tag}' 0`;
+                const afterFfs = info.afterCss || `'${tag}' 1`;
+                const beforeVar = info.beforeVariant ? `;font-variant-numeric:${info.beforeVariant}` : "";
+                const afterVar = info.afterVariant ? `;font-variant-numeric:${info.afterVariant}` : "";
+                const c = document.createElement("div");
+                c.className = "af-ot-card";
+                c.dataset.otTag = tag;
+                const fontCss = alias ? `font-family:'${alias}', sans-serif;` : "";
+                c.innerHTML = `<div class="af-ot-card-head"><span>${info.name}</span><span class="af-ot-tag">${tag}</span></div><div class="af-ot-preview" style="${fontCss}"><span class="af-ot-before" style="font-feature-settings:${beforeFfs}${beforeVar}">${beforeTxt}</span><span style="opacity:.4;font-size:15px">→</span><span class="af-ot-after" style="font-feature-settings:${afterFfs}${afterVar}">${afterTxt}</span></div>`;
+                otGrid.appendChild(c);
+            });
+        };
+        renderOtCards();
+        if (feats.length > OT_COLLAPSE_LIMIT && otSec) {
+            const moreBtn = document.createElement("button");
+            moreBtn.id = "af-ot-show-more-btn";
+            moreBtn.type = "button";
+            moreBtn.className = "af-pill-outline";
+            moreBtn.style.marginTop = "14px";
+            moreBtn.textContent = `Show more (${feats.length - OT_COLLAPSE_LIMIT} more)`;
+            moreBtn.onclick = () => {
+                otShowAll = !otShowAll;
+                moreBtn.textContent = otShowAll ? "Show less" : `Show more (${feats.length - OT_COLLAPSE_LIMIT} more)`;
+                renderOtCards();
+            };
+            otSec.appendChild(moreBtn);
+        }
 
         // Recommendations (Similar fonts)
         const recsRow = $("af-fam-recs-row");
@@ -2512,7 +2652,16 @@
         $("hero-go-recs")?.addEventListener("click", () => navigate("recommendations"));
         $("hero-go-browse")?.addEventListener("click", () => navigate("browse"));
         $("af-top-cam-btn")?.addEventListener("click", () => navigate("recommendations"));
-        $("af-fam-back")?.addEventListener("click", () => navigate(state.prevRoute || "browse"));
+        $("af-fam-back")?.addEventListener("click", () => {
+            const pv = state.prevView || { route: state.prevRoute || "browse", scrollTop: 0 };
+            navigate(pv.route || "browse", {
+                fromBack: true,
+                restoreScroll: pv.scrollTop,
+                pack: pv.pack,
+                idx: pv.packIdx,
+                foundry: pv.foundry,
+            });
+        });
 
         // Account / Menu dropdown
         const accBtn = $("af-account-btn");
