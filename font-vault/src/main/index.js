@@ -1541,6 +1541,8 @@ ipcMain.handle("vault:get-font-bio", async (_ev, familyId) => {
                 behanceUrl: cf.behanceUrl || "",
                 fontDescription: cf.fontDescription || "",
                 fontDescriptionSource: cf.foundrySource || "",
+                scripts: Array.isArray(cf.scripts) ? cf.scripts : [],
+                supports_arabic: Array.isArray(cf.scripts) && cf.scripts.some((s) => /arab/i.test(s)),
                 mirrors: Array.isArray(cf.mirrors) ? cf.mirrors : [],
             };
         }

@@ -186,6 +186,8 @@ function stripHtmlPreserveParagraphs(html) {
         .replace(/<nav[\s\S]*?<\/nav>/gi, " ")
         .replace(/<footer[\s\S]*?<\/footer>/gi, " ")
         .replace(/<header[\s\S]*?<\/header>/gi, " ")
+        // Normalize raw source line wraps inside HTML before converting block tags to paragraph breaks
+        .replace(/[\r\n]+/g, " ")
         .replace(/<br\s*\/?>/gi, "\n")
         .replace(/<\/(?:p|div|li|h[1-6])>/gi, "\n\n")
         .replace(/<[^>]+>/g, " ")
@@ -209,21 +211,38 @@ function stripHtmlPreserveParagraphs(html) {
         })
         .replace(/-->|<!--/g, " ")
         .replace(/[ \t]+/g, " ")
+        .replace(/“\s+/g, "“")
+        .replace(/\s+”/g, "”")
+        // Strip stray FontsInUse inline footnote info markers ("” i ", ". i ")
+        .replace(/([.”"'])\s+i\s+(?=[A-Z])/g, "$1 ")
+        .replace(/\s+([,.;:!?])/g, "$1")
         .replace(/[ \t]*\n[ \t]*/g, "\n")
         .replace(/\n{2,}/g, "\n\n")
         .trim();
 }
 
-const CACHE_VERSION = 7;
+const CACHE_VERSION = 8;
+
+function saveCachedFontBio(cache, key, record) {
+    cache.fonts[key] = {
+        ...record,
+        v: CACHE_VERSION,
+        fetchedAt: new Date().toISOString(),
+    };
+    saveFoundryCache(cache);
+    return cache.fonts[key];
+}
 
 function isBadScrapedBio(text, targetName = "", { requireNameMatch = false } = {}) {
     const t = String(text || "").trim();
     if (!t || t.length < 40) return true;
     // Reject truncated meta/search snippets ending in "..." or "…"
     if (/(?:\.\.\.|…)$/.test(t)) return true;
+    // Reject unfinished sentences lacking terminal punctuation
+    if (!/[.!?"”'’)\u061f]$/.test(t)) return true;
     // Reject known site-wide boilerplate, footers, manifestos, truncated search snippets, and broken HTML comments
     if (
-        /fonts in use is a collaborative project|uploading tool makes it simple|back in february 2009|our courses and membership|may well cost you a million dollars|published in the google fonts open-source library|just google|typewolf is an independent|350,000 unique visitors|sustainable side project|receive a commission|if you sign up for|contributed by|…\s*read more|\.\.\.\s*read more|cookies?|privacy\s+policy|terms\s+of\s+use|newsletter|subscribe|all\s+rights\s+reserved|skip\s+to\s+content|shopping\s+bag|add\s+to\s+cart|-->|<!--|&#x[0-9a-f]+;/i.test(
+        /fonts in use is a collaborative project|uploading tool makes it simple|back in february 2009|our courses and membership|may well cost you a million dollars|published in the google fonts open-source library|just google|typewolf is an independent|350,000 unique visitors|sustainable side project|receive a commission|if you sign up for|contributed by|fonts here are handpicked|handpicked from sites like|behance,\s*dribbble|consider supporting|flawless typography|check out my|free download|click here|best free fonts|download\b[^.]{0,40}\bfor free|…\s*read more|\.\.\.\s*read more|cookies?|privacy\s+policy|terms\s+of\s+use|newsletter|subscribe|all\s+rights\s+reserved|skip\s+to\s+content|shopping\s+bag|add\s+to\s+cart|-->|<!--|&#x[0-9a-f]+;/i.test(
             t
         )
     ) {
@@ -866,39 +885,62 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
         cached &&
         Number(cached.v || 0) >= CACHE_VERSION &&
         !hasGithubUrl &&
-        cached.source !== "Google Fonts Official" &&
         !isBadScrapedBio(cached.description, familyName, { requireNameMatch: true }) &&
         String(cached.description || "").length >= 120
     ) {
         return { ok: true, ...cached };
     }
 
+    const isArabicFont = Boolean(
+        fam.supports_arabic ||
+            (Array.isArray(fam.scripts) && fam.scripts.some((s) => /arab/i.test(s))) ||
+            fam.script === "AR" ||
+            fam.script === "AR/EN"
+    );
+    const hasGoogleMirror =
+        Array.isArray(fam.mirrors) &&
+        fam.mirrors.some((m) => /google/i.test(`${m?.source || ""} ${m?.url || ""} ${m?.pageUrl || ""}`));
+    const isAmbiguousArabicHit = (txt) => {
+        if (!isArabicFont) return false;
+        const low = String(txt || "").toLowerCase();
+        const looksLikeOldMac = /macintosh|mac in 1984|bitmap font|dogcow|susan kare/.test(low);
+        if (!looksLikeOldMac) return false;
+        const designerHint = String(fam.designer || "").toLowerCase().trim();
+        const foundryHint = String(fam.foundry || "").toLowerCase().trim();
+        return !low.includes("arabic") && !(designerHint && low.includes(designerHint)) && !(foundryHint && low.includes(foundryHint));
+    };
+
     // 1. Direct official FontsInUse typeface URL if attached to the font
     if (fam.fontsInUseUrl && /fontsinuse\.com\/typefaces\/\d+\//i.test(fam.fontsInUseUrl)) {
         const directFiu = await fetchOfficialPageFullBio(fam.fontsInUseUrl, "FontsInUse", familyName);
-        if (directFiu && directFiu.description.length >= 100) {
-            cache.fonts[key] = { ...directFiu, fetchedAt: new Date().toISOString() };
-            saveFoundryCache(cache);
-            return { ok: true, ...cache.fonts[key] };
+        if (directFiu && directFiu.description.length >= 100 && !isAmbiguousArabicHit(directFiu.description)) {
+            return { ok: true, ...saveCachedFontBio(cache, key, directFiu) };
+        }
+    }
+
+    // 1B. For Arabic or Google Fonts families, prefer Google Fonts Official DESCRIPTION before ambiguous scrapers (prevents e.g. Cairo -> 1984 Mac dogcow)
+    if (isArabicFont || hasGoogleMirror) {
+        const gfEarly = await fetchGoogleFontsOfficialDescription(familyName);
+        if (gfEarly) {
+            return { ok: true, ...saveCachedFontBio(cache, key, gfEarly) };
         }
     }
 
     // 2. MyFonts full collection description
     if (!skipSlowMyFonts) {
         const mf = await fetchMyFontsFontBio(familyName, fam.foundry || "", cache);
-        if (mf && !isBadScrapedBio(mf.description, familyName, { requireNameMatch: true })) {
-            cache.fonts[key] = { ...mf, fetchedAt: new Date().toISOString() };
-            saveFoundryCache(cache);
-            return { ok: true, ...cache.fonts[key] };
+        if (mf && !isBadScrapedBio(mf.description, familyName, { requireNameMatch: true }) && !isAmbiguousArabicHit(mf.description)) {
+            return { ok: true, ...saveCachedFontBio(cache, key, mf) };
         }
     }
 
     // 3. FontsInUse typeface page full prose
     const fiu = await fetchFontsInUseBio(familyName, "typeface");
-    if (fiu && !isBadScrapedBio(fiu.description, familyName, { requireNameMatch: true })) {
-        cache.fonts[key] = { description: fiu.description, source: "FontsInUse", url: fiu.url, fetchedAt: new Date().toISOString() };
-        saveFoundryCache(cache);
-        return { ok: true, ...cache.fonts[key] };
+    if (fiu && !isBadScrapedBio(fiu.description, familyName, { requireNameMatch: true }) && !isAmbiguousArabicHit(fiu.description)) {
+        return {
+            ok: true,
+            ...saveCachedFontBio(cache, key, { description: fiu.description, source: "FontsInUse", url: fiu.url }),
+        };
     }
 
     // 4. Wikipedia Full Extract API (check "(typeface)", "typeface", and "font" in order)
@@ -906,34 +948,29 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
         (await fetchWikipediaFullBio(`${familyName} (typeface)`)) ||
         (await fetchWikipediaFullBio(`${familyName} typeface`)) ||
         (await fetchWikipediaFullBio(`${familyName} font`));
-    if (wiki && !isBadScrapedBio(wiki.description, familyName, { requireNameMatch: true })) {
-        cache.fonts[key] = { description: wiki.description, source: "Wikipedia", url: wiki.url, fetchedAt: new Date().toISOString() };
-        saveFoundryCache(cache);
-        return { ok: true, ...cache.fonts[key] };
+    if (wiki && !isBadScrapedBio(wiki.description, familyName, { requireNameMatch: true }) && !isAmbiguousArabicHit(wiki.description)) {
+        return {
+            ok: true,
+            ...saveCachedFontBio(cache, key, { description: wiki.description, source: "Wikipedia", url: wiki.url }),
+        };
     }
 
     // 5. Typewolf editorial review
     const tw = await fetchTypewolfBio(familyName);
-    if (tw) {
-        cache.fonts[key] = { ...tw, fetchedAt: new Date().toISOString() };
-        saveFoundryCache(cache);
-        return { ok: true, ...cache.fonts[key] };
+    if (tw && !isAmbiguousArabicHit(tw.description)) {
+        return { ok: true, ...saveCachedFontBio(cache, key, tw) };
     }
 
     // 6. Font Squirrel editorial bio
     const fsq = await fetchFontSquirrelBio(familyName);
-    if (fsq) {
-        cache.fonts[key] = { ...fsq, fetchedAt: new Date().toISOString() };
-        saveFoundryCache(cache);
-        return { ok: true, ...cache.fonts[key] };
+    if (fsq && !isAmbiguousArabicHit(fsq.description)) {
+        return { ok: true, ...saveCachedFontBio(cache, key, fsq) };
     }
 
     // 7. Google Fonts Official DESCRIPTION.en_us.html (with GitHub links stripped)
     const gfOfficial = await fetchGoogleFontsOfficialDescription(familyName);
     if (gfOfficial) {
-        cache.fonts[key] = { ...gfOfficial, fetchedAt: new Date().toISOString() };
-        saveFoundryCache(cache);
-        return { ok: true, ...cache.fonts[key] };
+        return { ok: true, ...saveCachedFontBio(cache, key, gfOfficial) };
     }
 
     // 8. Mirror editorial pages attached to the font (e.g. fondfont.com)
@@ -942,10 +979,8 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
             const mUrl = m?.pageUrl || m?.url;
             if (!mUrl || /vk\.com|vk\.ru|\.zip|\.rar|\.7z/i.test(mUrl)) continue;
             const mRes = await fetchOfficialPageFullBio(mUrl, m?.sourceLabel || m?.source || "Catalog Source", familyName);
-            if (mRes && !isBadScrapedBio(mRes.description, familyName, { requireNameMatch: true })) {
-                cache.fonts[key] = { ...mRes, fetchedAt: new Date().toISOString() };
-                saveFoundryCache(cache);
-                return { ok: true, ...cache.fonts[key] };
+            if (mRes && !isBadScrapedBio(mRes.description, familyName, { requireNameMatch: true }) && !isAmbiguousArabicHit(mRes.description)) {
+                return { ok: true, ...saveCachedFontBio(cache, key, mRes) };
             }
         }
     }
@@ -959,10 +994,8 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
         !/fontsinuse\.com|instagram\.com|facebook\.com|vk\.com|vk\.ru|twitter\.com|x\.com/i.test(fam.foundryUrl)
     ) {
         const official = await fetchOfficialPageFullBio(fam.foundryUrl, "Official Foundry", familyName);
-        if (official && official.description.length >= 80) {
-            cache.fonts[key] = { ...official, fetchedAt: new Date().toISOString() };
-            saveFoundryCache(cache);
-            return { ok: true, ...cache.fonts[key] };
+        if (official && official.description.length >= 80 && !isAmbiguousArabicHit(official.description)) {
+            return { ok: true, ...saveCachedFontBio(cache, key, official) };
         }
     }
 
@@ -980,8 +1013,9 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
                 const txt = stripHtmlPreserveParagraphs(m[1]).replace(/^\d{1,2}\s+\w+\s+\d{4}\s*·\s*/i, "");
                 if (
                     txt.length >= 55 &&
-                    txt.toLowerCase().includes(familyName.toLowerCase()) &&
-                    !/youtube|upload original content|share it all with friends|sign in|log in|cookies/i.test(txt) &&
+                    !isBadScrapedBio(txt, familyName, { requireNameMatch: true }) &&
+                    !isAmbiguousArabicHit(txt) &&
+                    !/youtube|upload original content|share it all with friends/i.test(txt) &&
                     /\b(font|typeface|typography|design|weight|style|family|serif|sans|arabic|script)\b/i.test(txt)
                 ) {
                     snips.push(txt);
@@ -990,9 +1024,7 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
             }
             if (snips.length > 0) {
                 const desc = snips.join("\n\n").slice(0, 4000);
-                cache.fonts[key] = { description: desc, source: "Web Reference", fetchedAt: new Date().toISOString() };
-                saveFoundryCache(cache);
-                return { ok: true, ...cache.fonts[key] };
+                return { ok: true, ...saveCachedFontBio(cache, key, { description: desc, source: "Web Reference" }) };
             }
         }
     } catch {}
@@ -1020,6 +1052,8 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
 
 module.exports = {
     TRUSTED_WEB_SOURCES,
+    CACHE_VERSION,
+    isBadScrapedBio,
     getFoundryProfile,
     getFoundryLogoFast,
     getFontEditorialBio,
