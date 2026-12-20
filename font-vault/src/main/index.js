@@ -5,12 +5,36 @@ const { app, BrowserWindow, ipcMain, dialog, shell, session, Tray, Menu, nativeI
 const paths = require("./paths");
 
 const isTestProfile = paths.IS_TEST_PROFILE;
+const isCrawlMode = isTestProfile && process.env.FONT_VAULT_CRAWL_MODE === "1";
 const isTelegramDisabled = process.env.FONT_VAULT_DISABLE_TELEGRAM === "1";
 
 if (isTestProfile) {
     const electronUserData = path.join(paths.TEST_PROFILE_DIR, "electron");
     paths.ensureDir(electronUserData);
     app.setPath("userData", electronUserData);
+}
+
+if (isCrawlMode) {
+    global.__qaCrawlEvents = {
+        externalUrls: [],
+        shellOpens: [],
+        dialogs: [],
+        stubbedIpcs: [],
+    };
+    dialog.showOpenDialog = async (_win, opts) => {
+        global.__qaCrawlEvents.dialogs.push({ type: "open", title: opts?.title || "", at: Date.now() });
+        return { canceled: true, filePaths: [] };
+    };
+    dialog.showSaveDialog = async (_win, opts) => {
+        global.__qaCrawlEvents.dialogs.push({ type: "save", title: opts?.title || "", at: Date.now() });
+        return { canceled: true, filePath: "" };
+    };
+}
+
+function stubInCrawl(channel) {
+    if (!isCrawlMode) return null;
+    global.__qaCrawlEvents.stubbedIpcs.push({ channel, at: Date.now() });
+    return { ok: false, stubbedInCrawl: true, error: "Stubbed in crawl mode" };
 }
 const {
     loadConfig,
@@ -1161,6 +1185,8 @@ ipcMain.handle("vault:add-watched-folder", async (_ev, opts = {}) => {
 });
 
 ipcMain.handle("vault:remove-watched-folder", async (_ev, folderPath) => {
+    const stub = stubInCrawl("vault:remove-watched-folder");
+    if (stub) return stub;
     const res = unlinkWatchedFolder(folderPath);
     restartFolderWatchers();
     return res;
@@ -1188,6 +1214,8 @@ ipcMain.handle("vault:refresh-watched-folders", async () => {
 });
 
 ipcMain.handle("vault:delete-family", async (_ev, familyId) => {
+    const stub = stubInCrawl("vault:delete-family");
+    if (stub) return stub;
     const db = loadVaultDb();
     const fam = db.families.find((f) => f.id === familyId);
     if (fam) {
@@ -1261,6 +1289,8 @@ ipcMain.handle("vault:cancel-web-fetch", async () => {
 });
 
 ipcMain.handle("vault:relocate-system-copies", async () => {
+    const stub = stubInCrawl("vault:relocate-system-copies");
+    if (stub) return stub;
     return relocateSystemFontCopiesFromVault();
 });
 
@@ -1297,6 +1327,8 @@ ipcMain.handle("vault:create-collection", async (_ev, name) => {
 });
 
 ipcMain.handle("vault:delete-collection", async (_ev, collectionId) => {
+    const stub = stubInCrawl("vault:delete-collection");
+    if (stub) return stub;
     return deleteCollection(collectionId);
 });
 
@@ -1333,6 +1365,8 @@ ipcMain.handle("vault:relocate-watched-folder", async (_ev, oldPath) => {
 });
 
 ipcMain.handle("vault:merge-families", async (_ev, { targetFamilyId, sourceFamilyIds }) => {
+    const stub = stubInCrawl("vault:merge-families");
+    if (stub) return stub;
     return mergeFamiliesInVault(targetFamilyId, sourceFamilyIds);
 });
 
@@ -1377,6 +1411,10 @@ ipcMain.handle("vault:remove-thumbnail", async (_ev, { familyId, thumbPath }) =>
 });
 
 ipcMain.handle("vault:open-data-folder", async () => {
+    if (isCrawlMode) {
+        global.__qaCrawlEvents.shellOpens.push({ channel: "vault:open-data-folder", path: paths.VAULT_DATA_DIR, at: Date.now() });
+        return { ok: true, stubbedInCrawl: true };
+    }
     shell.openPath(paths.VAULT_DATA_DIR);
     return { ok: true };
 });
@@ -1409,6 +1447,8 @@ ipcMain.handle("vault:pick-custom-root", async () => {
 });
 
 ipcMain.handle("vault:change-root-folder", async (_ev, opts) => {
+    const stub = stubInCrawl("vault:change-root-folder");
+    if (stub) return stub;
     return changeRootDirectory(opts || {});
 });
 
@@ -1531,6 +1571,8 @@ ipcMain.handle("v8:sync-snapshots", async () => {
 });
 
 ipcMain.handle("v8:download-mirror", async (_ev, { familyId, mirrorIndex = null, activateAfter = true }) => {
+    const stub = stubInCrawl("v8:download-mirror");
+    if (stub) return stub;
     return await downloadMirrorForFont(familyId, mirrorIndex, activateAfter !== false);
 });
 
@@ -1776,11 +1818,19 @@ ipcMain.handle("tg:open-api-portal", async (_ev, proxyCfg) => {
 });
 
 ipcMain.handle("app:open-external", async (_ev, url) => {
+    if (isCrawlMode) {
+        global.__qaCrawlEvents.externalUrls.push({ url: String(url || ""), at: Date.now() });
+        return { ok: true, stubbedInCrawl: true };
+    }
     if (url && /^https?:\/\//i.test(url)) await shell.openExternal(url);
     return { ok: true };
 });
 
 ipcMain.handle("app:reveal-path", async (_ev, targetPath) => {
+    if (isCrawlMode) {
+        global.__qaCrawlEvents.shellOpens.push({ channel: "app:reveal-path", path: String(targetPath || ""), at: Date.now() });
+        return { ok: true, stubbedInCrawl: true };
+    }
     if (targetPath && fs.existsSync(targetPath)) {
         shell.showItemInFolder(targetPath);
     }
@@ -1794,6 +1844,8 @@ ipcMain.handle("app:check-updates", async () => {
 });
 
 ipcMain.handle("app:install-update", async (_ev, opts) => {
+    const stub = stubInCrawl("app:install-update");
+    if (stub) return stub;
     return await downloadAndInstallUpdate(opts || {}, (prog) => {
         emitToRenderer("update-download-progress", prog);
     });
