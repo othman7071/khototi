@@ -39,9 +39,11 @@ jobs:
           node -c font-vault/src/main/vaultStore.js
           node -c font-vault/src/main/foundryService.js
           node -c font-vault/src/main/foundryCatalog.js
-          node -c font-vault/src/main/expExternalSources.js
-          node -c font-vault/src/main/promoBlocklist.js
-          node -c font-vault/src/renderer/app.js
+          node -c font-vault/src/main/snapshotSync.js
+          node -c font-vault/src/main/posterEnricher.js
+          node -c font-vault/src/main/adobeBridge.js
+          node -c font-vault/src/main/watchedFoldersService.js
+          node -c font-vault/src/renderer/app-adobe.js
           node -c cep/js/main.js
 
   build-release:
