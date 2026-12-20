@@ -85,11 +85,15 @@ function saveDownloadsState(mapObj) {
 
 function readJsonOrGzip(filePath) {
     if (!filePath || !fs.existsSync(filePath)) return null;
-    const raw = fs.readFileSync(filePath);
-    if (filePath.endsWith(".gz")) {
-        return JSON.parse(zlib.gunzipSync(raw).toString("utf8"));
+    try {
+        const raw = fs.readFileSync(filePath);
+        if (filePath.endsWith(".gz")) {
+            return JSON.parse(zlib.gunzipSync(raw).toString("utf8"));
+        }
+        return JSON.parse(raw.toString("utf8"));
+    } catch {
+        return null;
     }
-    return JSON.parse(raw.toString("utf8"));
 }
 
 const DEFAULT_R2_SNAPSHOT_URL = "https://pub-8e6672a32a1c4bd0a685fdab126b8148.r2.dev/snapshots/v8";
@@ -141,7 +145,7 @@ function invalidateSnapshotCache() {
     memoryCache = null;
 }
 
-function loadSnapshotData(forceReload = false) {
+function loadSnapshotData(forceReload = false, _didRecoverCorruptCache = false) {
     if (memoryCache && !forceReload) return memoryCache;
 
     const dirs = getSnapshotDirs();
@@ -154,6 +158,19 @@ function loadSnapshotData(forceReload = false) {
     const baseUrl = getConfiguredSnapshotBaseUrl();
 
     const catalogRaw = readJsonOrGzip(path.join(sourceDir, "catalog_master.json.gz"));
+    if (!catalogRaw || !Array.isArray(catalogRaw.fonts)) {
+        if (mode === "cache" && !_didRecoverCorruptCache) {
+            try {
+                const corruptCatalog = path.join(dirs.cacheDir, "catalog_master.json.gz");
+                const corruptManifest = path.join(dirs.cacheDir, "manifest.json");
+                if (fs.existsSync(corruptCatalog)) fs.unlinkSync(corruptCatalog);
+                if (fs.existsSync(corruptManifest)) fs.unlinkSync(corruptManifest);
+            } catch {}
+            memoryCache = null;
+            return loadSnapshotData(true, true);
+        }
+        return null;
+    }
     const popRaw = readJsonOrGzip(path.join(sourceDir, "popularity_and_packs.json.gz"));
     const foundryRaw = readJsonOrGzip(path.join(sourceDir, "foundry_db.json.gz"));
 
