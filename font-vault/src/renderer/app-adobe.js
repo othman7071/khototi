@@ -1326,7 +1326,10 @@
         if ($("af-pack-back")) $("af-pack-back").onclick = () => navigate("packs");
         if ($("af-pack-hero-title")) $("af-pack-hero-title").textContent = pk.title || pk.name || "Font Pack";
         if ($("af-pack-title")) $("af-pack-title").textContent = pk.title || pk.name || "Font Pack";
-        if ($("af-pack-curator")) $("af-pack-curator").textContent = `Curated by ${pk.curator || "Khototi Fonts"}`;
+        if ($("af-pack-curator")) {
+            $("af-pack-curator").textContent = pk.curator ? `Curated by ${pk.curator}` : "";
+            $("af-pack-curator").classList.toggle("hidden", !pk.curator);
+        }
         if ($("af-pack-desc")) {
             $("af-pack-desc").textContent =
                 pk.description ||
@@ -1336,6 +1339,7 @@
 
         const idSet = new Set((pk.fontIds || []).map(String));
         const packFonts = state.families.filter((f) => idSet.has(f.canonicalId) || idSet.has(f.slug) || idSet.has(f.id));
+        const isArabicPack = /arabic|calligraphy|naskh|kufi|ruqaa/i.test(`${pk.id || ""} ${pk.title || ""}`);
 
         const tilesHost = $("af-pack-tiles");
         if (tilesHost) {
@@ -1349,7 +1353,7 @@
                 const glyph = document.createElement("div");
                 glyph.className = "af-pack-ag-glyph";
                 if (alias) glyph.style.fontFamily = `"${alias}", sans-serif`;
-                glyph.textContent = f.supports_arabic && f.script === "AR" ? "أب" : "Ag";
+                glyph.textContent = (f.supports_arabic && (f.script === "AR" || isArabicPack)) ? "أب" : "Ag";
                 const nm = document.createElement("div");
                 nm.className = "af-pack-ag-name";
                 nm.textContent = f.family;

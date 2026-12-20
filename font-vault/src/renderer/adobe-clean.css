@@ -1433,7 +1433,8 @@ button, input, select {
 /* ==================== ROUTE 3: FONT PACKS (EXACT step_169.png) ==================== */
 .af-packs-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 360px));
+    justify-content: center;
     gap: 24px;
     max-width: 1160px;
     margin: 0 auto;
@@ -2655,11 +2656,15 @@ button, input, select {
     color: var(--ink-muted);
     margin-bottom: 14px;
 }
-.af-pack-desc {
+.af-pack-intro .af-pack-desc {
     font-size: 14px;
     line-height: 1.65;
     color: var(--ink-2);
-    text-align: left;
+    text-align: center;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    margin-bottom: 0;
 }
 .af-pack-body,
 .af-foundry-wrap {
