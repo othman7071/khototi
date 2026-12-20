@@ -21,12 +21,18 @@ const FILE_ONLY_MIRROR_SOURCES = new Set([
 function computeCompositePopularity(canonicalFonts = [], signals = {}) {
     const googleSignals = signals.googleSignals instanceof Map ? signals.googleSignals : new Map();
     const fontshareSignals = signals.fontshareSignals instanceof Map ? signals.fontshareSignals : new Map();
+    const fontsInUseSignals = signals.fontsInUseSignals instanceof Map ? signals.fontsInUseSignals : new Map();
+    const myfontsSignals = signals.myfontsSignals instanceof Map ? signals.myfontsSignals : new Map();
+    const arabicBoost = signals.arabicBoost !== false;
 
     for (const f of canonicalFonts) {
+        const slugKey = slugifyFamilyKey(f.family);
         const gf = googleSignals.get(f.slug) || googleSignals.get(f.canonicalId);
-        const fsSig = fontshareSignals.get(f.slug) || fontshareSignals.get(f.canonicalId);
+        const fsSig = fontshareSignals.get(f.slug) || fontshareSignals.get(f.canonicalId) || fontshareSignals.get(slugKey);
+        const fiuSig = fontsInUseSignals.get(f.slug) || fontsInUseSignals.get(f.canonicalId) || fontsInUseSignals.get(slugKey);
+        const mfSig = myfontsSignals.get(f.slug) || myfontsSignals.get(f.canonicalId) || myfontsSignals.get(slugKey);
 
-        // 1. Open web usage & trending signal (0..55) — Google Fonts + Fontshare only
+        // 1. Live web & editorial usage + trending signal (0..55)
         let webUsageScore = 0;
         let trendingBoost = 0;
         if (gf) {
@@ -37,12 +43,27 @@ function computeCompositePopularity(canonicalFonts = [], signals = {}) {
         }
         if (fsSig) {
             const fsScore =
-                (fsSig.isTop ? 38 : 0) +
+                (fsSig.isTop ? 38 : 18) +
                 (fsSig.isHot ? 14 : 0) +
                 Math.min(18, Math.log10(Math.max(10, fsSig.views || 10)) * 3.5);
             webUsageScore = Math.max(webUsageScore, Math.min(55, fsScore));
             if (fsSig.isHot || fsSig.isNew) {
-                trendingBoost = Math.max(trendingBoost, fsSig.isHot ? 44 : 30);
+                trendingBoost = Math.max(trendingBoost, fsSig.isHot ? 46 : 34);
+            }
+        }
+        const fiuUses = Number(fiuSig?.usesCount || f.fontsInUseCount || 0);
+        if (fiuSig?.isHomeFeatured || fiuUses > 0) {
+            const fiuScore = (fiuSig?.isHomeFeatured ? 32 : 16) + Math.min(23, Math.log10(Math.max(1, fiuUses) + 1) * 14);
+            webUsageScore = Math.max(webUsageScore, Math.min(55, fiuScore));
+            if (fiuSig?.isHomeFeatured) {
+                trendingBoost = Math.max(trendingBoost, 40);
+            }
+        }
+        if (mfSig) {
+            const mfScore = (mfSig.isBestseller ? 44 : 0) + (mfSig.isHotNew ? 34 : 0);
+            webUsageScore = Math.max(webUsageScore, Math.min(55, mfScore));
+            if (mfSig.isHotNew) {
+                trendingBoost = Math.max(trendingBoost, 48);
             }
         }
 
@@ -54,22 +75,39 @@ function computeCompositePopularity(canonicalFonts = [], signals = {}) {
             : 0;
 
         // 3. Family completeness & capabilities (0..18)
+        const hasExternalSignal = Boolean(gf || fsSig || fiuSig || mfSig || fiuUses > 0 || popularityEligibleMirrors.length > 0);
+        const isArabic = (f.scripts || []).includes("Arabic");
         const completenessScore =
-            popularityEligibleMirrors.length > 0 || gf || fsSig
+            hasExternalSignal || (arabicBoost && isArabic && (f.stylesCount || 1) >= 2)
                 ? Math.min(10, Math.log2(Math.max(1, f.stylesCount || 1)) * 2.5) +
                   (f.isVariable ? 5 : 0) +
                   (f.previewWoff2 ? 3 : 0)
                 : 0;
 
         // 4. Verified foundry metadata (0..7)
-        const metaScore = (gf || fsSig || popularityEligibleMirrors.length > 0) && f.foundry ? 7 : 0;
+        const metaScore = (hasExternalSignal || (arabicBoost && isArabic && f.verifiedFoundry)) && f.foundry ? 7 : 0;
 
-        const rawScore = Math.round(Math.min(100, webUsageScore + mirrorScore + completenessScore + metaScore));
+        // 5. Arabic momentum boost (0..22) for rich, verified, or multi-weight Arabic families
+        let arabicMomentum = 0;
+        if (arabicBoost && isArabic) {
+            if (f.verifiedFoundry || Number(f.foundryTier || 0) >= 3) arabicMomentum += 10;
+            if ((f.stylesCount || 1) >= 4) arabicMomentum += 6;
+            else if ((f.stylesCount || 1) >= 2) arabicMomentum += 3;
+            if (f.isVariable) arabicMomentum += 4;
+            if (f.previewWoff2) arabicMomentum += 2;
+            if (arabicMomentum >= 12) {
+                trendingBoost = Math.max(trendingBoost, 26 + Math.min(20, arabicMomentum));
+            }
+        }
+
+        const rawScore = Math.round(Math.min(100, webUsageScore + mirrorScore + completenessScore + metaScore + arabicMomentum));
 
         const badges = [];
-        if (rawScore >= 75) badges.push("Popular");
-        if (trendingBoost >= 32) badges.push("Trending");
+        if (rawScore >= 70) badges.push("Popular");
+        if (trendingBoost >= 30) badges.push("Trending");
         if (f.isVariable && rawScore > 0) badges.push("Variable");
+        if (fiuSig?.isHomeFeatured || fiuUses >= 5) badges.push("Editorial");
+        if (isArabic && rawScore >= 55) badges.push("Arabic Pick");
 
         f.popularity = {
             score: rawScore,
@@ -112,7 +150,13 @@ function buildPopularityAndPacks({ canonicalFonts, signals, builderDir }) {
     }
 
     // Build horizontal shelf ID lists for the Discover page
-    const pickIds = (arr, limit = 30) => arr.slice(0, limit).map((f) => f.canonicalId);
+    const isShelfCandidate = (f) => {
+        const name = String(f?.family || "").trim();
+        if (!name || name.length < 2) return false;
+        if (/^(updated|download|free|font|fonts|pack|bundle|collection|untitled)$/i.test(name)) return false;
+        return true;
+    };
+    const pickIds = (arr, limit = 30) => arr.filter(isShelfCandidate).slice(0, limit).map((f) => f.canonicalId);
 
     const shelves = {
         popularOverall: pickIds(sortedOverall, 36),
@@ -190,7 +234,7 @@ function buildPopularityAndPacks({ canonicalFonts, signals, builderDir }) {
             name: "Top 25 Trending Arabic",
             tag: "Smart Pack",
             script: "arabic",
-            description: "Automatically ranked Arabic typefaces with the highest recent momentum across Google Fonts & catalogs.",
+            description: "Automatically ranked Arabic typefaces with the highest momentum across editorial catalogs, foundries, and multi-weight families.",
             previewSample: "أبرز الخطوط العربية الرائجة",
             fontIds: shelves.trendingArabic.slice(0, 25),
         },
@@ -226,6 +270,12 @@ function buildPopularityAndPacks({ canonicalFonts, signals, builderDir }) {
     return {
         version: 1,
         generatedAt: new Date().toISOString(),
+        sources: {
+            fontshare: signals?.fontshareSignals instanceof Map ? signals.fontshareSignals.size : 0,
+            fontsInUse: signals?.fontsInUseSignals instanceof Map ? signals.fontsInUseSignals.size : 0,
+            myfonts: signals?.myfontsSignals instanceof Map ? signals.myfontsSignals.size : 0,
+            arabicBoost: signals?.arabicBoost !== false,
+        },
         shelves,
         packs: resolvedPacks,
     };
