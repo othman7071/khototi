@@ -28,6 +28,9 @@ function toFileUrl(absPath) {
 }
 
 function getLocalDevSnapshotsDir() {
+    if (process.env.FONT_VAULT_DISABLE_LOCAL_SNAPSHOTS === "1") {
+        return null;
+    }
     const candidates = [
         path.resolve(__dirname, "../../../vault_snapshots"),
         process.resourcesPath ? path.join(process.resourcesPath, "vault_snapshots") : "",

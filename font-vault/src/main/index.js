@@ -1,7 +1,17 @@
 const path = require("path");
 const fs = require("fs");
+const os = require("os");
 const { app, BrowserWindow, ipcMain, dialog, shell, session, Tray, Menu, nativeImage } = require("electron");
 const paths = require("./paths");
+
+const isTestProfile = paths.IS_TEST_PROFILE;
+const isTelegramDisabled = process.env.FONT_VAULT_DISABLE_TELEGRAM === "1";
+
+if (isTestProfile) {
+    const electronUserData = path.join(paths.TEST_PROFILE_DIR, "electron");
+    paths.ensureDir(electronUserData);
+    app.setPath("userData", electronUserData);
+}
 const {
     loadConfig,
     saveConfig,
@@ -99,7 +109,7 @@ let isQuitting = false;
 const isSmokeTest = process.env.FONT_VAULT_SMOKE_TEST === "1" || process.env.FONT_VAULT_ADOBE_AUDIT === "1";
 const launchInBackgroundFlag = process.argv.includes("--background") || process.argv.includes("--tray");
 
-if (!isSmokeTest) {
+if (!isSmokeTest && !isTestProfile) {
     const gotLock = app.requestSingleInstanceLock();
     if (!gotLock) {
         app.quit();
@@ -146,7 +156,7 @@ function showAndFocusMainWindow() {
 }
 
 function createTray() {
-    if (tray || isSmokeTest) return;
+    if (tray || isSmokeTest || isTestProfile) return;
     try {
         const iconPath = getAppIconPath();
         const icon = iconPath ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
@@ -188,6 +198,7 @@ function createWindow(forceShow = null) {
     const cfg = loadConfig();
     const shouldHideInitially =
         !isSmokeTest &&
+        !isTestProfile &&
         forceShow !== true &&
         (launchInBackgroundFlag || Boolean(cfg.settings?.startMinimized));
     const iconPath = getAppIconPath();
@@ -226,7 +237,7 @@ function createWindow(forceShow = null) {
         ipcMain.once("app:first-paint-ready", onPaintReady);
         mainWindow.once("ready-to-show", () => {
             domReady = true;
-            if (firstPaintSignaled || isSmokeTest) {
+            if (firstPaintSignaled || isSmokeTest || isTestProfile) {
                 revealWindow();
             } else {
                 setTimeout(revealWindow, 2200);
@@ -238,7 +249,7 @@ function createWindow(forceShow = null) {
     }
 
     mainWindow.on("close", (ev) => {
-        if (isQuitting || isSmokeTest) return;
+        if (isQuitting || isSmokeTest || isTestProfile) return;
         const latestCfg = loadConfig();
         if (latestCfg.settings?.minimizeToTray !== false && tray) {
             ev.preventDefault();
@@ -265,7 +276,7 @@ function createWindow(forceShow = null) {
                 try {
                     const fsMod = require("fs");
                     const pathMod = require("path");
-                    const outDir = "C:\\Users\\othman\\.gemini\\antigravity\\brain\\eca4f74b-d5f8-4662-bb30-6c925b091b6c\\scratch";
+                    const outDir = process.env.FONT_VAULT_AUDIT_OUT || pathMod.join(os.tmpdir(), "khototi-audit");
                     fsMod.mkdirSync(outDir, { recursive: true });
                     const snap = async (name) => {
                         const img = await mainWindow.webContents.capturePage();
@@ -850,7 +861,9 @@ app.whenReady().then(async () => {
 
     // Auto-connect saved Telegram session & scan installed Arabic system fonts if not scanned yet
     setTimeout(() => {
-        telegramService.initFromSavedSession().catch(() => {});
+        if (!isTelegramDisabled) {
+            telegramService.initFromSavedSession().catch(() => {});
+        }
         if (!isSmokeTest) {
             try {
                 const db = loadVaultDb();
@@ -936,7 +949,7 @@ app.whenReady().then(async () => {
 
     // Quietly check GitHub Releases for app updates on startup if enabled
     setTimeout(async () => {
-        if (isSmokeTest) return;
+        if (isSmokeTest || isTestProfile) return;
         try {
             const cfg = loadConfig();
             if (cfg.settings?.autoCheckUpdates === false) return;
@@ -958,7 +971,7 @@ app.on("before-quit", () => {
 });
 
 app.on("window-all-closed", () => {
-    if (!isQuitting && tray && !isSmokeTest) {
+    if (!isQuitting && tray && !isSmokeTest && !isTestProfile) {
         return; // Keep running quietly in system tray
     }
     stopAllFolderWatchers();
@@ -1583,9 +1596,13 @@ ipcMain.handle("adobe:grant-common-access", async () => {
 });
 
 // Telegram IPC
-ipcMain.handle("tg:get-status", async () => telegramService.getStatus());
+const tgDisabledError = () => ({ ok: false, disabled: true, error: "Telegram disabled (FONT_VAULT_DISABLE_TELEGRAM=1)" });
+ipcMain.handle("tg:get-status", async () =>
+    isTelegramDisabled ? { connected: false, authorized: false, disabled: true, channels: [] } : telegramService.getStatus()
+);
 
 ipcMain.handle("tg:start-login", async (_ev, creds) => {
+    if (isTelegramDisabled) return tgDisabledError();
     // Run startLogin asynchronously so auth-step events drive the UI modal
     telegramService.startLogin(creds).catch((err) => {
         emitToRenderer("auth-step", { step: "error", message: err.message || String(err) });
@@ -1593,17 +1610,18 @@ ipcMain.handle("tg:start-login", async (_ev, creds) => {
     return { ok: true };
 });
 
-ipcMain.handle("tg:submit-code", async (_ev, code) => telegramService.submitLoginCode(code));
-ipcMain.handle("tg:submit-password", async (_ev, password) => telegramService.submitLoginPassword(password));
-ipcMain.handle("tg:logout", async () => await telegramService.logout());
-ipcMain.handle("tg:list-channels", async () => await telegramService.listJoinedChannels());
-ipcMain.handle("tg:connect-channel", async (_ev, channelInput) => await telegramService.connectChannel(channelInput));
-ipcMain.handle("tg:remove-channel", async (_ev, channelId) => telegramService.removeChannel(channelId));
-ipcMain.handle("tg:sync-history", async (_ev, opts) => await telegramService.syncHistory(opts || {}));
-ipcMain.handle("tg:cancel-sync", async () => telegramService.cancelSync());
+ipcMain.handle("tg:submit-code", async (_ev, code) => (isTelegramDisabled ? tgDisabledError() : telegramService.submitLoginCode(code)));
+ipcMain.handle("tg:submit-password", async (_ev, password) => (isTelegramDisabled ? tgDisabledError() : telegramService.submitLoginPassword(password)));
+ipcMain.handle("tg:logout", async () => (isTelegramDisabled ? tgDisabledError() : await telegramService.logout()));
+ipcMain.handle("tg:list-channels", async () => (isTelegramDisabled ? { ok: true, channels: [], disabled: true } : await telegramService.listJoinedChannels()));
+ipcMain.handle("tg:connect-channel", async (_ev, channelInput) => (isTelegramDisabled ? tgDisabledError() : await telegramService.connectChannel(channelInput)));
+ipcMain.handle("tg:remove-channel", async (_ev, channelId) => (isTelegramDisabled ? tgDisabledError() : telegramService.removeChannel(channelId)));
+ipcMain.handle("tg:sync-history", async (_ev, opts) => (isTelegramDisabled ? tgDisabledError() : await telegramService.syncHistory(opts || {})));
+ipcMain.handle("tg:cancel-sync", async () => (isTelegramDisabled ? tgDisabledError() : telegramService.cancelSync()));
 ipcMain.handle("tg:parse-proxy-link", async (_ev, raw) => parseProxyLink(raw));
-ipcMain.handle("tg:save-proxy", async (_ev, proxyCfg) => await telegramService.saveProxySettings(proxyCfg));
+ipcMain.handle("tg:save-proxy", async (_ev, proxyCfg) => (isTelegramDisabled ? tgDisabledError() : await telegramService.saveProxySettings(proxyCfg)));
 ipcMain.handle("tg:fetch-solispirit", async () => {
+    if (isTelegramDisabled) return tgDisabledError();
     const alive = await fetchSoliSpiritProxies();
     const fastest = alive[0];
     await telegramService.saveProxySettings(fastest);
@@ -1629,6 +1647,7 @@ function renderPortalFallbackHtml(title, message, canRetryDirect) {
 }
 
 ipcMain.handle("tg:open-api-portal", async (_ev, proxyCfg) => {
+    if (isTelegramDisabled) return tgDisabledError();
     if (portalWindow && !portalWindow.isDestroyed()) {
         portalWindow.focus();
         return { ok: true };

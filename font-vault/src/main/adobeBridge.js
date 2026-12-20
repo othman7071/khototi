@@ -6,6 +6,8 @@ const {
     MASTER_FAVORITES_FILE,
     ADOBE_COMMON_FONTS_DIR,
     USER_WIN_FONTS_DIR,
+    TEST_PROFILE_DIR,
+    IS_TEST_PROFILE,
     ensureDir,
 } = require("./paths");
 
@@ -37,6 +39,14 @@ function isAdobeCommonFontsWritable() {
 }
 
 async function grantAdobeCommonFontsAccess() {
+    if (IS_TEST_PROFILE) {
+        ensureDir(ADOBE_COMMON_FONTS_DIR);
+        return {
+            ok: isAdobeCommonFontsWritable(),
+            message: "Test profile sandbox access granted",
+            sandboxed: true,
+        };
+    }
     const username = process.env.USERNAME || "Users";
     const psCmd = `
         $dir = "${ADOBE_COMMON_FONTS_DIR}";
@@ -55,6 +65,15 @@ async function grantAdobeCommonFontsAccess() {
 async function registerWindowsFontsLive(actions) {
     // actions: [{ op: 'add'|'remove', filePath, regName }]
     if (!actions || actions.length === 0) return { ok: true };
+    if (IS_TEST_PROFILE) {
+        try {
+            const logDir = path.join(TEST_PROFILE_DIR, "fake-system-fonts");
+            ensureDir(logDir);
+            const entry = JSON.stringify({ at: new Date().toISOString(), actions }) + "\n";
+            fs.appendFileSync(path.join(logDir, "win_font_reg_log.jsonl"), entry, "utf8");
+        } catch {}
+        return { ok: true, sandboxed: true, actionsCount: actions.length };
+    }
 
     const lines = [
         'Add-Type -TypeDefinition @"',

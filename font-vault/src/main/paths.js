@@ -2,12 +2,22 @@ const os = require("os");
 const path = require("path");
 const fs = require("fs");
 
-const APPDATA = process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
-const LOCALAPPDATA = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+const TEST_PROFILE_DIR = process.env.FONT_VAULT_TEST_PROFILE
+    ? path.resolve(process.env.FONT_VAULT_TEST_PROFILE)
+    : "";
+const IS_TEST_PROFILE = Boolean(TEST_PROFILE_DIR);
+
+const APPDATA = IS_TEST_PROFILE
+    ? path.join(TEST_PROFILE_DIR, "AppData", "Roaming")
+    : process.env.APPDATA || path.join(os.homedir(), "AppData", "Roaming");
+const LOCALAPPDATA = IS_TEST_PROFILE
+    ? path.join(TEST_PROFILE_DIR, "AppData", "Local")
+    : process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
 
 const DEFAULT_VAULT_DATA_DIR = path.join(APPDATA, "AdobeFontVault");
-const PORTABLE_VAULT_DATA_DIR =
-    process.resourcesPath && !process.defaultApp
+const PORTABLE_VAULT_DATA_DIR = IS_TEST_PROFILE
+    ? path.join(TEST_PROFILE_DIR, "portable_vault_data")
+    : process.resourcesPath && !process.defaultApp
         ? path.join(path.dirname(process.execPath), "vault_data")
         : path.resolve(__dirname, "../../../vault_data");
 const LAUNCHER_INFO_FILE = path.join(DEFAULT_VAULT_DATA_DIR, "vault_launcher.json");
@@ -16,10 +26,18 @@ const ROOT_POINTER_FILE = path.join(DEFAULT_VAULT_DATA_DIR, "root_pointer.json")
 const ADOBE_SYNC_DIR = path.join(APPDATA, "AdobeFontSync");
 const MASTER_FAVORITES_FILE = path.join(ADOBE_SYNC_DIR, "master_favorites.json");
 const PLUGIN_LAUNCHER_FILE = path.join(ADOBE_SYNC_DIR, "vault_launcher.json");
-const ADOBE_COMMON_FONTS_DIR = "C:\\Program Files\\Common Files\\Adobe\\Fonts";
-const USER_WIN_FONTS_DIR = path.join(LOCALAPPDATA, "Microsoft", "Windows", "Fonts");
-const SYSTEM_WIN_FONTS_DIR = "C:\\Windows\\Fonts";
-const ADOBE_CORESYNC_DIR = path.join(APPDATA, "Adobe", "CoreSync", "plugins", "livetype");
+const ADOBE_COMMON_FONTS_DIR = IS_TEST_PROFILE
+    ? path.join(TEST_PROFILE_DIR, "fake-system-fonts", "AdobeCommonFonts")
+    : "C:\\Program Files\\Common Files\\Adobe\\Fonts";
+const USER_WIN_FONTS_DIR = IS_TEST_PROFILE
+    ? path.join(TEST_PROFILE_DIR, "fake-system-fonts", "WindowsUserFonts")
+    : path.join(LOCALAPPDATA, "Microsoft", "Windows", "Fonts");
+const SYSTEM_WIN_FONTS_DIR = IS_TEST_PROFILE
+    ? path.join(TEST_PROFILE_DIR, "fake-system-fonts", "WindowsSystemFonts")
+    : "C:\\Windows\\Fonts";
+const ADOBE_CORESYNC_DIR = IS_TEST_PROFILE
+    ? path.join(TEST_PROFILE_DIR, "fake-system-fonts", "AdobeCoreSync")
+    : path.join(APPDATA, "Adobe", "CoreSync", "plugins", "livetype");
 
 function ensureDir(dirPath) {
     if (!fs.existsSync(dirPath)) {
@@ -80,6 +98,8 @@ function ensureVaultDirectories() {
 }
 
 const exported = {
+    TEST_PROFILE_DIR,
+    IS_TEST_PROFILE,
     APPDATA,
     LOCALAPPDATA,
     DEFAULT_VAULT_DATA_DIR,
