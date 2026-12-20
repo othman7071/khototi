@@ -10,7 +10,6 @@
     "fetch:psdly": "node src/fetchers/fetch_psdly.js",
     "fetch:dafontfile": "node src/fetchers/fetch_dafontfile.js",
     "fetch:vk": "node src/fetchers/fetch_vk_topic.js",
-    "refresh:editorial": "node src/refresh_editorial.js",
     "download:archives": "node src/download_archives.js",
     "upload:r2": "node src/upload_to_r2.js"
   },
