@@ -128,6 +128,7 @@
         const safeKey = String(key || "font").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
         const alias = `AFFont_${safeKey}`;
         const url = toFileUrl(urlOrPath);
+        if (previewFileSizeCache.get(urlOrPath) === -2 || previewFileSizeCache.get(url) === -2) return "";
         if (state.registeredFonts.get(alias) === url) return alias;
         const isUpdate = state.registeredFonts.has(alias);
         state.registeredFonts.set(alias, url);
@@ -174,6 +175,7 @@
     function isPreviewUrlBlockedForCard(urlOrPath) {
         if (!urlOrPath) return false;
         const size = previewFileSizeCache.get(urlOrPath);
+        if (size === -2) return true; // unplayable WOFF2 header/table (K-08)
         if (typeof size !== "number" || size < 0) return false;
         return size < PREVIEW_MIN_BYTES || size > PREVIEW_MAX_BYTES;
     }

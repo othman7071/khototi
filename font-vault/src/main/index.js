@@ -1137,6 +1137,87 @@ ipcMain.handle("v8:get-foundries-directory", async (_ev, limit = 400) => {
     return getFoundriesDirectory(limit);
 });
 
+const WOFF2_KNOWN_TAGS = [
+    "cmap", "head", "hhea", "hmtx", "maxp", "name", "OS/2", "post", "cvt ", "fpgm",
+    "glyf", "loca", "prep", "CFF ", "VORG", "EBDT", "EBLC", "gasp", "hdmx", "kern",
+    "LTSH", "PCLT", "VDMX", "vhea", "vmtx", "BASE", "GDEF", "GPOS", "GSUB", "EBSC",
+    "JSTF", "MATH", "CBDT", "CBLC", "COLR", "CPAL", "SVG ", "sbix", "acnt", "avar",
+    "bdat", "bloc", "bsln", "cvar", "fdsc", "feat", "fmtx", "fvar", "gvar", "hsty",
+    "just", "lcar", "mort", "morx", "opbd", "prop", "trak", "Zapf", "Silf", "Glat",
+    "Gloc", "Feat", "Sill",
+];
+
+function readWoff2U128(buf, off, limit) {
+    let acc = 0;
+    for (let i = 0; i < 5; i++) {
+        if (off >= limit) return null;
+        const b = buf[off++];
+        if (i === 0 && b === 0x80) return null;
+        if (acc & 0xfe000000) return null;
+        acc = (acc << 7) | (b & 0x7f);
+        if ((b & 0x80) === 0) return { val: acc >>> 0, off };
+    }
+    return null;
+}
+
+function isPlayableWoff2Header(localPath, fileSize) {
+    if (fileSize < 48) return false;
+    let fd = -1;
+    try {
+        fd = fs.openSync(localPath, "r");
+        const len = Math.min(fileSize, 1024);
+        const buf = Buffer.allocUnsafe(len);
+        const read = fs.readSync(fd, buf, 0, len, 0);
+        if (read < 48 || buf.toString("ascii", 0, 4) !== "wOF2") return false;
+        const numTables = buf.readUInt16BE(12);
+        if (numTables === 0 || numTables > 256) return false;
+        let off = 48;
+        let hasCmap = false, hasGlyf = false, hasCff = false;
+        let glyfOrigLen = -1, glyfXformLen = -1;
+        for (let i = 0; i < numTables; i++) {
+            if (off >= read) return false;
+            const flags = buf[off++];
+            const tagIdx = flags & 0x3f;
+            const xformVer = (flags >> 6) & 0x03;
+            let tag = "";
+            if (tagIdx === 63) {
+                if (off + 4 > read) return false;
+                tag = buf.toString("ascii", off, off + 4);
+                off += 4;
+            } else {
+                tag = WOFF2_KNOWN_TAGS[tagIdx] || "";
+            }
+            const orig = readWoff2U128(buf, off, read);
+            if (!orig) return false;
+            off = orig.off;
+            let xformLen = -1;
+            const hasXform = (tag === "glyf" || tag === "loca") ? (xformVer !== 3) : (xformVer !== 0);
+            if (hasXform) {
+                const xf = readWoff2U128(buf, off, read);
+                if (!xf) return false;
+                off = xf.off;
+                xformLen = xf.val;
+            }
+            if (tag === "cmap") hasCmap = true;
+            else if (tag === "CFF " || tag === "CFF2") hasCff = true;
+            else if (tag === "glyf") {
+                hasGlyf = true;
+                glyfOrigLen = orig.val;
+                glyfXformLen = xformLen;
+            }
+        }
+        if (!hasCmap) return false;
+        if (hasGlyf && !hasCff && (glyfOrigLen <= 1 || glyfXformLen === 0)) return false;
+        return true;
+    } catch {
+        return false;
+    } finally {
+        if (fd >= 0) {
+            try { fs.closeSync(fd); } catch {}
+        }
+    }
+}
+
 ipcMain.handle("v8:stat-preview-files", async (_ev, urls) => {
     const { fileURLToPath } = require("url");
     const sizes = {};
@@ -1151,7 +1232,12 @@ ipcMain.handle("v8:stat-preview-files", async (_ev, urls) => {
                 sizes[raw] = -1;
                 continue;
             }
-            sizes[raw] = fs.statSync(localPath).size;
+            const sz = fs.statSync(localPath).size;
+            if (/\.woff2$/i.test(localPath) && !isPlayableWoff2Header(localPath, sz)) {
+                sizes[raw] = -2;
+            } else {
+                sizes[raw] = sz;
+            }
         } catch {
             sizes[raw] = -1;
         }
