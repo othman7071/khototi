@@ -3361,9 +3361,19 @@
                 if (idxRes?.ok && idxRes.json) {
                     const rows = JSON.parse(idxRes.json);
                     state.catalogPrefixes = idxRes.prefixes;
-                    const full = rows.map((r) => normalizeSlimRow(r, idxRes.prefixes));
+                    const full = new Array(rows.length);
+                    const CHUNK = 10000;
+                    for (let i = 0; i < rows.length; i += CHUNK) {
+                        if (i > 0) await new Promise((r) => setTimeout(r, 0));
+                        const end = Math.min(i + CHUNK, rows.length);
+                        for (let j = i; j < end; j++) {
+                            const f = normalizeSlimRow(rows[j], idxRes.prefixes);
+                            full[j] = f;
+                            state.v8ById.set(f.id, f);
+                        }
+                    }
+                    await new Promise((r) => setTimeout(r, 0));
                     baseCatalogRows = full;
-                    for (const f of full) state.v8ById.set(f.id, f);
                     state.families = mergeLocalAndCatalog(full);
                     state.catalogLoaded = true;
                     await new Promise((r) => setTimeout(r, 0));
