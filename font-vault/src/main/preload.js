@@ -28,6 +28,7 @@ if (isTestProfile) {
 }
 
 contextBridge.exposeInMainWorld("fontVault", {
+    isPerfMode: process.env.FONT_VAULT_PERF === "1",
     getPathForFile: (file) => {
         try {
             if (webUtils && typeof webUtils.getPathForFile === "function") {

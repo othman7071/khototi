@@ -4,6 +4,9 @@
     const $ = (id) => document.getElementById(id);
     const PAGE_SIZE = 48;
     const FAV_KEY = "af_favorites_v1";
+    const PERF_ENABLED = Boolean(window.fontVault?.isPerfMode);
+    function perfMark(name) { if (PERF_ENABLED) try { performance.mark(name); } catch {} }
+    function perfMeasure(name, start, end) { if (PERF_ENABLED) try { performance.measure(name, start, end); } catch {} }
 
     const state = {
         route: "browse",
@@ -594,6 +597,7 @@
     }
 
     function navigate(route, opts = {}) {
+        perfMark("route:switch:start");
         const valid = ["home", "browse", "packs", "foundries", "recommendations", "about", "family", "pack", "foundry"];
         if (!valid.includes(route)) route = "browse";
         if (route === "family" && state.route !== "family") {
@@ -627,6 +631,8 @@
         if (route === "pack" && opts.pack) openPackPage(opts.pack, opts.idx || 0);
         if (route === "foundry" && opts.foundry) openFoundryPage(opts.foundry);
         if (route === "family" && opts.family) openFamilyPage(opts.family);
+        perfMark("route:switch:end");
+        perfMeasure(`route:switch:${route}`, "route:switch:start", "route:switch:end");
 
         if (opts.restoreScroll != null) {
             const targetScroll = Number(opts.restoreScroll) || 0;
@@ -2002,6 +2008,7 @@
         };
 
         const renderCellsForFaceIdx = async (idx) => {
+            perfMark("glyphmap:render:start");
             const myToken = ++renderToken;
             const prevScroll = cellsHost.scrollTop || 0;
             const fc = menuFaces[idx] || menuFaces[0];
@@ -2116,6 +2123,8 @@
             cellsHost.appendChild(frag);
             if (prevScroll > 0) cellsHost.scrollTop = prevScroll;
             updateInspector(selectedChar, fa, fc);
+            perfMark("glyphmap:render:end");
+            perfMeasure("glyphmap:render", "glyphmap:render:start", "glyphmap:render:end");
         };
 
         weightSel.onchange = () => renderCellsForFaceIdx(Number(weightSel.value) || 0);
@@ -2147,6 +2156,7 @@
     }
 
     function openFamilyPage(fam) {
+        perfMark("family:open:start");
         state.currentFamily = fam;
         if (fam.isSnapshotCatalog && !fam._detailsLoaded && window.fontVault?.v8GetFontDetails) {
             const cid = fam.canonicalId || String(fam.id).replace(/^v8_/, "");
@@ -2603,6 +2613,8 @@
 
         // Scroll page to top
         $("page-family").scrollTo({ top: 0 });
+        perfMark("family:open:end");
+        perfMeasure("family:open", "family:open:start", "family:open:end");
     }
 
     // ==================== HYDRATE DATA ====================
@@ -2791,9 +2803,12 @@
     }
 
     async function boot() {
+        perfMark("boot:start");
         try {
             window.fontVault?.signalFirstPaintReady?.();
         } catch {}
+        perfMark("boot:first-paint");
+        perfMeasure("boot:first-paint", "boot:start", "boot:first-paint");
 
         // Wire Navigation
         $("btn-home")?.addEventListener("click", () => navigate("home"));
@@ -3146,6 +3161,7 @@
 
         const runVisualIdentify = async () => {
             if (!identImg || !identImg.src || !identImg.naturalWidth) return;
+            perfMark("identify:run:start");
             if (!window.TypographicMatcher || !window.fontVault?.v8MatchFontEmbedding) {
                 if (identStatus) identStatus.textContent = "Visual matcher bridge unavailable";
                 return;
@@ -3210,6 +3226,8 @@
                     }
                     identResults.appendChild(frag);
                 }
+                perfMark("identify:run:end");
+                perfMeasure("identify:run", "identify:run:start", "identify:run:end");
             } catch (err) {
                 if (identStatus) identStatus.textContent = `Identify error: ${err?.message || err}`;
             }
@@ -3388,6 +3406,8 @@
                     baseCatalogRows = full;
                     state.families = mergeLocalAndCatalog(full);
                     state.catalogLoaded = true;
+                    perfMark("boot:catalog-loaded");
+                    perfMeasure("boot:catalog-loaded", "boot:start", "boot:catalog-loaded");
                     await new Promise((r) => setTimeout(r, 0));
                     populateDynamicFacets();
                     if (state.route === "browse") renderBrowsePage();
