@@ -80,7 +80,9 @@ function loadDownloadsState() {
 
 function saveDownloadsState(mapObj) {
     const { v8DownloadStateFile } = getSnapshotDirs();
-    fs.writeFileSync(v8DownloadStateFile, JSON.stringify(mapObj || {}, null, 2), "utf8");
+    const tmp = `${v8DownloadStateFile}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(mapObj || {}, null, 2), "utf8");
+    fs.renameSync(tmp, v8DownloadStateFile);
 }
 
 function readJsonOrGzip(filePath) {
@@ -872,59 +874,72 @@ async function syncSnapshotsFromRemote() {
         };
     }
 
-    const { cacheDir } = getSnapshotDirs();
-    const manifestRes = await fetchUrlBuffer(`${baseUrl}/manifest.json`, 20000);
-    const remoteManifest = JSON.parse(manifestRes.buffer.toString("utf8"));
-    const localManifestPath = path.join(cacheDir, "manifest.json");
-    let currentManifest = null;
-    try { if (fs.existsSync(localManifestPath)) currentManifest = JSON.parse(fs.readFileSync(localManifestPath, "utf8")); } catch {}
+    try {
+        const { cacheDir } = getSnapshotDirs();
+        const manifestRes = await fetchUrlBuffer(`${baseUrl}/manifest.json`, 20000);
+        const remoteManifest = JSON.parse(manifestRes.buffer.toString("utf8"));
+        const localManifestPath = path.join(cacheDir, "manifest.json");
+        let currentManifest = null;
+        try { if (fs.existsSync(localManifestPath)) currentManifest = JSON.parse(fs.readFileSync(localManifestPath, "utf8")); } catch {}
 
-    const fileKeyMap = {
-        "catalog_master.json.gz": "catalogMaster",
-        "popularity_and_packs.json.gz": "popularityAndPacks",
-        "foundry_db.json.gz": "foundryDb",
-    };
-    const getManifestSha = (m, relName) => {
-        if (!m) return "";
-        const k = fileKeyMap[relName];
-        return String(m.checksums?.[relName] || (k && m.files?.[k]?.sha256) || "");
-    };
+        const fileKeyMap = {
+            "catalog_master.json.gz": "catalogMaster",
+            "popularity_and_packs.json.gz": "popularityAndPacks",
+            "foundry_db.json.gz": "foundryDb",
+        };
+        const getManifestSha = (m, relName) => {
+            if (!m) return "";
+            const k = fileKeyMap[relName];
+            return String(m.checksums?.[relName] || (k && m.files?.[k]?.sha256) || "");
+        };
 
-    const requiredFiles = ["catalog_master.json.gz", "popularity_and_packs.json.gz", "foundry_db.json.gz"];
-    const downloaded = [];
-    for (const relName of requiredFiles) {
-        const expectedSha = getManifestSha(remoteManifest, relName);
-        const currentSha = getManifestSha(currentManifest, relName);
-        const destPath = path.join(cacheDir, relName);
-        const sameSnapshot = currentManifest && currentManifest.snapshotId === remoteManifest.snapshotId;
-        const sameFileSha = expectedSha && currentSha && expectedSha === currentSha;
-        if ((sameSnapshot || sameFileSha) && fs.existsSync(destPath)) {
-            continue;
-        }
-        const dl = await fetchUrlBuffer(`${baseUrl}/${relName}`, 120000);
-        if (expectedSha) {
-            const actualSha = crypto.createHash("sha256").update(dl.buffer).digest("hex");
-            if (actualSha !== expectedSha) {
-                throw new Error(`Checksum mismatch on ${relName}`);
+        const requiredFiles = ["catalog_master.json.gz", "popularity_and_packs.json.gz", "foundry_db.json.gz"];
+        const downloaded = [];
+        for (const relName of requiredFiles) {
+            const expectedSha = getManifestSha(remoteManifest, relName);
+            const currentSha = getManifestSha(currentManifest, relName);
+            const destPath = path.join(cacheDir, relName);
+            const sameSnapshot = currentManifest && currentManifest.snapshotId === remoteManifest.snapshotId;
+            const sameFileSha = expectedSha && currentSha && expectedSha === currentSha;
+            if ((sameSnapshot || sameFileSha) && fs.existsSync(destPath)) {
+                continue;
             }
+            const dl = await fetchUrlBuffer(`${baseUrl}/${relName}`, 120000);
+            if (expectedSha) {
+                const actualSha = crypto.createHash("sha256").update(dl.buffer).digest("hex");
+                if (actualSha !== expectedSha) {
+                    throw new Error(`Checksum mismatch on ${relName}`);
+                }
+            }
+            const tmpDest = `${destPath}.tmp`;
+            fs.writeFileSync(tmpDest, dl.buffer);
+            fs.renameSync(tmpDest, destPath);
+            downloaded.push(relName);
         }
-        fs.writeFileSync(destPath, dl.buffer);
-        downloaded.push(relName);
-    }
 
-    fs.writeFileSync(localManifestPath, JSON.stringify(remoteManifest, null, 2), "utf8");
-    invalidateSnapshotCache();
-    cachedSlimJsonPayload = null;
-    const payload = getDiscoverBootPayload();
-    return {
-        ok: true,
-        mode: "r2",
-        updated: downloaded.length > 0,
-        downloadedFiles: downloaded,
-        manifest: remoteManifest,
-        popularity: payload.popularity,
-        featuredFonts: payload.featuredFonts,
-    };
+        const tmpManifest = `${localManifestPath}.tmp`;
+        fs.writeFileSync(tmpManifest, JSON.stringify(remoteManifest, null, 2), "utf8");
+        fs.renameSync(tmpManifest, localManifestPath);
+        invalidateSnapshotCache();
+        cachedSlimJsonPayload = null;
+        const payload = getDiscoverBootPayload();
+        return {
+            ok: true,
+            mode: "r2",
+            updated: downloaded.length > 0,
+            downloadedFiles: downloaded,
+            manifest: remoteManifest,
+            popularity: payload.popularity,
+            featuredFonts: payload.featuredFonts,
+        };
+    } catch (err) {
+        return {
+            ok: false,
+            mode: "offline",
+            updated: false,
+            error: err?.message || String(err),
+        };
+    }
 }
 
 function getFontMirrors(canonicalIdRaw) {
