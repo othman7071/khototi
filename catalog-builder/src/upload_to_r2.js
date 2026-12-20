@@ -32,17 +32,27 @@ function getSigningKey(secretKey, dateStamp, region, service) {
     return hmac(kService, "aws4_request");
 }
 
+function encodeS3Key(key) {
+    return String(key || "")
+        .replace(/^\/+/, "")
+        .split("/")
+        .map((seg) =>
+            encodeURIComponent(seg).replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase())
+        )
+        .join("/");
+}
+
 function signR2Request({ method, accountId, accessKeyId, secretAccessKey, bucket, key, payloadHash, extraHeaders = {} }) {
     const host = `${accountId}.r2.cloudflarestorage.com`;
-    const cleanKey = key.replace(/^\/+/, "");
-    const endpoint = `https://${host}/${bucket}/${cleanKey}`;
+    const encodedKey = encodeS3Key(key);
+    const endpoint = `https://${host}/${bucket}/${encodedKey}`;
     const now = new Date();
     const amzDate = now.toISOString().replace(/[:-]|\.\d{3}/g, "");
     const dateStamp = amzDate.slice(0, 8);
     const region = "auto";
     const service = "s3";
 
-    const canonicalUri = `/${bucket}/${cleanKey}`;
+    const canonicalUri = `/${bucket}/${encodedKey}`;
     const canonicalHeaders = `host:${host}\nx-amz-content-sha256:${payloadHash}\nx-amz-date:${amzDate}\n`;
     const signedHeaders = "host;x-amz-content-sha256;x-amz-date";
     const canonicalRequest = [method, canonicalUri, "", canonicalHeaders, signedHeaders, payloadHash].join("\n");
