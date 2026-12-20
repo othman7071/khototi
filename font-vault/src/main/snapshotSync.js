@@ -89,15 +89,17 @@ function readJsonOrGzip(filePath) {
     return JSON.parse(raw.toString("utf8"));
 }
 
+const DEFAULT_R2_SNAPSHOT_URL = "https://pub-8e6672a32a1c4bd0a685fdab126b8148.r2.dev/snapshots/v8";
+
 function getConfiguredSnapshotBaseUrl() {
     try {
         const envUrl = String(process.env.FONT_VAULT_SNAPSHOT_URL || "").trim();
         if (envUrl) return envUrl.replace(/\/+$/, "");
         const cfg = loadConfig();
         const u = String(cfg.snapshotBaseUrl || cfg.settings?.snapshotBaseUrl || "").trim();
-        return u ? u.replace(/\/+$/, "") : "";
+        return u ? u.replace(/\/+$/, "") : DEFAULT_R2_SNAPSHOT_URL;
     } catch {
-        return "";
+        return DEFAULT_R2_SNAPSHOT_URL;
     }
 }
 
