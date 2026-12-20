@@ -85,11 +85,127 @@ function buildCorruptAndEdgeFixtures() {
     return { corruptDir, archivesDir, arabicDir, emojiDir, longDir, tgDir };
 }
 
-if (require.main === module) {
-    ensureDir(CACHE_DIR);
-    ensureDir(GEN_DIR);
-    const out = buildCorruptAndEdgeFixtures();
-    console.log("Generated QA fixtures:", JSON.stringify(out, null, 2));
+const OFL_SOURCES = [
+    {
+        file: "Amiri-Regular.ttf",
+        urls: [
+            "https://raw.githubusercontent.com/google/fonts/main/ofl/amiri/Amiri-Regular.ttf",
+            "https://github.com/google/fonts/raw/main/ofl/amiri/Amiri-Regular.ttf",
+        ],
+    },
+    {
+        file: "Cairo-VF.ttf",
+        urls: [
+            "https://raw.githubusercontent.com/google/fonts/main/ofl/cairo/Cairo%5Bslnt%2Cwght%5D.ttf",
+            "https://github.com/google/fonts/raw/main/ofl/cairo/Cairo%5Bslnt%2Cwght%5D.ttf",
+        ],
+    },
+    {
+        file: "Roboto-Regular.ttf",
+        urls: [
+            "https://raw.githubusercontent.com/google/fonts/main/ofl/roboto/Roboto%5Bwdth%2Cwght%5D.ttf",
+            "https://raw.githubusercontent.com/google/fonts/main/ofl/inter/Inter%5Bopsz%2Cwght%5D.ttf",
+        ],
+    },
+];
+
+async function downloadFile(urls, destPath) {
+    if (fs.existsSync(destPath) && fs.statSync(destPath).size > 1024) {
+        return { ok: true, cached: true, bytes: fs.statSync(destPath).size };
+    }
+    let lastErr = null;
+    for (const url of urls) {
+        try {
+            const res = await fetch(url, { redirect: "follow", signal: AbortSignal.timeout(25_000) });
+            if (!res.ok) {
+                lastErr = new Error(`HTTP ${res.status} for ${url}`);
+                continue;
+            }
+            const buf = Buffer.from(await res.arrayBuffer());
+            if (buf.length < 1024) {
+                lastErr = new Error(`Unexpected small response (${buf.length} bytes) for ${url}`);
+                continue;
+            }
+            fs.writeFileSync(destPath, buf);
+            return { ok: true, cached: false, bytes: buf.length, url };
+        } catch (err) {
+            lastErr = err;
+        }
+    }
+    return { ok: false, error: lastErr ? lastErr.message : "Download failed" };
 }
 
-module.exports = { buildCorruptAndEdgeFixtures, CACHE_DIR, GEN_DIR };
+async function downloadOflFixtures() {
+    ensureDir(CACHE_DIR);
+    const oflLocalDir = path.join(GEN_DIR, "ofl-local");
+    ensureDir(oflLocalDir);
+
+    const results = {};
+    for (const item of OFL_SOURCES) {
+        const cachePath = path.join(CACHE_DIR, item.file);
+        const r = await downloadFile(item.urls, cachePath);
+        results[item.file] = r;
+        if (r.ok && item.file !== "Amiri-Regular.ttf") {
+            fs.copyFileSync(cachePath, path.join(oflLocalDir, item.file));
+        }
+    }
+
+    // Keep Amiri inside the mini Telegram export zip so Telegram import creates a distinct real family
+    const amiriPath = path.join(CACHE_DIR, "Amiri-Regular.ttf");
+    const tgDir = path.join(GEN_DIR, "mini-telegram-export");
+    if (fs.existsSync(amiriPath) && fs.statSync(amiriPath).size > 1024) {
+        const tgFiles = path.join(tgDir, "files");
+        const tgPhotos = path.join(tgDir, "photos");
+        ensureDir(tgFiles);
+        ensureDir(tgPhotos);
+        const zip = new AdmZip();
+        zip.addLocalFile(amiriPath);
+        zip.writeZip(path.join(tgFiles, "sample_arabic_font.zip"));
+
+        const resultJson = {
+            name: "QA Test Arabic Fonts Channel",
+            type: "public_channel",
+            id: 999000111,
+            messages: [
+                {
+                    id: 101,
+                    type: "message",
+                    date: "2026-01-15T12:00:00",
+                    date_unixtime: "1768478400",
+                    photo: "photos/photo_1.png",
+                    text: "Amiri Arabic Naskh — خط أميري تجريبي",
+                },
+                {
+                    id: 102,
+                    type: "message",
+                    date: "2026-01-15T12:00:10",
+                    date_unixtime: "1768478410",
+                    file: "files/sample_arabic_font.zip",
+                    mime_type: "application/zip",
+                    text: "Amiri Regular TTF",
+                },
+            ],
+        };
+        fs.writeFileSync(path.join(tgDir, "result.json"), JSON.stringify(resultJson, null, 2), "utf8");
+    }
+
+    return { oflLocalDir, tgDir, downloads: results };
+}
+
+if (require.main === module) {
+    (async () => {
+        ensureDir(CACHE_DIR);
+        ensureDir(GEN_DIR);
+        const out = buildCorruptAndEdgeFixtures();
+        if (process.argv.includes("--with-ofl")) {
+            out.ofl = await downloadOflFixtures();
+            const failed = Object.entries(out.ofl.downloads).filter(([, r]) => !r.ok);
+            console.log("Generated QA fixtures (with OFL):", JSON.stringify(out, null, 2));
+            if (failed.length > 0) process.exitCode = 1;
+        } else {
+            console.log("Generated QA fixtures:", JSON.stringify(out, null, 2));
+        }
+    })();
+}
+
+module.exports = { buildCorruptAndEdgeFixtures, downloadOflFixtures, CACHE_DIR, GEN_DIR };

@@ -131,6 +131,12 @@ test.describe("Q0 — Profile isolation & launch scenarios", () => {
             });
             expect(summary.counts.renderProcessGone).toBe(0);
             expect(summary.counts.pageErrors).toBe(0);
+            // Q-01 verified: corrupt gzip/manifest must never throw in snapshot loaders
+            expect(
+                summary.mainStderr.filter((e) =>
+                    /gunzip|invalid block type|v8:get-discover|v8:get-catalog/i.test(e.text || "")
+                )
+            ).toEqual([]);
         } finally {
             await app.close().catch(() => {});
         }

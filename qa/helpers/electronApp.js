@@ -55,6 +55,7 @@ async function launchApp({
     profileDir = null,
     viewport = { width: 1400, height: 890 },
     envOverrides = {},
+    crawlMode = false,
     keepProfileOnClose = false,
     screenshotSubdir = "q0",
 } = {}) {
@@ -83,6 +84,11 @@ async function launchApp({
     delete env.FONT_VAULT_ADOBE_AUDIT;
     delete env.FONT_VAULT_DISABLE_LOCAL_SNAPSHOTS;
     delete env.FONT_VAULT_SNAPSHOT_URL;
+    delete env.FONT_VAULT_CRAWL_MODE;
+
+    if (crawlMode) {
+        env.FONT_VAULT_CRAWL_MODE = "1";
+    }
 
     if (scenario === "first-run-r2") {
         env.FONT_VAULT_DISABLE_LOCAL_SNAPSHOTS = "1";
@@ -108,6 +114,16 @@ async function launchApp({
     const page = await electronApp.firstWindow({ timeout: 30_000 });
     await page.waitForLoadState("domcontentloaded");
     const firstPaintMs = Date.now() - launchStart;
+
+    const fileChooserEvents = [];
+    if (crawlMode) {
+        page.on("filechooser", async (chooser) => {
+            fileChooserEvents.push({ at: Date.now(), multiple: Boolean(chooser.isMultiple?.()) });
+            try {
+                await chooser.setFiles([]);
+            } catch {}
+        });
+    }
 
     if (viewport && viewport.width && viewport.height) {
         try {
@@ -171,14 +187,25 @@ async function launchApp({
         return summary;
     }
 
+    async function getCrawlEvents() {
+        try {
+            return await electronApp.evaluate(() => global.__qaCrawlEvents || { externalUrls: [], shellOpens: [], dialogs: [], stubbedIpcs: [] });
+        } catch {
+            return { externalUrls: [], shellOpens: [], dialogs: [], stubbedIpcs: [] };
+        }
+    }
+
     return {
         scenario,
+        crawlMode,
         electronApp,
         page,
         profileDir: resolvedProfile,
         signals,
+        fileChooserEvents,
         firstPaintMs,
         waitForCatalogLoaded,
+        getCrawlEvents,
         screenshot,
         close,
     };
