@@ -318,7 +318,7 @@
     function isJunkFamilyName(name) {
         const s = String(name || "").trim();
         if (!s) return true;
-        return /^(updated|untitled|download|free\s*download)$/i.test(s);
+        return /^(updated|untitled|download|free\s*download|sample|demo)$/i.test(s);
     }
 
     function normalizeFoundryDisplay(raw) {
@@ -349,7 +349,7 @@
         if (/^\d{2,}[a-z]{6,}$/.test(name)) return false;
         if (name.split(/\s+/).length >= 6) return false;
         if (/[?!|[\]{}]|\.\.\.|:\s/.test(name) || /^["'`]/.test(name)) return false;
-        if (/\b(complete\s+family|upgrade|ver\.?\s*\d|beta\s*v?\d|a\s+big\s+pile|gift\s+for|thank\s+you|please|anyone|looking\s+for|help\s+me|free\s+for|pro\s+family|\d+x\s|ttf|otf|woff|font\s*\/|шрифт|download|free\s*font|updated|click\s+here|buy\s+now)\b/i.test(name)) {
+        if (/\b(complete\s+family|upgrade|ver\.?\s*\d|beta\s*v?\d|a\s+big\s+pile|gift\s+for|thank\s+you|please|anyone|looking\s+for|help\s+me|free\s+for|pro\s+family|\d+x\s|ttf|otf|woff|font\s*\/|шрифт|download|free\s*font|updated|click\s+here|buy\s+now|all\s+rights|some\s+rights\s+reserved|rights\s+reserved|personal\s+use|demo\s+only|trial\s+only|font\s+by|noname\s*\/)\b/i.test(name)) {
             return false;
         }
         return true;
@@ -1392,7 +1392,8 @@
                 const alias = ensureFontFace(getPrimaryPreviewUrl(sf), sf.canonicalId || sf.id, sf.isVariable);
                 samp.style.fontFamily = alias ? `"${alias}", sans-serif` : "";
                 samp.textContent = sf.family;
-                sub.textContent = `${item.name} · ${sf.stylesCount || 1} styles`;
+                const sc = sf.stylesCount || 1;
+                sub.textContent = `${item.name} · ${sc} ${sc === 1 ? "style" : "styles"}`;
                 visitFont.textContent = `Visit ${sf.family}`;
                 visitFont.onclick = () => sf.id && navigate("family", { family: sf });
                 stage.onclick = () => sf.id && navigate("family", { family: sf });
@@ -2573,15 +2574,22 @@
         }
 
         // Recommendations (Similar fonts)
+        const recsSec = $("sec-recs");
         const recsRow = $("af-fam-recs-row");
         recsRow.innerHTML = "";
+        recsSec?.classList.add("hidden");
         const cid = fam.canonicalId || String(fam.id).replace(/^v8_/, "");
         window.fontVault?.v8GetSimilarFonts?.({ familyId: cid, limit: 10 }).then((res) => {
             if (state.currentFamily?.id !== fam.id || !res?.ok) return;
+            const list = (res.matches || []).filter((m) => m?.family);
             recsRow.innerHTML = "";
-            (res.matches || []).forEach((m) => {
+            if (list.length === 0) {
+                recsSec?.classList.add("hidden");
+                return;
+            }
+            recsSec?.classList.remove("hidden");
+            list.forEach((m) => {
                 const mf = m.family;
-                if (!mf) return;
                 if (!state.v8ById.has(mf.id)) state.v8ById.set(mf.id, mf);
                 const c = document.createElement("button");
                 c.type = "button";
@@ -2591,7 +2599,7 @@
                 c.innerHTML = `<div class="af-rec-spec" style="font-family:'${al}', sans-serif" dir="${mf.supports_arabic ? "rtl" : "ltr"}">${mf.supports_arabic ? "أبجد هوز" : "Champagne"}</div><div class="af-fc-name">${mf.family}</div><div class="af-fc-foundry">${mf.foundry || "Independent"}</div>`;
                 recsRow.appendChild(c);
             });
-        }).catch(() => {});
+        }).catch(() => { recsSec?.classList.add("hidden"); });
 
         // Scroll page to top
         $("page-family").scrollTo({ top: 0 });
