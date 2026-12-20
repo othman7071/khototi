@@ -1067,6 +1067,9 @@ ipcMain.handle("vault:import-local", async (_ev, mode) => {
         } catch {}
     }
     restartFolderWatchers();
+    if (res?.ok && !res?.canceled) {
+        emitToRenderer("vault-updated-batch", { localImport: res });
+    }
     return res;
 });
 
@@ -1084,6 +1087,9 @@ ipcMain.handle("vault:import-local-paths", async (_ev, pathsList) => {
         } catch {}
     }
     restartFolderWatchers();
+    if (res?.ok && !res?.canceled) {
+        emitToRenderer("vault-updated-batch", { localImport: res });
+    }
     return res;
 });
 
