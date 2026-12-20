@@ -1547,11 +1547,15 @@
         const grid = $("af-vault-cards");
         const sum = $("vault-summary-lbl");
         if (!grid) return;
-        const list = state.localFamilies;
+        const list = [...state.localFamilies].sort((a, b) => {
+            const ta = Date.parse(b.addedAt || b.updatedAt || 0) || 0;
+            const tb = Date.parse(a.addedAt || a.updatedAt || 0) || 0;
+            return ta - tb;
+        });
         if (sum) sum.textContent = `${list.length} local font families · ${Object.keys(state.activationMap).length} active in Adobe`;
         grid.innerHTML = "";
         const frag = document.createDocumentFragment();
-        for (const f of list.slice(0, 96)) frag.appendChild(buildFontCard(f));
+        for (const f of list.slice(0, 300)) frag.appendChild(buildFontCard(f));
         grid.appendChild(frag);
     }
 
@@ -2429,13 +2433,55 @@
         $("dd-filter-active")?.addEventListener("click", () => { clearAllFilters(); state.activeOnly = true; navigate("browse"); });
         $("dd-filter-favorites")?.addEventListener("click", () => { clearAllFilters(); state.favoritesOnly = true; navigate("browse"); });
         $("dd-toggle-icons")?.addEventListener("click", () => { clearAllFilters(); state.iconsOnly = true; navigate("browse"); });
-        $("dd-import-file")?.addEventListener("click", () => window.fontVault?.importLocalDialog?.("files"));
-        $("dd-import-folder")?.addEventListener("click", () => window.fontVault?.importLocalDialog?.("folder"));
-        $("dd-sync-folders")?.addEventListener("click", () => window.fontVault?.refreshWatchedFolders?.());
+        let baseCatalogRows = [];
+        async function refreshLocalVaultState() {
+            try {
+                const st = await window.fontVault.getState();
+                if (!st?.ok) return;
+                state.localFamilies = st.families || [];
+                state.activationMap = st.activationMap || {};
+                state.localById.clear();
+                state.localFamilies.forEach((f) => state.localById.set(f.id, f));
+                updateHeaderActiveBadge();
+                if (baseCatalogRows.length > 0) {
+                    state.families = mergeLocalAndCatalog(baseCatalogRows);
+                } else {
+                    state.families = mergeLocalAndCatalog(state.families || []);
+                }
+                if (state.route === "about") renderVaultPage();
+                if (state.route === "browse") renderBrowsePage();
+            } catch {}
+        }
+
+        async function runLocalImport(mode) {
+            try {
+                toast(mode === "folder" ? "Select a folder to import…" : "Select font files or archives…");
+                const res = await window.fontVault?.importLocalDialog?.(mode);
+                if (!res || res.canceled) return res;
+                await refreshLocalVaultState();
+                const count = Number(res.parsedFaces || res.added || res.familiesAdded || 0);
+                toast(count > 0 ? `Imported ${count} font face(s) ✓` : "Folder linked & scanned ✓");
+                return res;
+            } catch (err) {
+                toast("Import failed: " + (err?.message || "Unknown error"));
+                return null;
+            }
+        }
+
+        async function runWatchedSync() {
+            toast("Syncing linked folders…");
+            await window.fontVault?.refreshWatchedFolders?.();
+            await refreshLocalVaultState();
+            toast("Folders synced ✓");
+        }
+
+        $("dd-import-file")?.addEventListener("click", () => runLocalImport("files"));
+        $("dd-import-folder")?.addEventListener("click", () => runLocalImport("folder"));
+        $("dd-sync-folders")?.addEventListener("click", () => runWatchedSync());
         $("dd-open-data")?.addEventListener("click", () => window.fontVault?.openVaultDataFolder?.());
-        $("vault-btn-import-file")?.addEventListener("click", () => window.fontVault?.importLocalDialog?.("files"));
-        $("vault-btn-import-folder")?.addEventListener("click", () => window.fontVault?.importLocalDialog?.("folder"));
-        $("vault-btn-sync")?.addEventListener("click", () => window.fontVault?.refreshWatchedFolders?.());
+        $("vault-btn-import-file")?.addEventListener("click", () => runLocalImport("files"));
+        $("vault-btn-import-folder")?.addEventListener("click", () => runLocalImport("folder"));
+        $("vault-btn-sync")?.addEventListener("click", () => runWatchedSync());
 
         // Search
         const topSearch = $("af-top-search");
@@ -2647,14 +2693,16 @@
         $("af-settings-close")?.addEventListener("click", () => stModal?.classList.add("hidden"));
         stModal?.addEventListener("click", (e) => { if (e.target === stModal) stModal.classList.add("hidden"); });
         $("st-add-folder")?.addEventListener("click", async () => {
-            await window.fontVault?.importLocalDialog?.("folder");
+            await runLocalImport("folder");
             refreshSettingsModal();
         });
-        $("st-import-files")?.addEventListener("click", () => window.fontVault?.importLocalDialog?.("files"));
+        $("st-import-files")?.addEventListener("click", async () => {
+            await runLocalImport("files");
+            refreshSettingsModal();
+        });
         $("st-sync-folders")?.addEventListener("click", async () => {
-            toast("Syncing linked folders…");
-            await window.fontVault?.refreshWatchedFolders?.();
-            toast("Folders synced");
+            await runWatchedSync();
+            refreshSettingsModal();
         });
         $("st-tg-sync")?.addEventListener("click", () => window.fontVault?.tgSyncHistory?.({}));
         $("st-adobe-grant")?.addEventListener("click", async () => {
@@ -2838,13 +2886,21 @@
             }
         } catch {}
 
-        // Live Adobe Creative Cloud activation sync listener
+        // Live Adobe Creative Cloud activation sync & local vault update listeners
         window.fontVault?.on?.("adobe-activation-changed", (map) => {
             if (map) {
                 state.activationMap = map;
                 updateHeaderActiveBadge();
             }
         });
+        let vaultRefreshTimer = null;
+        const scheduleVaultRefresh = () => {
+            clearTimeout(vaultRefreshTimer);
+            vaultRefreshTimer = setTimeout(() => refreshLocalVaultState(), 350);
+        };
+        window.fontVault?.on?.("vault-updated-batch", scheduleVaultRefresh);
+        window.fontVault?.on?.("new-font-added", scheduleVaultRefresh);
+        window.fontVault?.on?.("watched-folders-synced", scheduleVaultRefresh);
 
         // Stage 1: Fast Discover Payload (auto-sync from Cloudflare R2 if no local/cached snapshot exists)
         let dRes = null;
@@ -2882,6 +2938,7 @@
                     const rows = JSON.parse(idxRes.json);
                     state.catalogPrefixes = idxRes.prefixes;
                     const full = rows.map((r) => normalizeSlimRow(r, idxRes.prefixes));
+                    baseCatalogRows = full;
                     for (const f of full) state.v8ById.set(f.id, f);
                     state.families = mergeLocalAndCatalog(full);
                     state.catalogLoaded = true;
