@@ -753,6 +753,25 @@
             </div>
         </div>
 
+        <!-- Poster Image Lightbox -->
+        <div id="af-poster-lightbox" class="af-lightbox hidden" role="dialog" aria-modal="true" aria-label="Font showcase image viewer">
+            <div class="af-lb-bar">
+                <div class="af-lb-meta">
+                    <span id="af-lb-title" class="af-lb-title"></span>
+                    <span id="af-lb-counter" class="af-lb-counter"></span>
+                </div>
+                <div class="af-lb-actions">
+                    <button id="af-lb-open-ext" class="af-lb-btn hidden" type="button">Open in browser ↗</button>
+                    <button id="af-lb-close" class="af-lb-btn af-lb-close" type="button" aria-label="Close">×</button>
+                </div>
+            </div>
+            <button id="af-lb-prev" class="af-lb-nav af-lb-prev hidden" type="button" aria-label="Previous image">‹</button>
+            <div class="af-lb-stage">
+                <img id="af-lb-img" alt="Font showcase poster" />
+            </div>
+            <button id="af-lb-next" class="af-lb-nav af-lb-next hidden" type="button" aria-label="Next image">›</button>
+        </div>
+
         <!-- Minimal Toast -->
         <div id="af-toast" class="af-toast hidden"></div>
     </div>

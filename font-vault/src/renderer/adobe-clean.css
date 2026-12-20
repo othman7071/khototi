@@ -2066,6 +2066,11 @@ select option {
     object-fit: cover;
     border-radius: 8px;
     border: 1px solid var(--border);
+    cursor: zoom-in;
+    transition: border-color 140ms ease, transform 140ms ease;
+}
+.af-posters-grid img:hover {
+    border-color: var(--border-hover);
 }
 
 .af-recs-row {
@@ -2883,4 +2888,108 @@ select option {
     font-size: 13.5px;
     color: var(--ink-muted);
     max-width: 420px;
+}
+
+.af-lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 9500;
+    display: flex;
+    flex-direction: column;
+    background: rgba(12, 12, 14, 0.88);
+    backdrop-filter: blur(8px);
+    color: #f4f4f5;
+}
+.af-lb-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 20px;
+    flex-shrink: 0;
+}
+.af-lb-meta {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+.af-lb-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: #f4f4f5;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.af-lb-counter {
+    font-size: 13px;
+    color: #a1a1aa;
+}
+.af-lb-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.af-lb-btn {
+    height: 34px;
+    padding: 0 14px;
+    border-radius: 9999px;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.08);
+    color: #f4f4f5;
+    font-size: 13px;
+    cursor: pointer;
+    transition: background 120ms ease, border-color 120ms ease;
+}
+.af-lb-btn:hover {
+    background: rgba(255, 255, 255, 0.16);
+    border-color: rgba(255, 255, 255, 0.4);
+}
+.af-lb-close {
+    width: 34px;
+    padding: 0;
+    font-size: 20px;
+    line-height: 1;
+}
+.af-lb-stage {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0 68px 28px;
+    min-height: 0;
+}
+.af-lb-stage img {
+    max-width: 90vw;
+    max-height: 82vh;
+    object-fit: contain;
+    border-radius: 8px;
+    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+}
+.af-lb-nav {
+    position: fixed;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(20, 20, 24, 0.72);
+    color: #f4f4f5;
+    font-size: 28px;
+    line-height: 1;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 9510;
+}
+.af-lb-nav:hover {
+    background: rgba(255, 255, 255, 0.18);
+}
+.af-lb-prev {
+    left: 16px;
+}
+.af-lb-next {
+    right: 16px;
 }

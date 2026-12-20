@@ -215,13 +215,21 @@ test.describe("Q2 — Section 7.1 Font Page feature tests", () => {
                 expect(await page.locator("#af-fam-ot-grid .af-ot-card").count()).toBe(beforeCount);
             }
 
-            // Posters: no text overlays & hover adds nothing
+            // Posters: no text overlays, hover adds nothing, and click opens lightbox (Esc closes)
             const posterImgs = page.locator("#af-fam-posters-grid img");
             if ((await posterImgs.count()) > 0) {
                 await posterImgs.first().hover();
                 await page.waitForTimeout(150);
                 const posterText = ((await page.locator("#af-fam-posters-grid").innerText()) || "").trim();
                 expect(posterText).toBe("");
+
+                await posterImgs.first().click();
+                await expect(page.locator("#af-poster-lightbox")).toBeVisible();
+                await expect(page.locator("#af-lb-img")).toBeVisible();
+                const lbSrc = await page.locator("#af-lb-img").getAttribute("src");
+                expect(Boolean(lbSrc)).toBe(true);
+                await page.keyboard.press("Escape");
+                await expect(page.locator("#af-poster-lightbox")).toBeHidden();
             }
 
             // About: no boilerplate, no stacked blank lines, no unfinished ellipsis, foundry != font bio

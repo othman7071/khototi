@@ -2137,6 +2137,71 @@
         renderCellsForFaceIdx(prevIdx);
     }
 
+    const posterLbState = { items: [], idx: 0, title: "", wired: false };
+
+    function renderPosterLightboxItem() {
+        const lb = $("af-poster-lightbox");
+        const imgEl = $("af-lb-img");
+        const titleEl = $("af-lb-title");
+        const countEl = $("af-lb-counter");
+        const prevBtn = $("af-lb-prev");
+        const nextBtn = $("af-lb-next");
+        const extBtn = $("af-lb-open-ext");
+        if (!lb || !imgEl || posterLbState.items.length === 0) return;
+
+        const cur = posterLbState.items[posterLbState.idx];
+        imgEl.src = cur.src;
+        if (titleEl) titleEl.textContent = posterLbState.title || "";
+        if (countEl) countEl.textContent = `${posterLbState.idx + 1} / ${posterLbState.items.length}`;
+        const multi = posterLbState.items.length > 1;
+        prevBtn?.classList.toggle("hidden", !multi);
+        nextBtn?.classList.toggle("hidden", !multi);
+        const isHttp = /^https?:\/\//i.test(cur.rawUrl || "");
+        extBtn?.classList.toggle("hidden", !isHttp);
+        if (extBtn) {
+            extBtn.onclick = isHttp ? () => window.fontVault?.openExternalUrl?.(cur.rawUrl) : null;
+        }
+    }
+
+    function closePosterLightbox() {
+        $("af-poster-lightbox")?.classList.add("hidden");
+    }
+
+    function stepPosterLightbox(delta) {
+        const len = posterLbState.items.length;
+        if (len <= 1) return;
+        posterLbState.idx = (posterLbState.idx + delta + len) % len;
+        renderPosterLightboxItem();
+    }
+
+    function ensurePosterLightboxWired() {
+        if (posterLbState.wired) return;
+        posterLbState.wired = true;
+        const lb = $("af-poster-lightbox");
+        $("af-lb-close")?.addEventListener("click", closePosterLightbox);
+        $("af-lb-prev")?.addEventListener("click", (e) => { e.stopPropagation(); stepPosterLightbox(-1); });
+        $("af-lb-next")?.addEventListener("click", (e) => { e.stopPropagation(); stepPosterLightbox(1); });
+        lb?.addEventListener("click", (e) => {
+            if (e.target === lb || e.target.classList.contains("af-lb-stage")) closePosterLightbox();
+        });
+        document.addEventListener("keydown", (e) => {
+            if (!lb || lb.classList.contains("hidden")) return;
+            if (e.key === "Escape") closePosterLightbox();
+            else if (e.key === "ArrowLeft") stepPosterLightbox(-1);
+            else if (e.key === "ArrowRight") stepPosterLightbox(1);
+        });
+    }
+
+    function openPosterLightbox(items, startIndex = 0, familyName = "") {
+        if (!Array.isArray(items) || items.length === 0) return;
+        ensurePosterLightboxWired();
+        posterLbState.items = items;
+        posterLbState.idx = Math.max(0, Math.min(startIndex, items.length - 1));
+        posterLbState.title = familyName;
+        renderPosterLightboxItem();
+        $("af-poster-lightbox")?.classList.remove("hidden");
+    }
+
     function renderFamilyPosters(fam) {
         const grid = $("af-fam-posters-grid");
         const sec = $("sec-posters");
@@ -2150,7 +2215,15 @@
         thumbs.forEach((u) => {
             const img = document.createElement("img");
             img.src = toFileUrl(u);
+            img.dataset.rawUrl = u;
+            img.title = "Click to view full image";
             img.onerror = () => img.remove();
+            img.addEventListener("click", () => {
+                const liveImgs = [...grid.querySelectorAll("img")];
+                const liveItems = liveImgs.map((el) => ({ src: el.currentSrc || el.src, rawUrl: el.dataset.rawUrl || el.src }));
+                const idx = Math.max(0, liveImgs.indexOf(img));
+                openPosterLightbox(liveItems, idx, fam.family);
+            });
             grid.appendChild(img);
         });
     }
