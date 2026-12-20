@@ -1261,6 +1261,39 @@
                 if (bVer !== aVer) return bVer - aVer;
                 return sortMode === "popular" ? b.count - a.count : a.name.localeCompare(b.name);
             });
+        const applyDirLogo = (avEl, logoUrl) => {
+            if (!avEl || !logoUrl) return;
+            const im = document.createElement("img");
+            im.loading = "lazy";
+            im.decoding = "async";
+            im.alt = "";
+            im.src = logoUrl;
+            im.onload = () => {
+                avEl.textContent = "";
+                avEl.appendChild(im);
+            };
+        };
+        const logoObs = typeof IntersectionObserver !== "undefined" && window.fontVault?.getFoundryLogo
+            ? new IntersectionObserver((entries) => {
+                for (const ent of entries) {
+                    if (!ent.isIntersecting) continue;
+                    const av = ent.target;
+                    logoObs.unobserve(av);
+                    const fn = av.dataset.foundry;
+                    if (!fn) continue;
+                    if (state.foundryLogoCache?.has(fn)) {
+                        applyDirLogo(av, state.foundryLogoCache.get(fn));
+                        continue;
+                    }
+                    window.fontVault.getFoundryLogo(fn).then((r) => {
+                        if (!state.foundryLogoCache) state.foundryLogoCache = new Map();
+                        state.foundryLogoCache.set(fn, r?.logoUrl || null);
+                        if (r?.ok && r.logoUrl) applyDirLogo(av, r.logoUrl);
+                    }).catch(() => {});
+                }
+            }, { rootMargin: "320px 0px", threshold: 0.01 })
+            : null;
+
         dirGrid.innerHTML = "";
         const frag = document.createDocumentFragment();
         const visibleDir = (state.foundryLetter && state.foundryLetter !== "ALL") ? dirList : dirList.slice(0, 400);
@@ -1272,6 +1305,11 @@
                 navigate("foundry", { foundry: r.name });
             };
             c.innerHTML = `<div class="af-dir-avatar">${getFoundryMonogram(r.name)}</div><div style="min-width:0"><div class="af-dir-name">${r.name}</div><div class="af-dir-cnt">${r.count} ${r.count === 1 ? "font family" : "font families"}</div></div>`;
+            const av = c.querySelector(".af-dir-avatar");
+            if (av && logoObs) {
+                av.dataset.foundry = r.name;
+                logoObs.observe(av);
+            }
             frag.appendChild(c);
         }
         dirGrid.appendChild(frag);
@@ -1412,16 +1450,39 @@
 
         const bioEl = $("af-foundry-bio");
         const webLink = $("af-foundry-web-link");
-        if (bioEl) bioEl.textContent = `${clean} publishes ${fnFonts.length} font ${fnFonts.length === 1 ? "family" : "families"} in your Khototi catalog.`;
+        const bannerImg = $("af-foundry-banner-img");
+        const logoBox = $("af-foundry-logo-box");
+        if (bannerImg) {
+            bannerImg.classList.add("hidden");
+            bannerImg.removeAttribute("src");
+        }
+        if (logoBox) {
+            logoBox.textContent = getFoundryMonogram(clean);
+        }
+        if (bioEl) bioEl.textContent = "";
         if (webLink) webLink.classList.add("hidden");
 
         window.fontVault?.getFoundryProfile?.(clean).then((r) => {
             if (r?.ok && r.profile) {
-                if (bioEl && r.profile.description) bioEl.textContent = r.profile.description;
+                if (bioEl && r.profile.description && !r.profile.isGeneric) bioEl.textContent = r.profile.description;
                 if (webLink && r.profile.url) {
                     webLink.textContent = `Visit the ${clean} website ›`;
                     webLink.classList.remove("hidden");
                     webLink.onclick = () => window.fontVault.openExternalUrl(r.profile.url);
+                }
+                if (bannerImg && r.profile.bannerUrl) {
+                    bannerImg.onload = () => bannerImg.classList.remove("hidden");
+                    bannerImg.onerror = () => bannerImg.classList.add("hidden");
+                    bannerImg.src = r.profile.bannerUrl;
+                }
+                if (logoBox && r.profile.logoUrl) {
+                    const lImg = document.createElement("img");
+                    lImg.alt = clean;
+                    lImg.onload = () => {
+                        logoBox.textContent = "";
+                        logoBox.appendChild(lImg);
+                    };
+                    lImg.src = r.profile.logoUrl;
                 }
             }
         }).catch(() => {});

@@ -214,7 +214,7 @@ function stripHtmlPreserveParagraphs(html) {
         .trim();
 }
 
-const CACHE_VERSION = 3;
+const CACHE_VERSION = 4;
 
 function isBadScrapedBio(text, targetName = "", { requireNameMatch = false } = {}) {
     const t = String(text || "").trim();
@@ -351,7 +351,12 @@ function titleMatchesExactly(candidateTitle, query) {
     const a = String(candidateTitle || "").toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, " ").trim();
     const b = String(query || "").toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, " ").trim();
     if (!a || !b) return false;
-    return a === b || a.startsWith(b + " ");
+    if (a === b) return true;
+    if (!a.startsWith(b + " ")) return false;
+    const suffix = a.slice(b.length).trim();
+    return /^(pro|std|lt|mt|itc|sans|serif|mono|display|text|variable|vf|complete|family|typeface|arabic|narrow|condensed|extended|foundry|type|std|next|now|\(typeface\))(?:\s|$)/i.test(
+        suffix
+    );
 }
 
 function cleanMyFontsBio(rawHtml) {
@@ -560,6 +565,103 @@ async function loadGoogleMetadataOnce() {
  * Fetches & permanently caches full official foundry bio + logo/url.
  * Prefers trusted web sources (MyFonts -> FontsInUse -> Wikipedia -> Curated Reference) over generic fallback.
  */
+async function fetchAdobeFoundryMedia(foundryName) {
+    const slug = slugifyHandle(foundryName);
+    if (!slug) return null;
+    try {
+        const res = await fetch(`https://fonts.adobe.com/foundries/${slug}`, {
+            headers: { "User-Agent": USER_AGENT, Accept: "text/html" },
+            signal: AbortSignal.timeout(5500),
+        });
+        if (!res.ok) return null;
+        const html = await res.text();
+        const og = html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i)?.[1] || "";
+        const banner = html.match(/https:\/\/[^"'\s]+\.(?:png|jpg|jpeg|webp)(?:\?[^"'\s]*)?/gi)?.find((u) => /banner|hero|foundry|header/i.test(u)) || "";
+        const logo = html.match(/https:\/\/[^"'\s]+\.(?:png|jpg|jpeg|webp|svg)(?:\?[^"'\s]*)?/gi)?.find((u) => /logo|avatar|mark/i.test(u) && !/adobe-fonts-logo|spectrum/i.test(u)) || "";
+        if (banner || logo || og) {
+            return { bannerUrl: banner || og || null, logoUrl: logo || null };
+        }
+    } catch {}
+    return null;
+}
+
+let bingMediaCooldownUntil = 0;
+async function fetchBingFoundryImage(foundryName, kind = "logo") {
+    if (Date.now() < bingMediaCooldownUntil) return null;
+    const clean = String(foundryName || "").trim();
+    if (!clean) return null;
+    const q = kind === "banner"
+        ? `"${clean}" type foundry banner specimen`
+        : `"${clean}" type foundry logo`;
+    try {
+        const url = `https://www.bing.com/images/search?q=${encodeURIComponent(q)}&first=1`;
+        const res = await fetch(url, {
+            headers: { "User-Agent": USER_AGENT, "Accept-Language": "en-US,en;q=0.9" },
+            signal: AbortSignal.timeout(5500),
+        });
+        if (res.status === 429 || res.status === 403) {
+            bingMediaCooldownUntil = Date.now() + 10 * 60 * 1000;
+            return null;
+        }
+        if (!res.ok) return null;
+        const html = await res.text();
+        const slug = slugifyHandle(clean);
+        const candidates = [];
+        for (const m of html.matchAll(/murl&quot;:&quot;(https?:\/\/[^&"]+)&quot;/gi)) {
+            const imgUrl = m[1].replace(/\\u002f/gi, "/");
+            if (/ebayimg|amazon|walmart|shutterstock|istockphoto|alamy|123rf|dreamstime|depositphotos|vecteezy|freepik|pinterest|facebook\.com|instagram\.com|favicon/i.test(imgUrl)) {
+                continue;
+            }
+            let score = 0;
+            if (/myfonts\.com|fonts\.adobe\.com|fontsinuse\.com|behance\.net|cdn\.shopify\.com|typekit\.net|upload\.wikimedia\.org/i.test(imgUrl)) score += 30;
+            if (slug && imgUrl.toLowerCase().includes(slug.replace(/-/g, ""))) score += 25;
+            if (kind === "logo" && /logo|avatar|icon|mark|profile/i.test(imgUrl)) score += 20;
+            if (kind === "banner" && /banner|hero|cover|header|specimen|poster/i.test(imgUrl)) score += 20;
+            if (score >= 25) candidates.push({ imgUrl, score });
+        }
+        candidates.sort((a, b) => b.score - a.score);
+        return candidates[0]?.imgUrl || null;
+    } catch {}
+    return null;
+}
+
+async function enrichFoundryMedia(foundryName, existingLogo = null, existingBanner = null) {
+    let logoUrl = existingLogo || null;
+    let bannerUrl = existingBanner || null;
+    if (!logoUrl || !bannerUrl) {
+        const adobe = await fetchAdobeFoundryMedia(foundryName);
+        if (adobe) {
+            if (!logoUrl && adobe.logoUrl) logoUrl = adobe.logoUrl;
+            if (!bannerUrl && adobe.bannerUrl) bannerUrl = adobe.bannerUrl;
+        }
+    }
+    if (!logoUrl) logoUrl = await fetchBingFoundryImage(foundryName, "logo");
+    if (!bannerUrl) bannerUrl = await fetchBingFoundryImage(foundryName, "banner");
+    return { logoUrl, bannerUrl };
+}
+
+async function getFoundryLogoFast(foundryName) {
+    const clean = String(foundryName || "").trim();
+    if (!clean) return { ok: false };
+    const key = clean.toLowerCase();
+    const cache = loadFoundryCache();
+    const cached = cache.foundries[key];
+    if (cached && cached.logoUrl) return { ok: true, logoUrl: cached.logoUrl };
+    if (cached && cached.logoCheckedAt && Date.now() - Number(cached.logoCheckedAt) < 7 * 24 * 60 * 60 * 1000) {
+        return { ok: true, logoUrl: null };
+    }
+    const mf = await fetchMyFontsFoundry(clean, cache).catch(() => null);
+    let logoUrl = mf?.logoUrl || null;
+    if (!logoUrl) logoUrl = await fetchBingFoundryImage(clean, "logo");
+    cache.foundries[key] = {
+        ...(cached || { name: clean, description: "", isGeneric: true, source: "Local Library Metadata", url: null }),
+        logoUrl: logoUrl || null,
+        logoCheckedAt: Date.now(),
+    };
+    saveFoundryCache(cache);
+    return { ok: true, logoUrl: logoUrl || null };
+}
+
 async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
     const clean = String(foundryName || "").trim();
     if (!clean) return { ok: false, error: "Foundry name missing." };
@@ -582,7 +684,8 @@ async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
     // 1. Built-in Curated Reference (instant, rich multi-paragraph)
     const curated = CURATED_FOUNDRY_BIOS[key];
     if (curated && curated.description.length >= 160) {
-        cache.foundries[key] = { ...curated, v: CACHE_VERSION, logoUrl: null, fetchedAt: new Date().toISOString() };
+        const media = await enrichFoundryMedia(clean, cached?.logoUrl, cached?.bannerUrl);
+        cache.foundries[key] = { ...curated, ...media, v: CACHE_VERSION, fetchedAt: new Date().toISOString() };
         saveFoundryCache(cache);
         return { ok: true, profile: cache.foundries[key] };
     }
@@ -590,7 +693,8 @@ async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
     // 2. MyFonts official foundry collection JSON
     const mf = await fetchMyFontsFoundry(clean, cache);
     if (mf) {
-        cache.foundries[key] = { ...mf, v: CACHE_VERSION, fetchedAt: new Date().toISOString() };
+        const media = await enrichFoundryMedia(clean, mf.logoUrl || cached?.logoUrl, cached?.bannerUrl);
+        cache.foundries[key] = { ...mf, ...media, v: CACHE_VERSION, fetchedAt: new Date().toISOString() };
         saveFoundryCache(cache);
         return { ok: true, profile: cache.foundries[key] };
     }
@@ -598,11 +702,12 @@ async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
     // 3. FontsInUse commercial & indie foundry profile
     const fiu = await fetchFontsInUseBio(clean, "foundry");
     if (fiu && !isBadScrapedBio(fiu.description, clean, { requireNameMatch: false })) {
+        const media = await enrichFoundryMedia(clean, cached?.logoUrl, cached?.bannerUrl);
         cache.foundries[key] = {
             v: CACHE_VERSION,
             name: clean,
             description: fiu.description,
-            logoUrl: cached?.logoUrl || null,
+            ...media,
             source: "FontsInUse",
             url: fiu.url,
             fetchedAt: new Date().toISOString(),
@@ -617,11 +722,12 @@ async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
         (await fetchWikipediaFullBio(`${clean} type foundry`, { preferTitle: clean })) ||
         (await fetchWikipediaFullBio(`${clean} type designer`, { preferTitle: clean }));
     if (wiki) {
+        const media = await enrichFoundryMedia(clean, wiki.logoUrl || cached?.logoUrl, cached?.bannerUrl);
         cache.foundries[key] = {
             v: CACHE_VERSION,
             name: clean,
             description: wiki.description,
-            logoUrl: wiki.logoUrl,
+            ...media,
             source: "Wikipedia",
             url: wiki.url,
             fetchedAt: new Date().toISOString(),
@@ -631,18 +737,20 @@ async function getFoundryProfile(foundryName, { forceWeb = false } = {}) {
     }
 
     if (curated) {
-        cache.foundries[key] = { ...curated, v: CACHE_VERSION, logoUrl: null, fetchedAt: new Date().toISOString() };
+        const media = await enrichFoundryMedia(clean, cached?.logoUrl, cached?.bannerUrl);
+        cache.foundries[key] = { ...curated, ...media, v: CACHE_VERSION, fetchedAt: new Date().toISOString() };
         saveFoundryCache(cache);
         return { ok: true, profile: cache.foundries[key] };
     }
 
+    const media = await enrichFoundryMedia(clean, cached?.logoUrl, cached?.bannerUrl);
     return {
         ok: true,
         profile: {
             name: clean,
             description: "",
             isGeneric: true,
-            logoUrl: null,
+            ...media,
             source: "Local Library Metadata",
             url: null,
         },
@@ -881,5 +989,6 @@ async function getFontEditorialBio(fam, { forceWeb = false, skipSlowMyFonts = fa
 module.exports = {
     TRUSTED_WEB_SOURCES,
     getFoundryProfile,
+    getFoundryLogoFast,
     getFontEditorialBio,
 };

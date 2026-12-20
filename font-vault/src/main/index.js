@@ -39,7 +39,7 @@ const {
     deduplicateLibraryPhotos,
 } = require("./vaultStore");
 const { inspectFontGlyphs, renderSpecimenSvg } = require("./fontParser");
-const { getFoundryProfile, getFontEditorialBio } = require("./foundryService");
+const { getFoundryProfile, getFoundryLogoFast, getFontEditorialBio } = require("./foundryService");
 const { fetchVerifiedPostersForFont } = require("./posterEnricher");
 const {
     loadSnapshotData,
@@ -1460,6 +1460,10 @@ ipcMain.handle("adobe:deactivate", async (_ev, { familyId, facePostscripts, remo
 // Foundry Profiles & Font Editorial Descriptions (Lazy + Cached)
 ipcMain.handle("vault:get-foundry-profile", async (_ev, foundryName) => {
     return await getFoundryProfile(foundryName);
+});
+
+ipcMain.handle("vault:get-foundry-logo", async (_ev, foundryName) => {
+    return await getFoundryLogoFast(foundryName);
 });
 
 ipcMain.handle("vault:get-font-bio", async (_ev, familyId) => {

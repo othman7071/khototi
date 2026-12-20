@@ -2743,8 +2743,62 @@ button, input, select {
 }
 
 /* Dedicated Foundry Detail Page (Adobe Fonts Parity) */
+.af-foundry-hero {
+    position: relative;
+    width: 100%;
+    height: 156px;
+    background: linear-gradient(135deg, #1b1d24, #2b2f3a);
+    margin-bottom: 34px;
+}
+.af-foundry-banner-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+.af-foundry-hero-inner {
+    position: relative;
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 0 32px;
+}
+.af-foundry-logo-box {
+    position: absolute;
+    bottom: -36px;
+    left: 32px;
+    width: 78px;
+    height: 78px;
+    border-radius: 10px;
+    background: #ffffff;
+    color: #111111;
+    border: 1px solid var(--border);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 28px;
+    font-weight: 700;
+    overflow: hidden;
+}
+.af-foundry-logo-box img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    padding: 6px;
+    background: #ffffff;
+}
+.af-dir-avatar {
+    overflow: hidden;
+}
+.af-dir-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    padding: 4px;
+    background: #ffffff;
+}
 .af-foundry-wrap {
-    padding-top: 24px;
+    padding-top: 12px;
 }
 .af-foundry-header-grid {
     display: grid;

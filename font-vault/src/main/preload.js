@@ -82,6 +82,7 @@ contextBridge.exposeInMainWorld("fontVault", {
 
     // Foundry Profiles & Editorial Bios
     getFoundryProfile: (foundryName) => ipcRenderer.invoke("vault:get-foundry-profile", foundryName),
+    getFoundryLogo: (foundryName) => ipcRenderer.invoke("vault:get-foundry-logo", foundryName),
     getFontBio: (familyId) => ipcRenderer.invoke("vault:get-font-bio", familyId),
     backfillFoundries: () => ipcRenderer.invoke("vault:backfill-foundries"),
 
