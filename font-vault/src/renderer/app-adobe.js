@@ -66,6 +66,26 @@
         } catch {}
     };
 
+    function getFamilyFavKeys(fam) {
+        if (!fam) return [];
+        return [fam.id, fam.localVaultId, fam.catalogId].filter(Boolean);
+    }
+
+    function isFavorited(fam) {
+        return getFamilyFavKeys(fam).some((k) => state.favorites.has(k));
+    }
+
+    function toggleFavorite(fam) {
+        const keys = getFamilyFavKeys(fam);
+        if (isFavorited(fam)) {
+            keys.forEach((k) => state.favorites.delete(k));
+        } else {
+            keys.forEach((k) => state.favorites.add(k));
+        }
+        saveFavorites();
+        return isFavorited(fam);
+    }
+
     let toastTimer = null;
     function toast(msg) {
         const el = $("af-toast");
@@ -739,16 +759,13 @@
         icons.className = "af-fc-icons";
         const favBtn = document.createElement("button");
         favBtn.type = "button";
-        const isFav = state.favorites.has(fam.id);
+        const isFav = isFavorited(fam);
         favBtn.className = "af-icon-btn" + (isFav ? " is-fav" : "");
         favBtn.title = isFav ? "Remove favorite" : "Save to Favorites";
         favBtn.textContent = isFav ? "♥" : "♡";
         favBtn.onclick = (ev) => {
             ev.stopPropagation();
-            if (state.favorites.has(fam.id)) state.favorites.delete(fam.id);
-            else state.favorites.add(fam.id);
-            saveFavorites();
-            const now = state.favorites.has(fam.id);
+            const now = toggleFavorite(fam);
             favBtn.classList.toggle("is-fav", now);
             favBtn.textContent = now ? "♥" : "♡";
         };
@@ -943,7 +960,7 @@
             } else if (isIcon) {
                 return false;
             }
-            if (state.favoritesOnly && !state.favorites.has(f.id)) return false;
+            if (state.favoritesOnly && !isFavorited(f)) return false;
             if (state.activeOnly && !isActivated(f)) return false;
             if (packSet && !packSet.has(f.canonicalId) && !packSet.has(f.slug)) return false;
 
@@ -2133,15 +2150,13 @@
         // Favorite button
         const favBtn = $("af-fam-fav-btn");
         const syncFav = () => {
-            const on = state.favorites.has(fam.id);
+            const on = isFavorited(fam);
             favBtn.classList.toggle("is-fav", on);
             favBtn.querySelector(".af-heart").textContent = on ? "♥" : "♡";
         };
         syncFav();
         favBtn.onclick = () => {
-            if (state.favorites.has(fam.id)) state.favorites.delete(fam.id);
-            else state.favorites.add(fam.id);
-            saveFavorites();
+            toggleFavorite(fam);
             syncFav();
         };
 
@@ -3230,6 +3245,7 @@
                 const match = byName.get(k);
                 if (match) {
                     match.localVaultId = lf.id;
+                    lf.catalogId = match.id;
                     match.downloaded = true;
                     if (isTelegramFont(lf)) {
                         match.source = lf.source;
