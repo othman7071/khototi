@@ -2932,11 +2932,13 @@
         });
         $("af-top-search-form")?.addEventListener("submit", (e) => {
             e.preventDefault();
+            clearTimeout(sTimer);
             state.search = topSearch.value;
             state.page = 1;
             navigate("browse");
         });
         topClear?.addEventListener("click", () => {
+            clearTimeout(sTimer);
             topSearch.value = "";
             topClear.classList.add("hidden");
             state.search = "";
