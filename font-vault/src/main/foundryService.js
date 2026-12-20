@@ -214,7 +214,7 @@ function stripHtmlPreserveParagraphs(html) {
         .trim();
 }
 
-const CACHE_VERSION = 6;
+const CACHE_VERSION = 7;
 
 function isBadScrapedBio(text, targetName = "", { requireNameMatch = false } = {}) {
     const t = String(text || "").trim();
@@ -581,7 +581,23 @@ async function fetchAdobeFoundryMedia(foundryName) {
                 html.match(/class=["'][^"']*foundry-info--background-image[^"']*["'][^>]*src=["']([^"']+)["']/i)?.[1] ||
                 "";
             const bannerUrl = bgMatch && !/default_foundry_background/i.test(bgMatch) ? bgMatch : null;
-            const logoUrl = html.match(/<foundry-logo[^>]+image-url=["']([^"']+)["']/i)?.[1] || null;
+            let logoUrl = html.match(/<foundry-logo[^>]+image-url=["']([^"']+)["']/i)?.[1] || null;
+            if (logoUrl && !/\.(png|jpe?g|webp|svg)(\?|$)/i.test(logoUrl)) {
+                try {
+                    const lr = await fetch(logoUrl, { headers: { "User-Agent": USER_AGENT }, signal: AbortSignal.timeout(4000) });
+                    if (lr.ok) {
+                        const buf = Buffer.from(await lr.arrayBuffer());
+                        const head = buf.slice(0, 64).toString("utf8").trim();
+                        if (head.startsWith("<svg") || head.startsWith("<?xml")) {
+                            logoUrl = `data:image/svg+xml;base64,${buf.toString("base64")}`;
+                        } else if (buf[0] === 0x89 && buf[1] === 0x50) {
+                            logoUrl = `data:image/png;base64,${buf.toString("base64")}`;
+                        } else if (buf.slice(0, 4).toString("ascii") === "RIFF") {
+                            logoUrl = `data:image/webp;base64,${buf.toString("base64")}`;
+                        }
+                    }
+                } catch {}
+            }
             if (bannerUrl || logoUrl) {
                 return { bannerUrl, logoUrl };
             }
@@ -619,11 +635,13 @@ async function fetchBingFoundryImage(foundryName, kind = "logo") {
                 continue;
             }
             let score = 0;
-            if (/myfonts\.com|fonts\.adobe\.com|assets\.fonts\.adobe\.com|fontsinuse\.com|behance\.net|typekit\.net/i.test(imgUrl)) score += 30;
-            if (slugCompact.length >= 3 && imgUrl.toLowerCase().includes(slugCompact)) score += 25;
+            const isTrustedHost = /myfonts\.com|fonts\.adobe\.com|assets\.fonts\.adobe\.com|fontsinuse\.com|behance\.net|typekit\.net/i.test(imgUrl);
+            const hasSlug = slugCompact.length >= 3 && imgUrl.toLowerCase().includes(slugCompact);
+            if (isTrustedHost) score += 30;
+            if (hasSlug) score += 25;
             if (kind === "logo" && /logo|avatar|icon|mark|profile/i.test(imgUrl)) score += 20;
             if (kind === "banner" && /banner|hero|cover|header|specimen|poster/i.test(imgUrl)) score += 20;
-            if (score >= 45) candidates.push({ imgUrl, score });
+            if ((isTrustedHost || hasSlug) && score >= 35) candidates.push({ imgUrl, score });
         }
         candidates.sort((a, b) => b.score - a.score);
         return candidates[0]?.imgUrl || null;

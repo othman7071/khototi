@@ -2757,15 +2757,18 @@ button, input, select {
     display: block;
 }
 .af-foundry-hero-inner {
-    position: relative;
+    position: absolute;
+    inset: 0;
     max-width: 1200px;
     margin: 0 auto;
     padding: 0 32px;
+    pointer-events: none;
 }
 .af-foundry-logo-box {
     position: absolute;
     bottom: -36px;
     left: 32px;
+    pointer-events: auto;
     width: 78px;
     height: 78px;
     border-radius: 10px;
