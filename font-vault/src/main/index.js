@@ -1600,6 +1600,28 @@ ipcMain.handle("v8:get-foundries-directory", async (_ev, limit = 400) => {
     return getFoundriesDirectory(limit);
 });
 
+ipcMain.handle("v8:stat-preview-files", async (_ev, urls) => {
+    const { fileURLToPath } = require("url");
+    const sizes = {};
+    const list = Array.isArray(urls) ? urls.slice(0, 64) : [];
+    for (const raw of list) {
+        if (typeof raw !== "string" || !raw) continue;
+        try {
+            let localPath = "";
+            if (/^file:\/\//i.test(raw)) localPath = fileURLToPath(raw);
+            else if (/^[a-zA-Z]:\\/.test(raw) || raw.startsWith("/")) localPath = raw;
+            if (!localPath) {
+                sizes[raw] = -1;
+                continue;
+            }
+            sizes[raw] = fs.statSync(localPath).size;
+        } catch {
+            sizes[raw] = -1;
+        }
+    }
+    return { ok: true, sizes };
+});
+
 ipcMain.handle("adobe:activate-batch", async (_ev, { familyIds = [], deactivateOthers = false }) => {
     const db = loadVaultDb();
     const targetSet = new Set((familyIds || []).map(String));

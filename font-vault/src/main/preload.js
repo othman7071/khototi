@@ -126,6 +126,7 @@ contextBridge.exposeInMainWorld("fontVault", {
     v8FetchFontPosters: (payload) => invoke("v8:fetch-font-posters", payload),
     v8GetSimilarFonts: (payload) => invoke("v8:get-similar-fonts", payload),
     v8GetFoundriesDirectory: (limit) => invoke("v8:get-foundries-directory", limit),
+    v8StatPreviewFiles: (urls) => invoke("v8:stat-preview-files", urls),
 
     // OS Helpers & App Updates
     openExternal: (url) => invoke("app:open-external", url),

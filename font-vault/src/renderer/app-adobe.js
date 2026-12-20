@@ -105,6 +105,7 @@
         const alias = `AFFont_${safeKey}`;
         const url = toFileUrl(urlOrPath);
         if (state.registeredFonts.get(alias) === url) return alias;
+        const isUpdate = state.registeredFonts.has(alias);
         state.registeredFonts.set(alias, url);
 
         const fmt = /\.woff2(\?.*)?$/i.test(url)
@@ -118,16 +119,116 @@
                   : "";
         const varCss = isVar ? " font-weight: 100 900; font-stretch: 50% 200%;" : "";
         const cssRule = `@font-face { font-family: "${alias}"; src: url("${url}")${fmt};${varCss} font-display: swap; }`;
+        const dynStyle = $("af-dynamic-fonts");
         const existingNode = state.fontStyleNodes.get(alias);
         if (existingNode) {
             existingNode.textContent = cssRule;
-        } else {
-            const node = document.createElement("style");
-            node.textContent = cssRule;
-            $("af-dynamic-fonts")?.appendChild(node);
-            state.fontStyleNodes.set(alias, node);
+            return alias;
         }
+        // Never append <style> inside <style id="af-dynamic-fonts"> — insert rules into its sheet directly
+        if (!isUpdate && dynStyle?.sheet) {
+            try {
+                dynStyle.sheet.insertRule(cssRule, dynStyle.sheet.cssRules.length);
+                return alias;
+            } catch {}
+        }
+        const node = document.createElement("style");
+        node.textContent = cssRule;
+        document.head.appendChild(node);
+        state.fontStyleNodes.set(alias, node);
         return alias;
+    }
+
+    // Viewport-only batched card font loader (prevents Skia decode freezes & skips corrupt/giant preview files on cards)
+    const PREVIEW_MIN_BYTES = 512;
+    const PREVIEW_MAX_BYTES = 512 * 1024;
+    const previewFileSizeCache = new Map();
+    const cardFontQueue = [];
+    let cardFontFlushScheduled = false;
+    let cardFontObserver = null;
+
+    function isPreviewUrlBlockedForCard(urlOrPath) {
+        if (!urlOrPath) return false;
+        const size = previewFileSizeCache.get(urlOrPath);
+        if (typeof size !== "number" || size < 0) return false;
+        return size < PREVIEW_MIN_BYTES || size > PREVIEW_MAX_BYTES;
+    }
+
+    async function flushCardFontQueue() {
+        cardFontFlushScheduled = false;
+        if (cardFontQueue.length === 0) return;
+        const batch = cardFontQueue.splice(0, 4).filter((item) => item.spec.isConnected);
+        if (batch.length > 0 && window.fontVault?.v8StatPreviewFiles) {
+            const toStat = [];
+            const seen = new Set();
+            for (const item of batch) {
+                if (item.url && !previewFileSizeCache.has(item.url) && !seen.has(item.url)) {
+                    seen.add(item.url);
+                    toStat.push(item.url);
+                }
+            }
+            if (toStat.length > 0) {
+                try {
+                    const res = await window.fontVault.v8StatPreviewFiles(toStat);
+                    if (res?.ok && res.sizes) {
+                        for (const [k, v] of Object.entries(res.sizes)) {
+                            previewFileSizeCache.set(k, v);
+                        }
+                    }
+                } catch {}
+            }
+        }
+        for (const item of batch) {
+            if (!item.spec.isConnected || isPreviewUrlBlockedForCard(item.url)) continue;
+            const alias = ensureFontFace(item.url, item.key, item.isVar);
+            if (alias) item.spec.style.fontFamily = `"${alias}", sans-serif`;
+        }
+        if (cardFontQueue.length > 0 && !cardFontFlushScheduled) {
+            cardFontFlushScheduled = true;
+            requestAnimationFrame(flushCardFontQueue);
+        }
+    }
+
+    function enqueueCardFont(spec, url, key, isVar) {
+        if (!spec || !url) return;
+        if (isPreviewUrlBlockedForCard(url)) return;
+        cardFontQueue.push({ spec, url, key, isVar });
+        if (!cardFontFlushScheduled) {
+            cardFontFlushScheduled = true;
+            requestAnimationFrame(flushCardFontQueue);
+        }
+    }
+
+    function getCardFontObserver() {
+        if (cardFontObserver || typeof IntersectionObserver === "undefined") return cardFontObserver;
+        cardFontObserver = new IntersectionObserver(
+            (entries) => {
+                for (const entry of entries) {
+                    if (!entry.isIntersecting) continue;
+                    const spec = entry.target;
+                    cardFontObserver.unobserve(spec);
+                    const url = spec.dataset.fontUrl;
+                    const key = spec.dataset.fontKey;
+                    const isVar = spec.dataset.fontVar === "1";
+                    if (url) enqueueCardFont(spec, url, key, isVar);
+                }
+            },
+            { rootMargin: "200px 0px", threshold: 0.01 }
+        );
+        return cardFontObserver;
+    }
+
+    function scheduleCardFontLoad(spec, url, key, isVar) {
+        if (!spec || !url) return;
+        const obs = getCardFontObserver();
+        if (!obs) {
+            enqueueCardFont(spec, url, key, isVar);
+            return;
+        }
+        spec.dataset.fontUrl = url;
+        spec.dataset.fontKey = key || "font";
+        spec.dataset.fontVar = isVar ? "1" : "0";
+        obs.observe(spec);
     }
 
     function getPrimaryPreviewUrl(fam) {
@@ -452,7 +553,6 @@
         card.addEventListener("click", () => navigate("family", { family: fam }));
 
         const previewUrl = getPrimaryPreviewUrl(fam);
-        const alias = ensureFontFace(previewUrl, fam.canonicalId || fam.id, fam.isVariable);
         const isAr = fam.supports_arabic || fam.script === "AR" || fam.script === "AR/EN";
         const sample = isAr && !hasArabic(state.sampleText)
             ? "على غرار الكلمات والجمل، تتميز أشكال الأحرف بأسلوب"
@@ -483,7 +583,13 @@
         // Live specimen sits underneath posters and serves as the LAST carousel slide
         const spec = document.createElement("div");
         spec.className = "af-fc-specimen";
-        spec.style.fontFamily = alias ? `"${alias}", sans-serif` : "";
+        const safeKey = String(fam.canonicalId || fam.id || "font").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
+        const knownAlias = `AFFont_${safeKey}`;
+        if (previewUrl && state.registeredFonts.has(knownAlias) && !isPreviewUrlBlockedForCard(previewUrl)) {
+            spec.style.fontFamily = `"${knownAlias}", sans-serif`;
+        } else if (previewUrl) {
+            scheduleCardFontLoad(spec, previewUrl, fam.canonicalId || fam.id, Boolean(fam.isVariable));
+        }
         spec.style.fontSize = `${state.fontSize}px`;
         if (isAr) spec.dir = "rtl";
         spec.textContent = sample;
