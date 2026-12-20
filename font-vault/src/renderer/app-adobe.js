@@ -278,6 +278,8 @@
         return "";
     }
 
+    const DEAD_OR_BLOCKED_THUMB_RE = /fontsquirrel\.com|dafontfile\.org|elements-preview-images-0\.imgix\.net|blogger\.googleusercontent\.com|sun9-\d+\.userapi\.com|creativefabrica\.com\/wp-content\/uploads\//i;
+
     function getAllowedThumbs(fam) {
         if (!fam) return [];
         const out = [];
@@ -285,7 +287,7 @@
             if (!u) return;
             const s = String(u);
             if (/^https?:\/\//i.test(s)) {
-                out.push(s);
+                if (!DEAD_OR_BLOCKED_THUMB_RE.test(s)) out.push(s);
             } else if (isTelegramFont(fam) && !/web_thumbnails|vault_snapshots|generated_thumbnails/i.test(s)) {
                 out.push(s);
             }
