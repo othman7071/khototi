@@ -510,7 +510,7 @@ async function fetchFontsInUseBio(query, kind = "foundry") {
         ).replace(/^Fonts from the foundry [“"][^”"]+[”"] in use\.?\s*/i, "");
 
         const fullBio = pTags.length > 0 ? pTags.slice(0, 8).join("\n\n") : metaDesc;
-        if (fullBio && fullBio.length >= 30) {
+        if (fullBio && fullBio.length >= 60) {
             return {
                 description: fullBio.slice(0, 8000),
                 source: "FontsInUse",
