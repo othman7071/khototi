@@ -10,6 +10,7 @@ qa/screenshots/
 qa/fixtures/.cache/
 qa/fixtures/generated/
 catalog-builder/raw_cache/
+catalog-builder/cache/
 catalog-builder/incoming/
 catalog-builder/external_todo.html
 vault_snapshots/

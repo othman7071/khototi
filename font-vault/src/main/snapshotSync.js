@@ -16,6 +16,150 @@ const USER_AGENT =
 const CONTRAST_NAMES = ["", "low", "medium", "high"];
 const WIDTH_NAMES = ["", "condensed", "normal", "extended"];
 
+// Phase M0 — v2 Canonical Taxonomy & Normalization Helpers (docs/metadata/README.md Section 5 & 6.4)
+const CATEGORY_ALIAS_MAP = {
+    "sans": "Sans Serif",
+    "sans-serif": "Sans Serif",
+    "sans serif": "Sans Serif",
+    "serif": "Serif",
+    "slab": "Slab Serif",
+    "slab-serif": "Slab Serif",
+    "slab serif": "Slab Serif",
+    "display": "Display",
+    "decorative": "Display",
+    "script": "Script",
+    "calligraphy": "Script",
+    "handwritten": "Handwritten",
+    "handwriting": "Handwritten",
+    "brush": "Handwritten",
+    "mono": "Monospace",
+    "monospace": "Monospace",
+    "code": "Monospace",
+    "blackletter": "Blackletter",
+    "gothic": "Blackletter",
+    "symbol": "Symbol & Icon",
+    "symbols": "Symbol & Icon",
+    "icon": "Symbol & Icon",
+    "icons": "Symbol & Icon",
+    "dingbat": "Symbol & Icon",
+    "dingbats": "Symbol & Icon",
+    "ornament": "Symbol & Icon",
+    "symbol & icon": "Symbol & Icon",
+};
+
+const ARABIC_STYLE_ALIAS_MAP = {
+    "naskh": "naskh",
+    "نسخ": "naskh",
+    "modern-sans": "modern-sans",
+    "modern sans": "modern-sans",
+    "هندسي": "modern-sans",
+    "geometric": "modern-sans",
+    "عصري مبسط": "modern-sans",
+    "kufi": "kufi",
+    "kufic": "kufi",
+    "كوفي": "kufi",
+    "ruqah": "ruqah",
+    "ruqaa": "ruqah",
+    "ruq'ah": "ruqah",
+    "رقعة": "ruqah",
+    "thuluth": "thuluth",
+    "ثلث": "thuluth",
+    "diwani": "diwani",
+    "ديواني": "diwani",
+    "nastaliq": "nastaliq",
+    "نستعليق": "nastaliq",
+    "maghribi": "maghribi",
+    "مغربي": "maghribi",
+    "freehand": "freehand",
+    "handwritten": "freehand",
+    "brush": "freehand",
+    "حر": "freehand",
+    "حر ويدوي": "freehand",
+    "display-arabic": "display-arabic",
+    "display": "display-arabic",
+    "عناوين": "display-arabic",
+    "عناوين وزخرفي": "display-arabic",
+};
+
+const ARABIC_TECH_FLAG_SPECS = [
+    ["hasWorkingTashkeel", "tashkeel"],
+    ["hasKashida", "kashida"],
+    ["supportsPersian", "persian"],
+    ["supportsUrdu", "urdu"],
+    ["supportsKurdish", "kurdish"],
+    ["hasArabicNumerals", "arnum"],
+    ["isBilingualBalanced", "balanced"],
+];
+const VALID_ARABIC_TECH_SET = new Set(ARABIC_TECH_FLAG_SPECS.map(([, token]) => token));
+
+function normalizeCategories(rawList) {
+    if (!Array.isArray(rawList) || rawList.length === 0) return [];
+    const out = [];
+    const seen = new Set();
+    for (const raw of rawList) {
+        const key = String(raw || "").trim().toLowerCase();
+        if (!key || key === "variable") continue;
+        const canonical = CATEGORY_ALIAS_MAP[key];
+        if (canonical && !seen.has(canonical)) {
+            seen.add(canonical);
+            out.push(canonical);
+        }
+    }
+    return out;
+}
+
+function normalizeArabicStyles(rawList, supportsArabic) {
+    if (!supportsArabic || !Array.isArray(rawList) || rawList.length === 0) return [];
+    const out = [];
+    const seen = new Set();
+    for (const raw of rawList) {
+        const key = String(raw || "").trim().toLowerCase();
+        if (!key) continue;
+        const slug = ARABIC_STYLE_ALIAS_MAP[key];
+        if (slug && !seen.has(slug)) {
+            seen.add(slug);
+            out.push(slug);
+        }
+    }
+    return out;
+}
+
+function extractArabicTechFlags(f, supportsArabic) {
+    if (!supportsArabic || !f) return [];
+    const out = [];
+    const seen = new Set();
+    for (const [field, token] of ARABIC_TECH_FLAG_SPECS) {
+        if (f[field]) {
+            seen.add(token);
+            out.push(token);
+        }
+    }
+    if (Array.isArray(f.arTech)) {
+        for (const raw of f.arTech) {
+            const token = String(raw || "").trim().toLowerCase();
+            if (VALID_ARABIC_TECH_SET.has(token) && !seen.has(token)) {
+                seen.add(token);
+                out.push(token);
+            }
+        }
+    }
+    return out;
+}
+
+function normalizeXHeightBucket(xHeight, xHeightRatio) {
+    const xhNum = Number(xHeight);
+    if (xhNum === 1 || xhNum === 2 || xhNum === 3) return xhNum;
+    const ratio = (typeof xHeightRatio === "number" && Number.isFinite(xHeightRatio) && xHeightRatio > 0 && xHeightRatio < 1)
+        ? xHeightRatio
+        : (Number.isFinite(xhNum) && xhNum > 0 && xhNum < 1 ? xhNum : 0);
+    if (ratio > 0) {
+        if (ratio < 0.48) return 1;
+        if (ratio <= 0.54) return 2;
+        return 3;
+    }
+    return 0;
+}
+
 let memoryCache = null;
 
 function toFileUrl(absPath) {
@@ -240,23 +384,14 @@ function projectSnapshotFontForRenderer(f, dlRec = null, localMatch = null) {
     const hasEn = scripts.some((s) => /latin/i.test(s));
     const scriptBadge = hasAr && hasEn ? "AR/EN" : hasAr ? "AR" : "EN";
 
+    const normCategories = normalizeCategories(f.categories);
+    const normArabicStyles = normalizeArabicStyles(f.arabicStyles, hasAr);
+    const arabicTechFlags = extractArabicTechFlags(f, hasAr);
+    const xHeightBucket = normalizeXHeightBucket(f.xHeight, f.xHeightRatio);
+
     const styleTokens = new Set();
-    for (const c of f.categories || []) styleTokens.add(String(c).toLowerCase());
-    const arMap = {
-        "نسخ": "naskh",
-        "كوفي": "kufic",
-        "رقعة": "ruqaa",
-        "ديواني": "diwani",
-        "ثلث": "thuluth",
-        "حر": "handwritten",
-        "عناوين": "display",
-        "هندسي": "geometric",
-        "مطبعي": "editorial",
-    };
-    for (const a of f.arabicStyles || []) {
-        const key = arMap[a] || String(a).toLowerCase();
-        styleTokens.add(key);
-    }
+    for (const c of normCategories) styleTokens.add(c);
+    for (const a of normArabicStyles) styleTokens.add(a);
 
     const contrastNum = Number(f.contrast || 0);
     const widthNum = Number(f.widthMin || 2);
@@ -358,8 +493,10 @@ function projectSnapshotFontForRenderer(f, dlRec = null, localMatch = null) {
         supports_arabic: hasAr,
         scripts,
         languages: Array.isArray(f.languages) ? f.languages : [],
-        categories: Array.isArray(f.categories) ? f.categories : [],
-        arabicStyles: Array.isArray(f.arabicStyles) ? f.arabicStyles : [],
+        categories: normCategories,
+        arabicStyles: normArabicStyles,
+        arabicTechFlags,
+        subStyle: f.subStyle || null,
         styles: Array.from(styleTokens),
         stylesCount: Boolean(f.isVariable || (faces || []).some((fc) => fc.isVariable))
             ? Math.max(Array.isArray(faces) ? faces.length : 0, Number(f.stylesCount || 1))
@@ -368,24 +505,41 @@ function projectSnapshotFontForRenderer(f, dlRec = null, localMatch = null) {
         weightMin: Number(f.weightMin || 400),
         weightMax: Number(f.weightMax || f.weightMin || 400),
         weightClass: Number(f.weightMin || 400),
-        opticalWeight: Number(f.weightMin || 400),
+        opticalWeight: Number(f.visualWeight || f.weightMin || 400),
+        visualWeight: typeof f.visualWeight === "number" && Number.isFinite(f.visualWeight) ? Math.round(f.visualWeight) : null,
         widthMin: Number(f.widthMin || 2),
         widthMax: Number(f.widthMax || f.widthMin || 2),
         widthProportion: WIDTH_NAMES[widthNum] || "normal",
-        xHeight: Number(f.xHeight || 0),
+        xHeight: xHeightBucket,
+        xHeightRatio: typeof f.xHeightRatio === "number" && Number.isFinite(f.xHeightRatio) ? f.xHeightRatio : null,
+        xHeightBasis: f.xHeightBasis || null,
         contrastNum,
         contrast: CONTRAST_NAMES[contrastNum] || "medium",
+        contrastRatio: typeof f.contrastRatio === "number" && Number.isFinite(f.contrastRatio) ? f.contrastRatio : null,
         hasItalic: Boolean(f.hasItalic),
         hasBackslant: Boolean(f.hasBackslant),
         isColor: Boolean(f.isColor),
         capsOnly: Boolean(f.capsOnly),
-        hasTashkeel: Boolean(f.hasTashkeel),
-        hasArabicNumerals: Boolean(f.hasArabicNumerals),
+        isBrokenOrSymbol: Boolean(f.isBrokenOrSymbol),
+        hasTashkeel: hasAr && Boolean(f.hasTashkeel || f.hasTashkeelGlyphs),
+        hasWorkingTashkeel: hasAr && Boolean(f.hasWorkingTashkeel),
+        hasKashida: hasAr && Boolean(f.hasKashida),
+        supportsPersian: hasAr && Boolean(f.supportsPersian),
+        supportsUrdu: hasAr && Boolean(f.supportsUrdu),
+        supportsKurdish: hasAr && Boolean(f.supportsKurdish),
+        hasArabicNumerals: hasAr && Boolean(f.hasArabicNumerals),
+        isBilingualBalanced: hasAr && Boolean(f.isBilingualBalanced),
         capabilities: {
             isVariable: Boolean(f.isVariable),
             hasItalic: Boolean(f.hasItalic),
-            supportsTashkeel: Boolean(f.hasTashkeel),
-            supportsArabicIndicNumerals: Boolean(f.hasArabicNumerals),
+            supportsTashkeel: hasAr && Boolean(f.hasWorkingTashkeel || f.hasTashkeel),
+            hasWorkingTashkeel: hasAr && Boolean(f.hasWorkingTashkeel),
+            hasKashida: hasAr && Boolean(f.hasKashida),
+            supportsPersian: hasAr && Boolean(f.supportsPersian),
+            supportsUrdu: hasAr && Boolean(f.supportsUrdu),
+            supportsKurdish: hasAr && Boolean(f.supportsKurdish),
+            supportsArabicIndicNumerals: hasAr && Boolean(f.hasArabicNumerals),
+            isBilingualBalanced: hasAr && Boolean(f.isBilingualBalanced),
         },
         features: Array.isArray(f.features) ? f.features : [],
         tags: Array.isArray(f.tags) ? f.tags : [],
@@ -483,6 +637,13 @@ function getSlimCatalogIndexJson(forceRebuild = false) {
         }
 
         const hasDirect = Array.isArray(f.mirrors) && f.mirrors.some((m) => m.downloadType === "direct_archive" && m.url);
+        const hasAr = Array.isArray(f.scripts) && f.scripts.some((s) => /arab/i.test(s));
+        const normCats = normalizeCategories(f.categories);
+        const normArStyles = normalizeArabicStyles(f.arabicStyles, hasAr);
+        const arTech = extractArabicTechFlags(f, hasAr);
+        const xhBucket = normalizeXHeightBucket(f.xHeight, f.xHeightRatio);
+        const wdMin = Number(f.widthMin || 2);
+        const wdMax = Number(f.widthMax || wdMin);
         const rowObj = {
             c: f.canonicalId,
             f: f.family,
@@ -493,22 +654,22 @@ function getSlimCatalogIndexJson(forceRebuild = false) {
             fiu: f.fontsInUseCount || 0,
             sc: f.scripts || [],
             lg: f.languages || [],
-            ct: f.categories || [],
-            ar: f.arabicStyles || [],
+            ct: normCats,
+            ar: normArStyles,
             st: f.isVariable
                 ? Math.max(Number(f.stylesCount || 1), Array.isArray(f.weightManifest) ? f.weightManifest.length : 0)
                 : ((Array.isArray(f.weightManifest) && f.weightManifest.length > 0) ? f.weightManifest.length : (f.stylesCount || 1)),
             v: f.isVariable ? 1 : 0,
             w0: f.weightMin || 400,
             w1: f.weightMax || f.weightMin || 400,
-            wd: f.widthMin || 2,
-            xh: f.xHeight || 0,
-            cn: f.contrast || 0,
+            wd: wdMin,
+            xh: xhBucket,
+            cn: Number(f.contrast || 0),
             it: f.hasItalic ? 1 : 0,
             cl: f.isColor ? 1 : 0,
             cp: f.capsOnly ? 1 : 0,
-            tk: f.hasTashkeel ? 1 : 0,
-            nu: f.hasArabicNumerals ? 1 : 0,
+            tk: hasAr && f.hasTashkeel ? 1 : 0,
+            nu: hasAr && f.hasArabicNumerals ? 1 : 0,
             fe: f.features || [],
             tg: f.tags || [],
             p: f.popularity?.score || 0,
@@ -519,6 +680,20 @@ function getSlimCatalogIndexJson(forceRebuild = false) {
             mc: Array.isArray(f.mirrors) ? f.mirrors.length : 0,
             dl: dlRec?.faces?.length ? 1 : 0,
         };
+        if (arTech.length > 0) rowObj.arTech = arTech;
+        if (f.subStyle) rowObj.ss = String(f.subStyle);
+        if (typeof f.visualWeight === "number" && Number.isFinite(f.visualWeight) && f.visualWeight > 0) {
+            rowObj.vw = Math.round(f.visualWeight);
+        }
+        if (f.isBrokenOrSymbol) rowObj.bs = 1;
+        if (wdMax !== wdMin) rowObj.wd1 = wdMax;
+        if (typeof f.xHeightRatio === "number" && Number.isFinite(f.xHeightRatio) && f.xHeightRatio > 0) {
+            rowObj.xhr = f.xHeightRatio;
+        }
+        if (f.xHeightBasis) rowObj.xhb = String(f.xHeightBasis);
+        if (typeof f.contrastRatio === "number" && Number.isFinite(f.contrastRatio) && f.contrastRatio > 0) {
+            rowObj.cnr = f.contrastRatio;
+        }
         // Pre-baked posterUrls omitted while client-side poster fetching is active
         rows.push(rowObj);
     }
@@ -670,7 +845,7 @@ function registerExtractedSnapshotFamily(canonFont, parsedFaces, bestParsed, ext
             fontDescription: canonFont.fontDescription || bestParsed?.fontDescription || "",
             script: bestParsed?.script || (canonFont.scripts?.includes("Arabic") ? "AR" : "EN"),
             supports_arabic: Boolean(bestParsed?.supports_arabic || canonFont.scripts?.includes("Arabic")),
-            styles: Array.from(new Set([...(canonFont.categories || []).map((c) => c.toLowerCase()), ...(bestParsed?.styles || [])])),
+            styles: Array.from(new Set([...normalizeCategories(canonFont.categories), ...(bestParsed?.styles || [])])),
             weightClass: bestParsed?.weightClass || canonFont.weightMin || 400,
             opticalWeight: bestParsed?.opticalWeight || canonFont.weightMin || 400,
             contrast: bestParsed?.contrast || CONTRAST_NAMES[canonFont.contrast] || "medium",
@@ -1179,4 +1354,8 @@ module.exports = {
     syncSnapshotsFromRemote,
     getFontMirrors,
     isDownloadedSnapshotFont,
+    normalizeCategories,
+    normalizeArabicStyles,
+    extractArabicTechFlags,
+    normalizeXHeightBucket,
 };

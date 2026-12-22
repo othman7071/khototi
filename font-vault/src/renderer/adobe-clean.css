@@ -1015,6 +1015,41 @@ select option {
     border-color: var(--solid-bg);
 }
 
+.af-tag-pill.has-count {
+    justify-content: space-between;
+    gap: 6px;
+}
+
+.af-pill-lbl {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.af-pill-cnt {
+    flex-shrink: 0;
+    font-size: 10px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    color: var(--ink-muted);
+}
+
+.af-tag-pill.active .af-pill-cnt {
+    color: var(--solid-ink);
+    opacity: 0.8;
+}
+
+.af-tag-pill.is-empty {
+    opacity: 0.52;
+    border-style: dashed;
+}
+
+.af-tag-pill.is-empty:hover,
+.af-tag-pill.is-empty.active {
+    opacity: 1;
+}
+
 /* Sticky Sidebar Footer */
 .af-sidebar-footer {
     display: grid;

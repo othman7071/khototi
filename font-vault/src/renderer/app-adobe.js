@@ -44,6 +44,7 @@
         techColor: false,
         features: new Set(),
         arStyles: new Set(),
+        arTech: new Set(),
         tags: new Set(),
         foundry: "",
         packId: "",
@@ -110,6 +111,162 @@
         return /[\u0600-\u06FF]/.test(String(text || ""));
     }
 
+    // ==================== PHASE M0: CANONICAL TAXONOMY & NORMALIZATION ====================
+    const CANONICAL_ARABIC_STYLES = [
+        { id: "naskh", en: "Naskh", ar: "نسخ" },
+        { id: "modern-sans", en: "Modern Sans", ar: "عصري مبسط" },
+        { id: "kufi", en: "Kufi", ar: "كوفي" },
+        { id: "ruqah", en: "Ruq'ah", ar: "رقعة" },
+        { id: "thuluth", en: "Thuluth", ar: "ثلث" },
+        { id: "diwani", en: "Diwani", ar: "ديواني" },
+        { id: "nastaliq", en: "Nastaliq", ar: "نستعليق" },
+        { id: "maghribi", en: "Maghribi", ar: "مغربي" },
+        { id: "freehand", en: "Freehand", ar: "حر ويدوي" },
+        { id: "display-arabic", en: "Display", ar: "عناوين وزخرفي" },
+    ];
+    const ARABIC_STYLE_BY_ID = new Map(CANONICAL_ARABIC_STYLES.map((s) => [s.id, s]));
+
+    const ARABIC_TECH_FLAGS = [
+        { id: "tashkeel", field: "hasWorkingTashkeel", label: "Working Tashkeel", title: "Verified GPOS mark/mkmk diacritic positioning" },
+        { id: "kashida", field: "hasKashida", label: "Kashida", title: "Supports Arabic elongation / tatweel (U+0640)" },
+        { id: "persian", field: "supportsPersian", label: "Persian", title: "Includes Persian letters (پ چ ژ گ)" },
+        { id: "urdu", field: "supportsUrdu", label: "Urdu", title: "Includes Urdu letters (ٹ ڈ ڑ ے)" },
+        { id: "kurdish", field: "supportsKurdish", label: "Kurdish", title: "Includes Sorani Kurdish letters (ڕ ڵ ۆ ێ)" },
+        { id: "arnum", field: "hasArabicNumerals", label: "Arabic Numerals", title: "Includes Arabic-Indic digits (٠–٩)" },
+        { id: "balanced", field: "isBilingualBalanced", label: "Bilingual Balanced", title: "Balanced Arabic & Latin optical height" },
+    ];
+    const ARABIC_TECH_BY_ID = new Map(ARABIC_TECH_FLAGS.map((f) => [f.id, f]));
+
+    const CATEGORY_ALIAS_MAP = {
+        "sans": "Sans Serif",
+        "sans-serif": "Sans Serif",
+        "sans serif": "Sans Serif",
+        "serif": "Serif",
+        "slab": "Slab Serif",
+        "slab-serif": "Slab Serif",
+        "slab serif": "Slab Serif",
+        "display": "Display",
+        "decorative": "Display",
+        "script": "Script",
+        "calligraphy": "Script",
+        "handwritten": "Handwritten",
+        "handwriting": "Handwritten",
+        "brush": "Handwritten",
+        "mono": "Monospace",
+        "monospace": "Monospace",
+        "code": "Monospace",
+        "blackletter": "Blackletter",
+        "gothic": "Blackletter",
+        "symbol": "Symbol & Icon",
+        "symbols": "Symbol & Icon",
+        "icon": "Symbol & Icon",
+        "icons": "Symbol & Icon",
+        "dingbat": "Symbol & Icon",
+        "dingbats": "Symbol & Icon",
+        "ornament": "Symbol & Icon",
+        "symbol & icon": "Symbol & Icon",
+    };
+
+    const ARABIC_STYLE_ALIAS_MAP = {
+        "naskh": "naskh",
+        "نسخ": "naskh",
+        "modern-sans": "modern-sans",
+        "modern sans": "modern-sans",
+        "هندسي": "modern-sans",
+        "geometric": "modern-sans",
+        "عصري مبسط": "modern-sans",
+        "kufi": "kufi",
+        "kufic": "kufi",
+        "كوفي": "kufi",
+        "ruqah": "ruqah",
+        "ruqaa": "ruqah",
+        "ruq'ah": "ruqah",
+        "رقعة": "ruqah",
+        "thuluth": "thuluth",
+        "ثلث": "thuluth",
+        "diwani": "diwani",
+        "ديواني": "diwani",
+        "nastaliq": "nastaliq",
+        "نستعليق": "nastaliq",
+        "maghribi": "maghribi",
+        "مغربي": "maghribi",
+        "freehand": "freehand",
+        "handwritten": "freehand",
+        "brush": "freehand",
+        "حر": "freehand",
+        "حر ويدوي": "freehand",
+        "display-arabic": "display-arabic",
+        "display": "display-arabic",
+        "عناوين": "display-arabic",
+        "عناوين وزخرفي": "display-arabic",
+    };
+
+    function normalizeCategories(rawList) {
+        if (!Array.isArray(rawList) || rawList.length === 0) return [];
+        const out = [];
+        const seen = new Set();
+        for (const raw of rawList) {
+            const key = String(raw || "").trim().toLowerCase();
+            if (!key || key === "variable") continue;
+            const canonical = CATEGORY_ALIAS_MAP[key];
+            if (canonical && !seen.has(canonical)) {
+                seen.add(canonical);
+                out.push(canonical);
+            }
+        }
+        return out;
+    }
+
+    function normalizeArabicStyles(rawList, supportsArabic) {
+        if (!supportsArabic || !Array.isArray(rawList) || rawList.length === 0) return [];
+        const out = [];
+        const seen = new Set();
+        for (const raw of rawList) {
+            const key = String(raw || "").trim().toLowerCase();
+            if (!key) continue;
+            const slug = ARABIC_STYLE_ALIAS_MAP[key];
+            if (slug && !seen.has(slug)) {
+                seen.add(slug);
+                out.push(slug);
+            }
+        }
+        return out;
+    }
+
+    function extractArabicTechFlags(rawObj, supportsArabic) {
+        if (!supportsArabic || !rawObj) return [];
+        const out = [];
+        const seen = new Set();
+        const add = (id) => {
+            if (ARABIC_TECH_BY_ID.has(id) && !seen.has(id)) {
+                seen.add(id);
+                out.push(id);
+            }
+        };
+        if (Array.isArray(rawObj.arTech)) rawObj.arTech.forEach((t) => add(String(t || "").trim().toLowerCase()));
+        if (Array.isArray(rawObj.arabicTechFlags)) rawObj.arabicTechFlags.forEach((t) => add(String(t || "").trim().toLowerCase()));
+        for (const spec of ARABIC_TECH_FLAGS) {
+            if (rawObj[spec.field] || rawObj.capabilities?.[spec.field]) add(spec.id);
+        }
+        if (rawObj.nu || rawObj.capabilities?.supportsArabicIndicNumerals) add("arnum");
+        return out;
+    }
+
+    function getXHeightBucket(f) {
+        if (!f) return 0;
+        const xh = Number(f.xHeight);
+        if (xh === 1 || xh === 2 || xh === 3) return xh;
+        const ratio = (typeof f.xHeightRatio === "number" && Number.isFinite(f.xHeightRatio) && f.xHeightRatio > 0 && f.xHeightRatio < 1)
+            ? f.xHeightRatio
+            : (Number.isFinite(xh) && xh > 0 && xh < 1 ? xh : 0);
+        if (ratio > 0) {
+            if (ratio < 0.48) return 1;
+            if (ratio <= 0.54) return 2;
+            return 3;
+        }
+        return 0;
+    }
+
     function isTelegramFont(fam) {
         return Boolean(fam && (/telegram/i.test(String(fam.source || "")) || fam.tgMessageId));
     }
@@ -117,8 +274,17 @@
     function isIconFont(fam) {
         if (!fam) return false;
         if (fam.isIconFont || fam.script === "SYM") return true;
-        const cats = fam.catSet || new Set((fam.categories || []).map((c) => String(c).toLowerCase()));
-        if (cats.has("icon") || cats.has("icons") || cats.has("dingbat") || cats.has("dingbats") || cats.has("symbol") || cats.has("symbols") || cats.has("ornament")) {
+        const cats = fam.catSet || new Set(normalizeCategories(fam.categories || []));
+        if (
+            cats.has("Symbol & Icon") ||
+            cats.has("icon") ||
+            cats.has("icons") ||
+            cats.has("dingbat") ||
+            cats.has("dingbats") ||
+            cats.has("symbol") ||
+            cats.has("symbols") ||
+            cats.has("ornament")
+        ) {
             return true;
         }
         return /\b(icons?|dingbats?|ornaments?|symbols?|emojis?|glyphicons?|webdings|wingdings|font\s*awesome|material\s*icons|lucide|ionicons)\b/i.test(
@@ -910,8 +1076,8 @@
                 clearAllFilters();
                 if (def.key === "trendingArabic") state.language = "AR";
                 if (def.key === "variableFonts") state.techVar = true;
-                if (def.key === "sansSerif") state.classes.add("sans");
-                if (def.key === "displayHeadlines") state.classes.add("display");
+                if (def.key === "sansSerif") state.classes.add("Sans Serif");
+                if (def.key === "displayHeadlines") state.classes.add("Display");
                 navigate("browse");
             };
             head.appendChild(moreBtn);
@@ -999,17 +1165,26 @@
             if (state.weight === "regular" && ((f.weightMin || 400) > 500 || (f.weightMax || 400) < 400)) return false;
             if (state.weight === "heavy" && (f.weightMax || 400) < 700) return false;
 
-            if (state.width && String(f.widthMin || 2) !== state.width) return false;
+            if (state.width) {
+                const wTarget = Number(state.width);
+                const wMin = Number(f.widthMin || 2);
+                const wMax = Number(f.widthMax || wMin);
+                if (wTarget < wMin || wTarget > wMax) return false;
+            }
             if (state.contrast && String(f.contrast || 0) !== state.contrast) return false;
 
-            if (state.xheight === "low" && !(f.xHeight > 0 && f.xHeight < 0.48)) return false;
-            if (state.xheight === "mid" && !(f.xHeight >= 0.48 && f.xHeight <= 0.54)) return false;
-            if (state.xheight === "high" && !(f.xHeight > 0.54)) return false;
+            if (state.xheight) {
+                const xhBucket = getXHeightBucket(f);
+                if (state.xheight === "low" && xhBucket !== 1) return false;
+                if (state.xheight === "mid" && xhBucket !== 2) return false;
+                if (state.xheight === "high" && xhBucket !== 3) return false;
+            }
 
             if (state.classes.size > 0) {
                 let ok = false;
                 for (const cls of state.classes) {
-                    if (f.catSet?.has(cls)) {
+                    const canonCls = CATEGORY_ALIAS_MAP[String(cls || "").toLowerCase()] || cls;
+                    if (f.catSet?.has(canonCls) || f.catSet?.has(cls)) {
                         ok = true;
                         break;
                     }
@@ -1022,6 +1197,7 @@
                 }
             }
             if (state.arStyles.size > 0) {
+                if (!f.supports_arabic) return false;
                 let ok = false;
                 for (const st of state.arStyles) {
                     if (f.arSet?.has(st)) {
@@ -1030,6 +1206,12 @@
                     }
                 }
                 if (!ok) return false;
+            }
+            if (state.arTech.size > 0) {
+                if (!f.supports_arabic) return false;
+                for (const tf of state.arTech) {
+                    if (!f.arTechSet?.has(tf)) return false;
+                }
             }
             if (state.tags.size > 0) {
                 for (const tg of state.tags) {
@@ -1077,7 +1259,15 @@
         if (state.italic) chips.push({ label: `Italic: ${state.italic === "yes" ? "Yes" : "No"}`, fn: () => { state.italic = ""; syncFilterButtons(); } });
         if (state.capsonly) chips.push({ label: `Case: ${state.capsonly === "caps" ? "All caps" : "Standard"}`, fn: () => { state.capsonly = ""; syncFilterButtons(); } });
         if (state.stylescount) chips.push({ label: `Styles: ${state.stylescount}`, fn: () => { state.stylescount = ""; syncFilterButtons(); } });
-        for (const s of state.arStyles) chips.push({ label: s, fn: () => { state.arStyles.delete(s); syncFilterButtons(); } });
+        for (const s of state.arStyles) {
+            const meta = ARABIC_STYLE_BY_ID.get(s);
+            const lbl = meta ? `${meta.en} (${meta.ar})` : s;
+            chips.push({ label: lbl, fn: () => { state.arStyles.delete(s); syncFilterButtons(); } });
+        }
+        for (const tf of state.arTech) {
+            const meta = ARABIC_TECH_BY_ID.get(tf);
+            chips.push({ label: meta ? meta.label : tf, fn: () => { state.arTech.delete(tf); syncFilterButtons(); } });
+        }
         for (const c of state.classes) chips.push({ label: c, fn: () => { state.classes.delete(c); syncFilterButtons(); } });
         for (const f of state.features) chips.push({ label: f, fn: () => { state.features.delete(f); syncFilterButtons(); } });
         for (const t of state.tags) chips.push({ label: t, fn: () => { state.tags.delete(t); syncFilterButtons(); } });
@@ -1103,6 +1293,7 @@
         document.querySelectorAll(".af-ot-tile").forEach((b) => b.classList.toggle("active", state.features.has(b.dataset.feat)));
         document.querySelectorAll("#flt-tags .af-tag-pill").forEach((b) => b.classList.toggle("active", state.tags.has(b.dataset.val)));
         document.querySelectorAll("#flt-ar-styles .af-tag-pill").forEach((b) => b.classList.toggle("active", state.arStyles.has(b.dataset.val)));
+        document.querySelectorAll("#flt-ar-tech .af-tag-pill").forEach((b) => b.classList.toggle("active", state.arTech.has(b.dataset.val)));
         document.querySelectorAll("[data-prop] button").forEach((b) => {
             const prop = b.parentElement?.dataset?.prop;
             if (prop) b.classList.toggle("active", state[prop] === b.dataset.val);
@@ -1119,6 +1310,7 @@
         state.classes.clear();
         state.features.clear();
         state.arStyles.clear();
+        state.arTech.clear();
         state.tags.clear();
         state.weight = "";
         state.width = "";
@@ -2705,13 +2897,15 @@
             if (val.startsWith("R:")) return (prefixes?.r2Preview || "") + val.slice(2);
             return val;
         };
-        const cats = (r.ct || []).map((c) => String(c).toLowerCase());
-        const feats = (r.fe || []).map((x) => String(x).toLowerCase());
-        const ars = (r.ar || []).map((x) => String(x).toLowerCase());
-        const tags = (r.tg || []).map((x) => String(x));
         const hasAr = (r.sc || []).some((s) => /arab/i.test(s));
         const hasEn = (r.sc || []).some((s) => /latin/i.test(s));
+        const normCats = normalizeCategories(r.ct || []);
+        const feats = (r.fe || []).map((x) => String(x).toLowerCase());
+        const normArs = normalizeArabicStyles(r.ar || [], hasAr);
+        const arTech = extractArabicTechFlags(r, hasAr);
+        const tags = (r.tg || []).map((x) => String(x));
         const normFoundry = normalizeFoundryDisplay(r.fn || "");
+        const xhBucket = getXHeightBucket({ xHeight: r.xh, xHeightRatio: r.xhr });
         return {
             id: `v8_${r.c}`,
             canonicalId: r.c,
@@ -2731,15 +2925,24 @@
             hasItalic: Boolean(r.it),
             weightMin: r.w0 || 400,
             weightMax: r.w1 || r.w0 || 400,
+            visualWeight: typeof r.vw === "number" ? r.vw : null,
             widthMin: r.wd || 2,
-            xHeight: r.xh || 0,
+            widthMax: r.wd1 || r.wd || 2,
+            xHeight: xhBucket,
+            xHeightRatio: typeof r.xhr === "number" ? r.xhr : null,
+            xHeightBasis: r.xhb || null,
             contrast: r.cn || 0,
-            categories: r.ct || [],
-            catSet: new Set(cats),
+            contrastRatio: typeof r.cnr === "number" ? r.cnr : null,
+            subStyle: r.ss || null,
+            isBrokenOrSymbol: Boolean(r.bs),
+            categories: normCats,
+            catSet: new Set(normCats),
             features: r.fe || [],
             featSet: new Set(feats),
-            arStyles: r.ar || [],
-            arSet: new Set(ars),
+            arStyles: normArs,
+            arSet: new Set(normArs),
+            arTech,
+            arTechSet: new Set(arTech),
             tags,
             tagSet: new Set(tags),
             popScore: r.p || 0,
@@ -2752,6 +2955,7 @@
     function populateDynamicFacets() {
         const foundryMeta = new Map();
         const arCounts = new Map();
+        const arTechCounts = new Map();
         const tagCounts = new Map();
         for (const f of state.families) {
             const rawFn = f.isSnapshotCatalog ? (f.foundry || "") : normalizeFoundryDisplay(f.foundry || "");
@@ -2765,7 +2969,10 @@
                 entry.count += 1;
                 if (f.verifiedFoundry || (f.foundryTier || 0) >= 3) entry.trusted = true;
             }
-            (f.arStyles || []).forEach((s) => arCounts.set(s, (arCounts.get(s) || 0) + 1));
+            if (f.supports_arabic) {
+                (f.arStyles || []).forEach((s) => arCounts.set(s, (arCounts.get(s) || 0) + 1));
+                (f.arTech || []).forEach((tf) => arTechCounts.set(tf, (arTechCounts.get(tf) || 0) + 1));
+            }
             (f.tags || []).forEach((t) => tagCounts.set(t, (tagCounts.get(t) || 0) + 1));
         }
 
@@ -2842,21 +3049,60 @@
         const arHost = $("flt-ar-styles");
         if (arHost) {
             arHost.innerHTML = "";
-            [...arCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).forEach(([name]) => {
+            CANONICAL_ARABIC_STYLES.forEach((st) => {
+                const count = arCounts.get(st.id) || 0;
                 const b = document.createElement("button");
                 b.type = "button";
-                b.className = "af-tag-pill";
-                b.dataset.val = name.toLowerCase();
-                b.textContent = name;
+                b.className = "af-tag-pill has-count" + (count === 0 ? " is-empty" : "") + (state.arStyles.has(st.id) ? " active" : "");
+                b.dataset.val = st.id;
+                b.dataset.count = String(count);
+                b.title = `${st.en} · ${st.ar} (${count.toLocaleString()} Arabic ${count === 1 ? "font" : "fonts"})`;
+                const lbl = document.createElement("span");
+                lbl.className = "af-pill-lbl";
+                lbl.textContent = `${st.en} · ${st.ar}`;
+                const cnt = document.createElement("span");
+                cnt.className = "af-pill-cnt";
+                cnt.textContent = count > 0 ? count.toLocaleString() : "0";
+                b.appendChild(lbl);
+                b.appendChild(cnt);
                 b.onclick = () => {
-                    const k = name.toLowerCase();
-                    if (state.arStyles.has(k)) state.arStyles.delete(k);
-                    else state.arStyles.add(k);
-                    b.classList.toggle("active", state.arStyles.has(k));
+                    if (state.arStyles.has(st.id)) state.arStyles.delete(st.id);
+                    else state.arStyles.add(st.id);
+                    b.classList.toggle("active", state.arStyles.has(st.id));
                     state.page = 1;
                     renderBrowsePage();
                 };
                 arHost.appendChild(b);
+            });
+        }
+
+        const arTechHost = $("flt-ar-tech");
+        if (arTechHost) {
+            arTechHost.innerHTML = "";
+            ARABIC_TECH_FLAGS.forEach((flag) => {
+                const count = arTechCounts.get(flag.id) || 0;
+                const b = document.createElement("button");
+                b.type = "button";
+                b.className = "af-tag-pill has-count" + (count === 0 ? " is-empty" : "") + (state.arTech.has(flag.id) ? " active" : "");
+                b.dataset.val = flag.id;
+                b.dataset.count = String(count);
+                b.title = `${flag.title} (${count.toLocaleString()} Arabic ${count === 1 ? "font" : "fonts"})`;
+                const lbl = document.createElement("span");
+                lbl.className = "af-pill-lbl";
+                lbl.textContent = flag.label;
+                const cnt = document.createElement("span");
+                cnt.className = "af-pill-cnt";
+                cnt.textContent = count > 0 ? count.toLocaleString() : "0";
+                b.appendChild(lbl);
+                b.appendChild(cnt);
+                b.onclick = () => {
+                    if (state.arTech.has(flag.id)) state.arTech.delete(flag.id);
+                    else state.arTech.add(flag.id);
+                    b.classList.toggle("active", state.arTech.has(flag.id));
+                    state.page = 1;
+                    renderBrowsePage();
+                };
+                arTechHost.appendChild(b);
             });
         }
 
@@ -2879,6 +3125,7 @@
                 tagHost.appendChild(b);
             });
         }
+        syncFilterButtons();
     }
 
     async function boot() {
@@ -3383,11 +3630,21 @@
                 if (k && !byName.has(k)) byName.set(k, cf);
             }
             for (const lf of state.localFamilies) {
+                const lfHasAr = Boolean(lf.supports_arabic || lf.script === "AR" || lf.script === "AR/EN");
+                const lfCats = normalizeCategories(lf.categories || lf.styles || []);
+                const lfArStyles = normalizeArabicStyles(lf.arabicStyles || [], lfHasAr);
+                const lfArTech = extractArabicTechFlags(lf, lfHasAr);
+                lf.supports_arabic = lfHasAr;
                 lf.isVariable = Boolean(lf.isVariable || lf.capabilities?.isVariable || (lf.faces || []).some((fc) => fc.isVariable));
-                lf.catSet = new Set((lf.categories || lf.styles || []).map((x) => String(x).toLowerCase()));
+                lf.categories = lfCats;
+                lf.catSet = new Set(lfCats);
                 lf.featSet = new Set((lf.features || []).map((x) => String(x).toLowerCase()));
-                lf.arSet = new Set((lf.arabicStyles || []).map((x) => String(x).toLowerCase()));
+                lf.arStyles = lfArStyles;
+                lf.arSet = new Set(lfArStyles);
+                lf.arTech = lfArTech;
+                lf.arTechSet = new Set(lfArTech);
                 lf.tagSet = new Set(lf.tags || []);
+                lf.xHeight = getXHeightBucket(lf);
                 lf.popScore = lf.popularity?.score || (isTelegramFont(lf) ? 75 : 65);
                 lf.trendingScore = lf.popularity?.trendingScore || 50;
                 const k = String(lf.family || "").trim().toLowerCase();
@@ -3451,10 +3708,20 @@
                 state.discover = dRes;
                 const featList = Array.isArray(dRes.featuredFonts) ? dRes.featuredFonts : Object.values(dRes.families || {});
                 featList.forEach((f) => {
-                    f.catSet = new Set((f.categories || []).map((x) => String(x).toLowerCase()));
+                    const fHasAr = Boolean(f.supports_arabic || f.script === "AR" || f.script === "AR/EN");
+                    const fCats = normalizeCategories(f.categories || []);
+                    const fArStyles = normalizeArabicStyles(f.arabicStyles || [], fHasAr);
+                    const fArTech = extractArabicTechFlags(f, fHasAr);
+                    f.supports_arabic = fHasAr;
+                    f.categories = fCats;
+                    f.catSet = new Set(fCats);
                     f.featSet = new Set((f.features || []).map((x) => String(x).toLowerCase()));
-                    f.arSet = new Set((f.arabicStyles || []).map((x) => String(x).toLowerCase()));
+                    f.arStyles = fArStyles;
+                    f.arSet = new Set(fArStyles);
+                    f.arTech = fArTech;
+                    f.arTechSet = new Set(fArTech);
                     f.tagSet = new Set(f.tags || []);
+                    f.xHeight = getXHeightBucket(f);
                     f.popScore = f.popularity?.score || 0;
                     f.trendingScore = f.popularity?.trendingScore || 0;
                     state.v8ById.set(f.id, f);

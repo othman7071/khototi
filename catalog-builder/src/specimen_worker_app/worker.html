@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8" /></head>
+<body>
+<script>
+const fs = require("fs");
+const path = require("path");
+const params = new URLSearchParams(window.location.search);
+const serverUrl = params.get("server");
+
+const W = 880;
+const H = 340;
+
+function fitTextSize(ctx, fontFamily, text, startSize, maxWidth) {
+    let sz = startSize;
+    while (sz > 16) {
+        ctx.font = `${sz}px "${fontFamily}", sans-serif`;
+        if (ctx.measureText(text).width <= maxWidth) return sz;
+        sz -= 2;
+    }
+    return sz;
+}
+
+function renderSpecimenPngBuffer(fontFamily, scriptHint) {
+    const cv = document.createElement("canvas");
+    cv.width = W;
+    cv.height = H;
+    const ctx = cv.getContext("2d", { willReadFrequently: true });
+
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = "#111111";
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "center";
+
+    const maxW = W - 64;
+    const lines = [];
+    if (scriptHint === "Arabic + Latin") {
+        lines.push({ text: "أبجد هوز حطي كلمن — خطوط عربية ١٢٣", rtl: true, size: 50, y: 84 });
+        lines.push({ text: "بِسْمِ اللّٰهِ الرَّحْمٰنِ الرَّحِيمِ · لَا إِلٰهَ إِلَّا اللّٰهُ", rtl: true, size: 32, y: 176 });
+        lines.push({ text: "Hamburgefontsiv 0123456789", rtl: false, size: 38, y: 266 });
+    } else if (scriptHint === "Arabic only") {
+        lines.push({ text: "أبجد هوز حطي كلمن — خطوط عربية ١٢٣", rtl: true, size: 54, y: 86 });
+        lines.push({ text: "صِفْ خَلْقَ خَوْدٍ كَمِثْلِ الشَّمْسِ إِذْ بَزَغَتْ", rtl: true, size: 34, y: 184 });
+        lines.push({ text: "بِسْمِ اللّٰهِ الرَّحْمٰنِ الرَّحِيمِ · ١٢٣٤٥٦٧٨٩٠", rtl: true, size: 28, y: 270 });
+    } else {
+        lines.push({ text: "Hamburgefontsiv 123", rtl: false, size: 54, y: 84 });
+        lines.push({ text: "The quick brown fox jumps over the lazy dog", rtl: false, size: 32, y: 184 });
+        lines.push({ text: "ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789 &?!", rtl: false, size: 26, y: 270 });
+    }
+
+    for (const ln of lines) {
+        const sz = fitTextSize(ctx, fontFamily, ln.text, ln.size, maxW);
+        ctx.font = `${sz}px "${fontFamily}", sans-serif`;
+        ctx.direction = ln.rtl ? "rtl" : "ltr";
+        ctx.fillText(ln.text, W / 2, ln.y);
+    }
+
+    // Verify non-blank ink rendered
+    const img = ctx.getImageData(0, 0, W, H).data;
+    let darkPx = 0;
+    for (let i = 0; i < img.length; i += 16) {
+        if (img[i] < 220) darkPx++;
+    }
+    if (darkPx < 25) return null;
+
+    const dataUrl = cv.toDataURL("image/png");
+    return Buffer.from(dataUrl.slice("data:image/png;base64,".length), "base64");
+}
+
+async function run() {
+    let batchNum = 0;
+    while (true) {
+        const res = await fetch(`${serverUrl}/next-batch`);
+        const data = await res.json();
+        if (!data || data.done) {
+            window.close();
+            break;
+        }
+        const results = [];
+        for (const item of data.items || []) {
+            let ff = null;
+            try {
+                const buf = fs.readFileSync(item.fontPath);
+                const alias = `Spec_${batchNum}_${item.idx}`;
+                ff = new FontFace(alias, buf);
+                await ff.load();
+                document.fonts.add(ff);
+
+                const pngBuf = renderSpecimenPngBuffer(alias, item.scriptHint);
+                document.fonts.delete(ff);
+                ff = null;
+                if (pngBuf) {
+                    fs.mkdirSync(path.dirname(item.outPath), { recursive: true });
+                    fs.writeFileSync(item.outPath, pngBuf);
+                    results.push({ cid: item.cid, ok: true });
+                } else {
+                    results.push({ cid: item.cid, ok: false, error: "blank_render" });
+                }
+            } catch (err) {
+                if (ff) {
+                    try { document.fonts.delete(ff); } catch {}
+                }
+                results.push({ cid: item.cid, ok: false, error: err?.message || "render_error" });
+            }
+        }
+        batchNum++;
+        await fetch(`${serverUrl}/submit-batch`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ results }),
+        });
+    }
+}
+
+run().catch(async (err) => {
+    try {
+        await fetch(`${serverUrl}/error`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ error: String(err?.stack || err) }),
+        });
+    } catch {}
+    window.close();
+});
+</script>
+</body>
+</html>
