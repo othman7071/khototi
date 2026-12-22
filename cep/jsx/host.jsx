@@ -233,47 +233,135 @@ var FontSyncHost = (function () {
         return '{"ok":false,"error":"Unsupported host"}';
     }
 
+    function normFontKey(str) {
+        return String(str || "").toLowerCase().replace(/[^a-z0-9\u0600-\u06ff]+/g, "");
+    }
+
+    function isPreferredStyleName(styleName) {
+        return /^(regular|roman|normal|book|medium|55\s*roman|400)$/i.test(String(styleName || "").replace(/^\s+|\s+$/g, ""));
+    }
+
+    function buildPsCandidates(postScriptName, altPostScriptsCsv) {
+        var out = [];
+        var seen = {};
+        function push(v) {
+            var s = String(v || "").replace(/^\s+|\s+$/g, "");
+            if (s && !seen[s]) {
+                seen[s] = true;
+                out.push(s);
+            }
+        }
+        push(postScriptName);
+        if (altPostScriptsCsv) {
+            var parts = String(altPostScriptsCsv).split("|");
+            for (var i = 0; i < parts.length; i++) push(parts[i]);
+        }
+        return out;
+    }
+
+    function resolveIllustratorFont(candidates, familyName) {
+        var i, k, f;
+        // 1. Exact PostScript name via getByName
+        for (i = 0; i < candidates.length; i++) {
+            try {
+                f = app.textFonts.getByName(candidates[i]);
+                if (f) return f;
+            } catch (e1) {}
+        }
+        var normCands = {};
+        for (i = 0; i < candidates.length; i++) normCands[normFontKey(candidates[i])] = true;
+        var normFam = normFontKey(familyName);
+        var famFallback = null;
+        // 2. Scan app.textFonts: exact/normalized PS name first, then family match (prefer Regular/Medium)
+        for (k = 0; k < app.textFonts.length; k++) {
+            var tf = app.textFonts[k];
+            if (!tf) continue;
+            var tfName = tf.name || "";
+            var tfFam = tf.family || "";
+            if (normCands[normFontKey(tfName)]) return tf;
+            if (familyName && (tfFam === familyName || tfName === familyName || (normFam && normFontKey(tfFam) === normFam))) {
+                if (isPreferredStyleName(tf.style)) return tf;
+                if (!famFallback) famFallback = tf;
+            }
+        }
+        return famFallback;
+    }
+
+    function resolvePhotoshopFontName(candidates, familyName) {
+        var i, k, f;
+        // 1. Exact PostScript name via app.fonts.getByName
+        for (i = 0; i < candidates.length; i++) {
+            try {
+                f = app.fonts.getByName(candidates[i]);
+                if (f && f.postScriptName) return f.postScriptName;
+            } catch (e1) {}
+        }
+        // 2. Normalized scan of app.fonts
+        try {
+            var normCands = {};
+            for (i = 0; i < candidates.length; i++) normCands[normFontKey(candidates[i])] = true;
+            var normFam = normFontKey(familyName);
+            var famFallback = "";
+            for (k = 0; k < app.fonts.length; k++) {
+                var pf = app.fonts[k];
+                if (!pf) continue;
+                var ps = pf.postScriptName || "";
+                var fm = pf.family || "";
+                if (ps && normCands[normFontKey(ps)]) return ps;
+                if (familyName && (fm === familyName || (normFam && normFontKey(fm) === normFam))) {
+                    if (isPreferredStyleName(pf.style)) return ps;
+                    if (!famFallback && ps) famFallback = ps;
+                }
+            }
+            if (famFallback) return famFallback;
+        } catch (e2) {}
+        return candidates[0] || "";
+    }
+
     // -----------------------------------------------------------------
     // 2. APPLY FAVORITE FONT TO ALL SELECTED TEXT LAYERS (PS / AI / AE)
     // -----------------------------------------------------------------
-    function applyFontToSelection(postScriptName, familyName) {
+    function applyFontToSelection(postScriptName, familyName, altPostScriptsCsv) {
         var host = detectHostApp();
+        var candidates = buildPsCandidates(postScriptName, altPostScriptsCsv);
         try {
             if (host === "PHXS") {
                 if (!app.documents.length) return '{"ok":false,"error":"No active document"}';
                 var doc = app.activeDocument;
                 var selLayers = getSelectedPhotoshopLayers(doc);
+                var resolvedPs = resolvePhotoshopFontName(candidates, familyName);
                 var psCount = 0;
+                var psErr = "";
 
                 for (var p = 0; p < selLayers.length; p++) {
                     var lyr = selLayers[p];
                     if (lyr && lyr.kind === LayerKind.TEXT) {
-                        lyr.textItem.font = postScriptName;
-                        psCount++;
+                        var applied = false;
+                        var tryList = buildPsCandidates(resolvedPs, candidates.join("|"));
+                        for (var t = 0; t < tryList.length; t++) {
+                            try {
+                                lyr.textItem.font = tryList[t];
+                                applied = true;
+                                break;
+                            } catch (ePs) {
+                                psErr = ePs.message || String(ePs);
+                            }
+                        }
+                        if (applied) psCount++;
                     }
                 }
 
                 if (psCount === 0) {
-                    return '{"ok":false,"error":"Select at least one Text Layer"}';
+                    return '{"ok":false,"error":"' + escStr(psErr ? ("Font not available in Photoshop: " + (familyName || postScriptName)) : "Select at least one Text Layer") + '"}';
                 }
                 return '{"ok":true,"applied":"' + escStr(familyName || postScriptName) + '","count":' + psCount + '}';
             }
 
             if (host === "ILST") {
                 if (!app.documents.length) return '{"ok":false,"error":"No active document"}';
-                var targetFont = null;
-                try {
-                    targetFont = app.textFonts.getByName(postScriptName);
-                } catch (e1) {
-                    for (var k = 0; k < app.textFonts.length; k++) {
-                        if (app.textFonts[k].family === familyName || app.textFonts[k].name === familyName || app.textFonts[k].name === postScriptName) {
-                            targetFont = app.textFonts[k];
-                            break;
-                        }
-                    }
-                }
+                var targetFont = resolveIllustratorFont(candidates, familyName);
                 if (!targetFont) {
-                    return '{"ok":false,"error":"Font not available in Illustrator"}';
+                    return '{"ok":false,"error":"Font not available in Illustrator (' + escStr(familyName || postScriptName) + ')"}';
                 }
 
                 var sel = app.activeDocument.selection;
@@ -300,6 +388,7 @@ var FontSyncHost = (function () {
                 }
                 var selAeLayers = comp.selectedLayers;
                 var aeCount = 0;
+                var aeErr = "";
                 app.beginUndoGroup("Apply Favorite Font");
                 try {
                     for (var j = 0; j < selAeLayers.length; j++) {
@@ -307,14 +396,23 @@ var FontSyncHost = (function () {
                         if (textProp) {
                             var docProp = textProp.property("ADBE Text Document");
                             if (docProp) {
-                                var td = docProp.value;
-                                td.font = postScriptName;
-                                if (docProp.numKeys > 0) {
-                                    docProp.setValueAtTime(comp.time, td);
-                                } else {
-                                    docProp.setValue(td);
+                                var aeApplied = false;
+                                for (var a = 0; a < candidates.length; a++) {
+                                    try {
+                                        var td = docProp.value;
+                                        td.font = candidates[a];
+                                        if (docProp.numKeys > 0) {
+                                            docProp.setValueAtTime(comp.time, td);
+                                        } else {
+                                            docProp.setValue(td);
+                                        }
+                                        aeApplied = true;
+                                        break;
+                                    } catch (eAe) {
+                                        aeErr = eAe.message || String(eAe);
+                                    }
                                 }
-                                aeCount++;
+                                if (aeApplied) aeCount++;
                             }
                         }
                     }
@@ -322,7 +420,7 @@ var FontSyncHost = (function () {
                     app.endUndoGroup();
                 }
                 if (aeCount === 0) {
-                    return '{"ok":false,"error":"Select a Text Layer first"}';
+                    return '{"ok":false,"error":"' + escStr(aeErr ? ("Font not available in After Effects: " + (familyName || postScriptName)) : "Select a Text Layer first") + '"}';
                 }
                 return '{"ok":true,"applied":"' + escStr(familyName || postScriptName) + '","count":' + aeCount + '}';
             }

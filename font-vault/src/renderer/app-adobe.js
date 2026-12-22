@@ -855,7 +855,10 @@
                 btn.classList.add("is-active");
                 btn.textContent = "Active ✓";
                 updateHeaderActiveBadge();
-                toast(`Downloaded & activated ${fam.family}`);
+                const mirrorNote = res.switchedMirror && res.mirrorUsed
+                    ? ` (mirror: ${res.mirrorUsed.label || res.mirrorUsed.source})`
+                    : "";
+                toast(`Downloaded & activated ${fam.family}${mirrorNote}`);
             } else {
                 btn.textContent = orig;
                 toast(res?.error || "No downloadable mirror available");
@@ -2303,7 +2306,10 @@
                     }
                     fam.previewWoff2Url = "";
                     if (res.activationMap) state.activationMap = res.activationMap;
-                    toast(`Downloaded ${fam.family} — ready to activate`);
+                    const mirrorNote = res.switchedMirror && res.mirrorUsed
+                        ? ` (switched to ${res.mirrorUsed.label || res.mirrorUsed.source})`
+                        : "";
+                    toast(`Downloaded ${fam.family}${mirrorNote} — ready to activate`);
                     openFamilyPage(fam);
                 } else {
                     dlBtn.textContent = "Download";

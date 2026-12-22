@@ -406,7 +406,7 @@
             row.addEventListener("click", function () {
                 selectedFavoriteFamily = item.family;
                 updatePreviewBox(item);
-                applyFontToHost(item.postscript, item.family);
+                applyFontToHost(item.postscript, item.family, item.faces);
                 renderList();
             });
         } else {
@@ -626,10 +626,26 @@
         });
     }
 
-    function applyFontToHost(postscriptName, familyName) {
+    function applyFontToHost(postscriptName, familyName, facesList) {
         var psEsc = escJsxArg(postscriptName);
         var famEsc = escJsxArg(familyName);
-        evalJSX('FontSyncHost.applyFontToSelection("' + psEsc + '", "' + famEsc + '")', function (rawRes) {
+        var alts = [];
+        var seen = {};
+        if (postscriptName) {
+            seen[postscriptName] = true;
+            alts.push(postscriptName);
+        }
+        if (Array.isArray(facesList)) {
+            for (var i = 0; i < facesList.length; i++) {
+                var fPs = facesList[i] && (facesList[i].ps || facesList[i].postscript);
+                if (fPs && !seen[fPs]) {
+                    seen[fPs] = true;
+                    alts.push(fPs);
+                }
+            }
+        }
+        var altEsc = escJsxArg(alts.join("|"));
+        evalJSX('FontSyncHost.applyFontToSelection("' + psEsc + '", "' + famEsc + '", "' + altEsc + '")', function (rawRes) {
             var res = null;
             try {
                 res = JSON.parse(rawRes);

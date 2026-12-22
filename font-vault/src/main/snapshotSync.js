@@ -737,26 +737,34 @@ async function downloadMirrorForFont(canonicalIdRaw, preferredMirrorIndex = null
         return { ok: false, error: "No download mirrors recorded for this font." };
     }
 
+    const isDownloadableMirror = (m) => {
+        if (!m || !m.url || !/^https?:\/\//i.test(String(m.url))) return false;
+        if (m.downloadType === "direct_archive") return true;
+        if (m.downloadType !== "external_page") return true;
+        return /\.(zip|rar|7z|ttf|otf)(\?|$)/i.test(String(m.url));
+    };
+
+    const sortedDirect = mirrors
+        .filter(isDownloadableMirror)
+        .sort((a, b) => Number(a.priority || 9) - Number(b.priority || 9));
+
+    const candidates = [];
+    const seenUrls = new Set();
+    const pushCandidate = (m) => {
+        if (!m || !m.url) return;
+        const key = String(m.url).trim();
+        if (!key || seenUrls.has(key)) return;
+        seenUrls.add(key);
+        candidates.push(m);
+    };
+
     if (preferredMirrorIndex != null && mirrors[preferredMirrorIndex]) {
         const chosen = mirrors[preferredMirrorIndex];
-        if (chosen.downloadType === "external_page" || !chosen.url) {
-            return {
-                ok: false,
-                externalOnly: true,
-                mirror: chosen,
-                externalUrl: chosen.pageUrl || chosen.url,
-                passwordHint: chosen.passwordHint || null,
-                error: `${chosen.label || chosen.source} requires opening the source page in your browser.`,
-            };
+        if (isDownloadableMirror(chosen)) {
+            pushCandidate(chosen);
         }
     }
-
-    const candidates =
-        preferredMirrorIndex != null && mirrors[preferredMirrorIndex]
-            ? [mirrors[preferredMirrorIndex]]
-            : mirrors
-                  .filter((m) => m.downloadType === "direct_archive" && m.url)
-                  .sort((a, b) => Number(a.priority || 9) - Number(b.priority || 9));
+    for (const m of sortedDirect) pushCandidate(m);
 
     const externalMirrors = mirrors.filter((m) => m.pageUrl || m.url);
 
@@ -775,7 +783,10 @@ async function downloadMirrorForFont(canonicalIdRaw, preferredMirrorIndex = null
     const dirs = getSnapshotDirs();
     const attemptedErrors = [];
 
-    for (const mirror of candidates) {
+    for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
+        const mirror = candidates[cIdx];
+        let archFile = "";
+        const extractDir = path.join(dirs.v8FontsDir, canonicalId);
         try {
             const { buffer, contentType } = await fetchUrlBuffer(mirror.url, 45000);
             const sig = verifyArchiveBuffer(buffer, contentType);
@@ -783,10 +794,9 @@ async function downloadMirrorForFont(canonicalIdRaw, preferredMirrorIndex = null
                 attemptedErrors.push(`${mirror.label || mirror.source}: ${sig.reason}`);
                 continue;
             }
-            const archFile = path.join(dirs.v8ArchivesDir, `${canonicalId}_${mirror.source || "mirror"}${sig.ext}`);
+            archFile = path.join(dirs.v8ArchivesDir, `${canonicalId}_${mirror.source || "mirror"}_${cIdx}${sig.ext}`);
             fs.writeFileSync(archFile, buffer);
 
-            const extractDir = path.join(dirs.v8FontsDir, canonicalId);
             if (fs.existsSync(extractDir)) fs.rmSync(extractDir, { recursive: true, force: true });
             paths.ensureDir(extractDir);
 
@@ -795,6 +805,8 @@ async function downloadMirrorForFont(canonicalIdRaw, preferredMirrorIndex = null
             });
             if (!media.fonts || media.fonts.length === 0) {
                 attemptedErrors.push(`${mirror.label || mirror.source}: No .ttf/.otf font files inside archive`);
+                try { if (fs.existsSync(archFile)) fs.unlinkSync(archFile); } catch {}
+                try { if (fs.existsSync(extractDir)) fs.rmSync(extractDir, { recursive: true, force: true }); } catch {}
                 continue;
             }
 
@@ -820,6 +832,8 @@ async function downloadMirrorForFont(canonicalIdRaw, preferredMirrorIndex = null
 
             if (parsedFaces.length === 0) {
                 attemptedErrors.push(`${mirror.label || mirror.source}: Extracted files could not be parsed as OpenType/TrueType`);
+                try { if (fs.existsSync(archFile)) fs.unlinkSync(archFile); } catch {}
+                try { if (fs.existsSync(extractDir)) fs.rmSync(extractDir, { recursive: true, force: true }); } catch {}
                 continue;
             }
 
@@ -832,6 +846,7 @@ async function downloadMirrorForFont(canonicalIdRaw, preferredMirrorIndex = null
             return {
                 ok: true,
                 mirrorUsed: mirror,
+                switchedMirror: cIdx > 0,
                 extractedCount: parsedFaces.length,
                 family: projectSnapshotFontForRenderer(canonFont, reg.dlRecord, reg.vaultFamily),
                 vaultFamily: reg.vaultFamily,
@@ -841,6 +856,8 @@ async function downloadMirrorForFont(canonicalIdRaw, preferredMirrorIndex = null
             };
         } catch (err) {
             attemptedErrors.push(`${mirror.label || mirror.source}: ${err.message}`);
+            try { if (archFile && fs.existsSync(archFile)) fs.unlinkSync(archFile); } catch {}
+            try { if (fs.existsSync(extractDir)) fs.rmSync(extractDir, { recursive: true, force: true }); } catch {}
         }
     }
 
