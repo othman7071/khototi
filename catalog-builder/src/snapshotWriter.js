@@ -1,6 +1,7 @@
 const fs = require("fs");
 const path = require("path");
 const zlib = require("zlib");
+const crypto = require("crypto");
 const { ensureDir, writeFileAtomic, writeJsonGzAtomic } = require("./utils");
 const { buildFoundryDbPayload, mergeFoundryEnrichment } = require("./foundryResolver");
 const { isGarbageFoundry } = require("./verified_foundries");
@@ -146,6 +147,7 @@ function writeSnapshotArtifacts({
     builderState,
     statsBySource,
     thumbStats,
+    prevManifest = null,
 }) {
     ensureDir(snapshotDir);
     const previewState = builderState?.previews || {};
@@ -236,7 +238,10 @@ function writeSnapshotArtifacts({
             if (!languages.includes("Arabic")) languages.push("Arabic");
         }
 
-        const weightManifest = Array.isArray(pv?.weightManifest) ? pv.weightManifest : null;
+        const weightManifest =
+            Array.isArray(pv?.weightManifest) && pv.weightManifest.length > 0
+                ? pv.weightManifest
+                : (Array.isArray(f.weightManifest) && f.weightManifest.length > 0 ? f.weightManifest : null);
         const regPreview =
             weightManifest?.find((w) => w.previewWoff2 && /regular/i.test(w.style))?.previewWoff2 ||
             weightManifest?.find((w) => w.previewWoff2)?.previewWoff2 ||
@@ -381,6 +386,7 @@ function writeSnapshotArtifacts({
             previewWoff2: regPreview || f.previewWoff2 || "",
             ...(weightManifest ? { weightManifest } : {}),
             mirrors: f.mirrors,
+            ...(Array.isArray(f.posterUrls) && f.posterUrls.length ? { posterUrls: f.posterUrls } : {}),
         };
     });
 
@@ -407,12 +413,37 @@ function writeSnapshotArtifacts({
     writeFileAtomic(path.join(snapshotDir, "builder_state.json"), JSON.stringify(builderState));
 
     // Write manifest.json strictly LAST (atomic publish gate)
+    let fallbackManifest = prevManifest;
+    if (!fallbackManifest) {
+        try {
+            const mp = path.join(snapshotDir, "manifest.json");
+            if (fs.existsSync(mp)) fallbackManifest = JSON.parse(fs.readFileSync(mp, "utf8"));
+        } catch {}
+    }
+
     const thumbsCount = fs.existsSync(path.join(snapshotDir, "thumbs"))
         ? fs.readdirSync(path.join(snapshotDir, "thumbs")).filter((n) => n.endsWith(".webp")).length
         : 0;
     const woff2PreviewsCount = fs.existsSync(path.join(snapshotDir, "previews"))
         ? fs.readdirSync(path.join(snapshotDir, "previews")).filter((n) => n.endsWith(".woff2")).length
         : 0;
+
+    const embBinPath = path.join(snapshotDir, "font_embeddings.bin");
+    const embIdsPath = path.join(snapshotDir, "font_embeddings_ids.json.gz");
+    const hasEmbeddings = fs.existsSync(embBinPath) && fs.existsSync(embIdsPath);
+    let embeddingsCount = Number(fallbackManifest?.counts?.embeddings || 0);
+    const checksums = {};
+    if (hasEmbeddings) {
+        const embBinBuf = fs.readFileSync(embBinPath);
+        const embIdsBuf = fs.readFileSync(embIdsPath);
+        checksums["font_embeddings.bin"] = crypto.createHash("sha256").update(embBinBuf).digest("hex");
+        checksums["font_embeddings_ids.json.gz"] = crypto.createHash("sha256").update(embIdsBuf).digest("hex");
+        try {
+            const embMeta = JSON.parse(zlib.gunzipSync(embIdsBuf).toString("utf8"));
+            if (typeof embMeta?.count === "number") embeddingsCount = embMeta.count;
+        } catch {}
+    }
+    checksums["catalog_master.json.gz"] = catalogInfo.sha256;
 
     const manifest = {
         schemaVersion: 1,
@@ -423,16 +454,27 @@ function writeSnapshotArtifacts({
             arabicFonts: cleanFonts.filter((f) => (f.scripts || []).includes("Arabic")).length,
             foundries: foundryDb.totalFoundries,
             packs: (popularityAndPacks.packs || []).length,
-            webpThumbs: thumbsCount,
-            woff2Previews: woff2PreviewsCount,
+            webpThumbs: thumbsCount || Number(fallbackManifest?.counts?.webpThumbs || 0),
+            woff2Previews: woff2PreviewsCount || Number(fallbackManifest?.counts?.woff2Previews || 0),
+            ...(hasEmbeddings && embeddingsCount ? { embeddings: embeddingsCount } : {}),
         },
         statsBySource,
         thumbStats,
         files: {
-            catalogMaster: catalogInfo,
+            catalogMaster: {
+                ...catalogInfo,
+                path: "catalog_master.json.gz",
+            },
             popularityAndPacks: popInfo,
             foundryDb: foundryInfo,
+            ...(hasEmbeddings
+                ? {
+                      embeddingsBin: "font_embeddings.bin",
+                      embeddingsIds: "font_embeddings_ids.json.gz",
+                  }
+                : {}),
         },
+        ...(hasEmbeddings ? { checksums } : {}),
     };
 
     writeFileAtomic(path.join(snapshotDir, "manifest.json"), JSON.stringify(manifest, null, 2));
@@ -462,6 +504,7 @@ function rebuildFromExistingSnapshots(snapshotDir) {
         builderState,
         statsBySource: prevManifest.statsBySource || {},
         thumbStats: prevManifest.thumbStats || {},
+        prevManifest,
     });
 }
 
