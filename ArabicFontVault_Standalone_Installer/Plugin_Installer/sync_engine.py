@@ -426,6 +426,7 @@ def load_font_lookup(force_rebuild: bool = False) -> dict:
 
     winfonts = Path(r"C:\Windows\Fonts")
     userfonts = LOCALAPPDATA / "Microsoft" / "Windows" / "Fonts"
+    adobe_common_fonts = Path(r"C:\Program Files\Common Files\Adobe\Fonts")
     coresync_r = ADOBE_APPDATA / "CoreSync" / "plugins" / "livetype" / "r"
     coresync_w = ADOBE_APPDATA / "CoreSync" / "plugins" / "livetype" / "w"
     coresync_e = ADOBE_APPDATA / "CoreSync" / "plugins" / "livetype" / "e"
@@ -433,6 +434,8 @@ def load_font_lookup(force_rebuild: bool = False) -> dict:
     combined_mtime = sum(os.path.getmtime(p) for p in lst_files if os.path.exists(p))
     if userfonts.exists():
         combined_mtime += userfonts.stat().st_mtime
+    if adobe_common_fonts.exists():
+        combined_mtime += adobe_common_fonts.stat().st_mtime
 
     if not force_rebuild and FONT_CACHE_FILE.exists():
         try:
@@ -449,7 +452,7 @@ def load_font_lookup(force_rebuild: bool = False) -> dict:
     size_to_filepath = {}
     stem_to_filepath = {}
 
-    for d in (userfonts, winfonts):
+    for d in (adobe_common_fonts, userfonts, winfonts):
         if not d.exists():
             continue
         for fp in d.iterdir():
@@ -580,6 +583,40 @@ def load_font_lookup(force_rebuild: bool = False) -> dict:
                     meta["native_name"] = native_name
         except Exception:
             pass
+
+    # Also index newly activated fonts in User Fonts / Adobe Common Fonts that Adobe's
+    # CoolType .lst cache has not yet picked up.
+    for d in (adobe_common_fonts, userfonts):
+        if not d.exists():
+            continue
+        for fp in d.iterdir():
+            if not (fp.is_file() and fp.suffix.lower() in (".ttf", ".otf", ".ttc")):
+                continue
+            try:
+                ps_n, fam_n = read_otf_names_fast(fp)
+                if not ps_n:
+                    continue
+                if ps_n in ps_to_family:
+                    continue
+                fam_clean = fam_n or ps_n
+                fp_str = str(fp)
+                ps_to_family[ps_n] = fam_clean
+                ps_to_style[ps_n] = "Regular"
+                ps_to_file_str[ps_n] = fp_str
+                family_to_faces.setdefault(fam_clean, []).append({
+                    "ps": ps_n,
+                    "style": "Regular",
+                    "weight": 400,
+                    "angle": 0.0,
+                    "file_path": fp_str,
+                })
+                family_meta.setdefault(fam_clean, {
+                    "writing_script": "Roman",
+                    "native_name": "",
+                    "sample_file": fp_str,
+                })
+            except Exception:
+                pass
 
     family_to_ps = {}
     family_styles = {}
@@ -890,12 +927,32 @@ def load_master_db(lookup: dict | None = None) -> dict:
                 explicit_ps=entry.get("postscript"),
                 explicit_style=entry.get("style"),
             )
+            if entry.get("real_family"):
+                resolved["real_family"] = entry["real_family"]
             if not resolved.get("file_path") and entry.get("file_path"):
                 resolved["file_path"] = entry["file_path"]
-            if entry.get("faces") and (
-                len(resolved.get("faces", [])) <= 1 and not resolved.get("faces", [{}])[0].get("file_path")
-            ):
-                resolved["faces"] = entry["faces"]
+            if entry.get("faces"):
+                merged_faces = {}
+                for fc in (resolved.get("faces") or []):
+                    if isinstance(fc, dict) and fc.get("ps"):
+                        merged_faces[fc["ps"].lower()] = dict(fc)
+                for fc in entry["faces"]:
+                    if not (isinstance(fc, dict) and fc.get("ps")):
+                        continue
+                    fkey = fc["ps"].lower()
+                    existing_fc = merged_faces.get(fkey)
+                    if not existing_fc:
+                        merged_faces[fkey] = dict(fc)
+                    else:
+                        merged_one = dict(existing_fc)
+                        if not merged_one.get("file_path") and fc.get("file_path"):
+                            merged_one["file_path"] = fc["file_path"]
+                        if not merged_one.get("family") and fc.get("family"):
+                            merged_one["family"] = fc["family"]
+                        if fc.get("regName"):
+                            merged_one["regName"] = fc["regName"]
+                        merged_faces[fkey] = merged_one
+                resolved["faces"] = list(merged_faces.values())
             if entry.get("script") in ("AR", "AR/EN", "EN", "SYM") and not resolved.get("file_path"):
                 resolved["script"] = entry["script"]
                 resolved["supports_arabic"] = entry["script"] in ("AR", "AR/EN")
