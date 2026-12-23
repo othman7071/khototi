@@ -951,12 +951,20 @@
     // ==================== VIEWPORT-ONLY LAZY POSTER QUEUE ====================
     const posterQueue = {
         checked: new Set(),
+        emptyAt: new Map(),
         queued: new Set(),
         queue: [],
         inFlight: 0,
         maxInFlight: 6,
         observer: null,
     };
+
+    function revealPosterImg(img) {
+        if (!img) return;
+        if (img.complete && img.naturalWidth > 0) {
+            img.style.visibility = "visible";
+        }
+    }
 
     function getObserver() {
         if (posterQueue.observer || typeof IntersectionObserver === "undefined") return posterQueue.observer;
@@ -995,12 +1003,12 @@
                 strip.innerHTML = "";
                 urls.slice(0, 5).forEach((u) => {
                     const im = document.createElement("img");
-                    im.src = toFileUrl(u);
-                    im.loading = "lazy";
                     im.decoding = "async";
                     im.style.visibility = "hidden";
                     im.onload = () => { im.style.visibility = "visible"; };
                     im.onerror = () => im.remove();
+                    im.src = toFileUrl(u);
+                    revealPosterImg(im);
                     strip.appendChild(im);
                 });
                 return;
@@ -1013,9 +1021,10 @@
             if (prevImg) prevImg.remove();
             const spec = stage.querySelector(".af-fc-specimen");
             const img = document.createElement("img");
-            img.loading = "lazy";
             img.decoding = "async";
             img.style.background = "var(--bg)";
+            img.style.visibility = "hidden";
+            img.onload = () => { img.style.visibility = "visible"; };
             // Slide 0..N-1 are posters; last slide (index === urls.length) is the live text specimen
             let slide = 0;
             const totalSlides = urls.length + 1;
@@ -1023,6 +1032,7 @@
                 if (slide < urls.length) {
                     img.style.display = "block";
                     img.src = toFileUrl(urls[slide]);
+                    revealPosterImg(img);
                     if (spec) spec.style.display = "none";
                 } else {
                     img.style.display = "none";
@@ -1094,13 +1104,20 @@
                 })
                 .then((res) => {
                     if (res?.ok && Array.isArray(res.urls) && res.urls.length > 0) {
+                        posterQueue.emptyAt.delete(fid);
                         state.posterCacheById.set(fid, res.urls);
                         if (fam.canonicalId) state.posterCacheById.set(fam.canonicalId, res.urls);
                         fam.posterUrls = res.urls;
                         applyPostersToVisibleCards(fid, res.urls);
+                    } else {
+                        posterQueue.checked.delete(fid);
+                        posterQueue.emptyAt.set(fid, Date.now());
                     }
                 })
-                .catch(() => {})
+                .catch(() => {
+                    posterQueue.checked.delete(fid);
+                    posterQueue.emptyAt.set(fid, Date.now());
+                })
                 .finally(() => {
                     posterQueue.inFlight = Math.max(0, posterQueue.inFlight - 1);
                     drainPosterQueue();
@@ -1111,6 +1128,10 @@
     function enqueuePosterFetch(fid, priority = false) {
         if (!fid || !window.fontVault?.v8FetchFontPosters) return;
         if (posterQueue.checked.has(fid) || posterQueue.queued.has(fid)) return;
+        if (!priority) {
+            const lastEmpty = posterQueue.emptyAt.get(fid) || 0;
+            if (lastEmpty > 0 && Date.now() - lastEmpty < 60000) return;
+        }
         const fam = findFamily(fid);
         if (!fam || isIconFont(fam) || isTelegramFont(fam)) return;
         if (getAllowedThumbs(fam).length >= 2) {
@@ -1200,12 +1221,12 @@
             strip.className = "af-list-thumbs-strip";
             thumbs.slice(0, 5).forEach((u) => {
                 const im = document.createElement("img");
-                im.src = toFileUrl(u);
-                im.loading = "lazy";
                 im.decoding = "async";
                 im.style.visibility = "hidden";
                 im.onload = () => { im.style.visibility = "visible"; };
                 im.onerror = () => im.remove();
+                im.src = toFileUrl(u);
+                revealPosterImg(im);
                 strip.appendChild(im);
             });
             card.appendChild(strip);
@@ -1236,7 +1257,6 @@
 
         if (!isList && thumbs.length > 0) {
             const img = document.createElement("img");
-            img.loading = "lazy";
             img.decoding = "async";
             img.style.background = "var(--bg)";
             img.style.visibility = "hidden";
@@ -1247,6 +1267,7 @@
                 if (slide < thumbs.length) {
                     img.style.display = "block";
                     img.src = toFileUrl(thumbs[slide]);
+                    revealPosterImg(img);
                     spec.style.display = "none";
                 } else {
                     img.style.display = "none";
@@ -1255,8 +1276,10 @@
             };
             img.onerror = () => {
                 slide++;
-                if (slide < thumbs.length) img.src = toFileUrl(thumbs[slide]);
-                else {
+                if (slide < thumbs.length) {
+                    img.src = toFileUrl(thumbs[slide]);
+                    revealPosterImg(img);
+                } else {
                     img.style.display = "none";
                     spec.style.display = "";
                 }
@@ -2884,9 +2907,17 @@
                 tagSet: fam.tagSet,
                 featSet: fam.featSet,
             };
+            const prevPosterUrls = Array.isArray(fam.posterUrls) ? fam.posterUrls : null;
+            const prevThumbnails = Array.isArray(fam.thumbnails) ? fam.thumbnails : null;
             window.fontVault.v8GetFontDetails(cid).then((dRes) => {
                 if (!dRes?.ok || !dRes.family) return;
                 Object.assign(fam, dRes.family, { _detailsLoaded: true });
+                if (prevPosterUrls && prevPosterUrls.length > 0 && (!Array.isArray(fam.posterUrls) || fam.posterUrls.length === 0)) {
+                    fam.posterUrls = prevPosterUrls;
+                }
+                if (prevThumbnails && prevThumbnails.length > 0 && (!Array.isArray(fam.thumbnails) || fam.thumbnails.length === 0)) {
+                    fam.thumbnails = prevThumbnails;
+                }
                 fam.contrastLabel = typeof dRes.family.contrast === "string" ? dRes.family.contrast : "";
                 fam.contrast = typeof dRes.family.contrastNum === "number"
                     ? dRes.family.contrastNum

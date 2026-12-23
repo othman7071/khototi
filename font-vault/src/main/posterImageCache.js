@@ -42,7 +42,7 @@ const CT_EXT_MAP = {
 let initialized = false;
 let storePath = null;
 let imgDir = null;
-let store = { version: 1, byFont: {}, byUrl: {} };
+let store = { version: 1, byFont: {}, byUrl: {}, deadUrls: {} };
 let saveTimer = null;
 
 let dlActive = 0;
@@ -64,6 +64,7 @@ function ensureInit() {
                     version: 1,
                     byFont: parsed.byFont && typeof parsed.byFont === "object" ? parsed.byFont : {},
                     byUrl: parsed.byUrl && typeof parsed.byUrl === "object" ? parsed.byUrl : {},
+                    deadUrls: parsed.deadUrls && typeof parsed.deadUrls === "object" ? parsed.deadUrls : {},
                 };
             }
         }
@@ -280,11 +281,71 @@ function getCacheStats() {
     };
 }
 
+function isBehanceCdnUrl(url) {
+    return /^https:\/\/mir-s3-cdn-cf\.behance\.net\//i.test(String(url || ""));
+}
+
+async function isBehancePlaceholderOrDead(url) {
+    ensureInit();
+    if (!isBehanceCdnUrl(url)) return false;
+    if (store.deadUrls?.[url]) return true;
+    try {
+        const hr = await fetch(url, {
+            method: "HEAD",
+            headers: { "User-Agent": USER_AGENT },
+            redirect: "follow",
+            signal: AbortSignal.timeout(2500),
+        });
+        if (hr.status === 404 || hr.status === 410) {
+            store.deadUrls[url] = Date.now();
+            scheduleSave();
+            return true;
+        }
+        const ct = String(hr.headers.get("content-type") || "").toLowerCase();
+        const cl = Number(hr.headers.get("content-length") || 0);
+        if (ct.includes("image/png") && BEHANCE_PLACEHOLDER_FINGERPRINTS.some((fp) => fp.bytes === cl)) {
+            const gr = await fetch(url, {
+                headers: { "User-Agent": USER_AGENT },
+                redirect: "follow",
+                signal: AbortSignal.timeout(3000),
+            });
+            const buf = Buffer.from(await gr.arrayBuffer());
+            if (isBehancePlaceholder(buf, url)) {
+                store.deadUrls[url] = Date.now();
+                scheduleSave();
+                return true;
+            }
+        }
+        return false;
+    } catch {
+        return false; // keep on transient network error
+    }
+}
+
+async function filterOutBehancePlaceholders(urls, canonicalIdRaw = "") {
+    ensureInit();
+    if (!Array.isArray(urls) || urls.length === 0) return [];
+    const checks = await Promise.all(urls.map(async (u) => ({ u, bad: await isBehancePlaceholderOrDead(u) })));
+    const kept = checks.filter((c) => !c.bad).map((c) => c.u);
+    const id = normalizeId(canonicalIdRaw);
+    if (id && store.byFont[id] && kept.length !== urls.length) {
+        if (kept.length > 0) {
+            store.byFont[id].urls = kept;
+            store.byFont[id].updatedAt = Date.now();
+        } else {
+            delete store.byFont[id];
+        }
+        scheduleSave();
+    }
+    return kept;
+}
+
 module.exports = {
     getCachedUrls,
     saveUrls,
     resolveCachedFileUrls,
     warmImagesInBackground,
+    filterOutBehancePlaceholders,
     getCacheStats,
     flushSave,
     MAX_CACHE_BYTES,

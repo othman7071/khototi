@@ -35,7 +35,7 @@ const USER_AGENT =
 const CACHE_VERSION = 4;
 const GOAL_COUNT = 5;
 const HIT_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
-const MISS_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const MISS_TTL_MS = 15 * 60 * 1000; // 15 minutes (prevents 7-day miss poisoning on soft-blocks)
 const MAX_CONCURRENT = 6;
 const MIN_GAP_MS = 40;
 
@@ -600,8 +600,11 @@ async function fetchVerifiedPostersForFont(payload = {}) {
         try {
             const { urls, source } = await fetchFontPromoPosters(payload, GOAL_COUNT);
 
-            cache.entries[key] = { urls, source, checkedAt: Date.now() };
-            scheduleSaveCache();
+            // Never poison cache with empty misses when a provider was rate-limited
+            if (urls.length > 0 || (!searchIndexDisabledForSession && !yandexDisabledForSession)) {
+                cache.entries[key] = { urls, source, checkedAt: Date.now() };
+                scheduleSaveCache();
+            }
 
             return {
                 ok: true,
