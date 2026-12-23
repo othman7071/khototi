@@ -557,69 +557,286 @@ test.describe("P5 — Adobe Fonts UI Parity & Screenshot Audit", () => {
         }
     });
 
-    test("QA regressions: Browse/Detail variable font counts match (Option B), list filmstrip images stay 144px, and posterEnricher rejects 404 PNG placeholders", async () => {
-        const http = require("http");
+    test("posterEnricher v2 unit tests: v6 cache migration, Behance fallback chain, soft-block cooldown, FontsInUse/Typewolf exclusion, Adobe dedupe, and DDG parsing", async () => {
         const Module = require("module");
         const posterPath = path.resolve(__dirname, "../../font-vault/src/main/posterEnricher.js");
+        const providersPath = path.resolve(__dirname, "../../font-vault/src/main/posterProviders.js");
+        const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "khototi-poster-test-"));
+
         const origLoad = Module._load;
         Module._load = function (request, parent, isMain) {
             if (request === "electron") {
-                return { app: { getPath: () => os.tmpdir() } };
+                return { app: { getPath: () => tmpDir } };
             }
             return origLoad.apply(this, arguments);
         };
         let posterMod;
         try {
             delete require.cache[posterPath];
+            delete require.cache[providersPath];
             posterMod = require(posterPath);
-        } finally {
-            Module._load = origLoad;
-        }
+            posterMod.resetCacheForTesting();
 
-        // 1. Behance max_3840_webp/*.jpg rejected, normal 1400/*.jpg allowed
-        expect(
-            posterMod.isBrokenBehanceUrl(
-                "https://mir-s3-cdn-cf.behance.net/project_modules/max_3840_webp/9c8676130165747.617a346929d69.jpg"
-            )
-        ).toBe(true);
-        expect(
-            posterMod.isBrokenBehanceUrl(
-                "https://mir-s3-cdn-cf.behance.net/project_modules/1400/007c2a112778101.601acce47cf6f.jpg"
-            )
-        ).toBe(false);
+            // 1. CACHE_VERSION = 6 migration preserves valid v4/v5 hits + fallbacks, drops empty misses, strips FontsInUse/Typewolf
+            expect(posterMod.CACHE_VERSION).toBe(6);
+            const now = Date.now();
+            const v5Cache = {
+                version: 5,
+                entries: {
+                    "keep-hit": {
+                        urls: [
+                            "https://assets.fonts.adobe.com/800x400/abc123.webp",
+                            "https://fontsinuse.com/static/use-media-items/1.jpg",
+                            "https://www.typewolf.com/assets/img/sample.png",
+                        ],
+                        fallbacks: {
+                            "https://assets.fonts.adobe.com/800x400/abc123.webp": [
+                                "https://assets.fonts.adobe.com/abc123.webp",
+                                "https://fontsinuse.com/bad-fb.jpg",
+                            ],
+                        },
+                        source: "adobe_direct",
+                        checkedAt: now - 1000,
+                    },
+                    "poisoned-miss": { urls: [], source: "none", checkedAt: now - 1000 },
+                    "only-excluded": { urls: ["https://typewolf.com/site-thumbs/foo.jpg"], source: "bing", checkedAt: now - 1000 },
+                },
+            };
+            const { data: migrated, migrated: wasMigrated } = posterMod.migrateCacheData(v5Cache, now);
+            expect(wasMigrated).toBe(true);
+            expect(migrated.version).toBe(6);
+            expect(Object.keys(migrated.entries)).toEqual(["keep-hit"]);
+            expect(migrated.entries["keep-hit"].urls).toEqual(["https://assets.fonts.adobe.com/800x400/abc123.webp"]);
+            expect(migrated.entries["keep-hit"].fallbacks["https://assets.fonts.adobe.com/800x400/abc123.webp"]).toEqual([
+                "https://assets.fonts.adobe.com/abc123.webp",
+            ]);
+            expect(migrated.entries["poisoned-miss"]).toBeUndefined();
+            expect(migrated.entries["only-excluded"]).toBeUndefined();
 
-        // 2. verifyLiveImageUrls rejects 404 image/png and 200 text/html, accepts 200 image/jpeg and 405
-        const server = http.createServer((req, res) => {
-            if (req.url === "/404-png") {
-                res.writeHead(404, { "Content-Type": "image/png" });
-                res.end();
-            } else if (req.url === "/200-html") {
-                res.writeHead(200, { "Content-Type": "text/html" });
-                res.end();
-            } else if (req.url === "/200-jpg") {
-                res.writeHead(200, { "Content-Type": "image/jpeg" });
-                res.end();
-            } else if (req.url === "/405-cdn") {
-                res.writeHead(405, { "Content-Type": "text/plain" });
-                res.end();
-            } else {
-                res.writeHead(404);
-                res.end();
-            }
-        });
-        await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-        const base = `http://127.0.0.1:${server.address().port}`;
-        try {
-            const verified = await posterMod.verifyLiveImageUrls(
-                [`${base}/404-png`, `${base}/200-html`, `${base}/200-jpg`, `${base}/405-cdn`],
-                5
+            // 2. Behance fallback chain (max_3840_webp -> 1400 -> fs) & non-Behance passthrough
+            const behOrig = "https://mir-s3-cdn-cf.behance.net/project_modules/max_3840_webp/9c8676130165747.617a346929d69.jpg";
+            expect(posterMod.getBehanceFallbackUrls(behOrig)).toEqual([
+                behOrig,
+                "https://mir-s3-cdn-cf.behance.net/project_modules/1400/9c8676130165747.617a346929d69.jpg",
+                "https://mir-s3-cdn-cf.behance.net/project_modules/fs/9c8676130165747.617a346929d69.jpg",
+            ]);
+            expect(posterMod.getBehanceFallbackUrls("https://assets.fonts.adobe.com/800x400/xyz.webp")).toEqual([
+                "https://assets.fonts.adobe.com/800x400/xyz.webp",
+            ]);
+
+            // 3. Per-provider cooldown state machine & no miss poisoning when all search providers throttled
+            posterMod.resetProviderStates();
+            const t0 = 1_700_000_000_000;
+            // HTTP 429/403 trips 15m cooldown on bing only
+            posterMod.recordProviderResult("bing", { rateLimited: true }, t0);
+            expect(posterMod.isProviderCoolingDown("bing", t0 + 1000)).toBe(true);
+            expect(posterMod.isProviderCoolingDown("bing", t0 + 15 * 60 * 1000 + 1)).toBe(false);
+            expect(posterMod.isProviderCoolingDown("ddg", t0 + 1000)).toBe(false);
+            expect(posterMod.isProviderCoolingDown("yandex", t0 + 1000)).toBe(false);
+
+            // 2x consecutive empty HTTP 200 trips 5m cooldown on ddg only; ok resets counter
+            posterMod.recordProviderResult("ddg", { rawEmpty: true }, t0);
+            expect(posterMod.isProviderCoolingDown("ddg", t0 + 1000)).toBe(false);
+            posterMod.recordProviderResult("ddg", { ok: true }, t0 + 500);
+            posterMod.recordProviderResult("ddg", { rawEmpty: true }, t0 + 1000);
+            expect(posterMod.isProviderCoolingDown("ddg", t0 + 1500)).toBe(false);
+            posterMod.recordProviderResult("ddg", { rawEmpty: true }, t0 + 2000);
+            expect(posterMod.isProviderCoolingDown("ddg", t0 + 2500)).toBe(true);
+            expect(posterMod.isProviderCoolingDown("ddg", t0 + 2000 + 5 * 60 * 1000 + 1)).toBe(false);
+            expect(posterMod.isProviderCoolingDown("yandex", t0 + 2500)).toBe(false);
+
+            // Throttled empty results MUST NOT be written as a 24h miss in poster_cache.json
+            posterMod.resetCacheForTesting();
+            const throttledFetch = async () => ({
+                ok: false,
+                status: 429,
+                text: async () => "Too Many Requests",
+            });
+            const throttledRes = await posterMod.fetchVerifiedPostersForFont(
+                { canonicalId: "throttled-font-test", family: "Zeta Test Font", foundry: "Test Foundry" },
+                { fetchFn: throttledFetch, bypassRetryBackoff: true }
             );
-            expect(verified).toEqual([`${base}/200-jpg`, `${base}/405-cdn`]);
-        } finally {
-            await new Promise((resolve) => server.close(resolve));
-        }
+            expect(throttledRes.ok).toBe(true);
+            expect(throttledRes.urls).toEqual([]);
+            expect(throttledRes.source).toBe("deferred_throttled");
+            expect(throttledRes.cached).toBe(false);
+            posterMod.flushSaveCache();
+            const cacheFile = path.join(tmpDir, "poster_cache.json");
+            if (fs.existsSync(cacheFile)) {
+                const disk = JSON.parse(fs.readFileSync(cacheFile, "utf8"));
+                expect(disk.entries?.["throttled-font-test"]).toBeUndefined();
+            }
 
-        // 3. Live UI: Browse vs Family Detail counts match for Montserrat (20) and Alan Sans (8), and list filmstrip imgs <= 146px
+            // 4. Strict FontsInUse & Typewolf exclusion across all providers & foundryUrl
+            expect(posterMod.isExcludedSiteUrl("https://fontsinuse.com/typefaces/31777/cairo")).toBe(true);
+            expect(posterMod.isExcludedSiteUrl("https://www.typewolf.com/inter")).toBe(true);
+            expect(posterMod.isExcludedSiteUrl("https://fonts.adobe.com/fonts/inter")).toBe(false);
+
+            const cairoCtx = posterMod.buildFontContext({
+                family: "Cairo",
+                foundry: "Mohamed Gaber",
+                foundryUrl: "https://fontsinuse.com/typefaces/31777/cairo",
+                scripts: ["Arabic", "Latin"],
+            });
+            expect(cairoCtx.foundryHost).toBe("");
+            expect(cairoCtx.isArabic).toBe(true);
+            let foundryFetchCalled = false;
+            const fRes = await posterMod.fetchFoundryDirect(cairoCtx, {
+                fetchFn: async () => {
+                    foundryFetchCalled = true;
+                    return { ok: true, status: 200, text: async () => "" };
+                },
+            });
+            expect(foundryFetchCalled).toBe(false);
+            expect(fRes.candidates).toEqual([]);
+
+            // 5. Adobe Fonts asset deduplication (800x400 preferred over full-res, UI chrome stripped, title check enforced)
+            const montCtx = posterMod.buildFontContext({ family: "Montserrat", slug: "montserrat" });
+            const adobeHtml = `
+                <html><head><title>Montserrat | Adobe Fonts</title></head><body>
+                <img src="https://assets.fonts.adobe.com/800x400/sUSvReouRLtiEUGJyLcAiQRp.webp">
+                <img src="https://assets.fonts.adobe.com/sUSvReouRLtiEUGJyLcAiQRp.webp">
+                <img src="https://assets.fonts.adobe.com/pKV6N5JPCUuv1s8cQX8krvnD.webp">
+                <img src="https://assets.fonts.adobe.com/susi_light_modal_bg.webp">
+                <img src="https://afwebcdn.fonts.adobe.com/chrome.png">
+                </body></html>
+            `;
+            const adobeParsed = posterMod.parseAdobeFontsAssets(adobeHtml, montCtx, "https://fonts.adobe.com/fonts/montserrat");
+            expect(adobeParsed.titleMatched).toBe(true);
+            expect(adobeParsed.urls).toEqual([
+                "https://assets.fonts.adobe.com/800x400/sUSvReouRLtiEUGJyLcAiQRp.webp",
+                "https://assets.fonts.adobe.com/pKV6N5JPCUuv1s8cQX8krvnD.webp",
+            ]);
+            expect(adobeParsed.fallbacks["https://assets.fonts.adobe.com/800x400/sUSvReouRLtiEUGJyLcAiQRp.webp"]).toEqual([
+                "https://assets.fonts.adobe.com/sUSvReouRLtiEUGJyLcAiQRp.webp",
+            ]);
+            const adobeBadTitle = posterMod.parseAdobeFontsAssets(
+                `<html><head><title>Completely Different Font | Adobe Fonts</title></head><img src="https://assets.fonts.adobe.com/800x400/abc.webp"></html>`,
+                montCtx,
+                "https://fonts.adobe.com/fonts/other"
+            );
+            expect(adobeBadTitle.titleMatched).toBe(false);
+            expect(adobeBadTitle.urls).toEqual([]);
+
+            // 6. DDG results[] parsing (preserves thumbnail fallback + max_3840_webp Behance, excludes FontsInUse/Typewolf/Pinterest/branding)
+            const interCtx = posterMod.buildFontContext({ family: "Inter", foundry: "Rasmus Andersson" });
+            const ddgParsed = posterMod.parseDdgResults(
+                {
+                    results: [
+                        {
+                            title: "Inter Type Specimen Poster :: Behance",
+                            url: "https://www.behance.net/gallery/123456/Inter-Type-Specimen",
+                            image: "https://mir-s3-cdn-cf.behance.net/project_modules/max_3840_webp/aaa111.jpg",
+                            thumbnail: "https://tse1.mm.bing.net/th/id/OIP.inter-thumb?pid=Api",
+                            width: 1400,
+                            height: 950,
+                        },
+                        {
+                            title: "Inter in use - Fonts In Use",
+                            url: "https://fontsinuse.com/typefaces/41094/inter",
+                            image: "https://assets.fontsinuse.com/static/use-media-items/1/inter.jpg",
+                            thumbnail: "https://tse1.mm.bing.net/th/id/OIP.bad-fiu?pid=Api",
+                            width: 1200,
+                            height: 800,
+                        },
+                        {
+                            title: "Inter Font Pairing - Typewolf",
+                            url: "https://www.typewolf.com/inter",
+                            image: "https://www.typewolf.com/assets/inter.jpg",
+                            thumbnail: "https://tse1.mm.bing.net/th/id/OIP.bad-tw?pid=Api",
+                            width: 1200,
+                            height: 800,
+                        },
+                        {
+                            title: "Inter Font Pin",
+                            url: "https://www.pinterest.com/pin/999/",
+                            image: "https://i.pinimg.com/originals/aa/bb/cc.jpg",
+                            thumbnail: "https://tse1.mm.bing.net/th/id/OIP.bad-pin?pid=Api",
+                            width: 1000,
+                            height: 1500,
+                        },
+                        {
+                            title: "Inter Branding & Packaging :: Behance",
+                            url: "https://www.behance.net/gallery/999/Inter-Branding",
+                            image: "https://mir-s3-cdn-cf.behance.net/project_modules/1400/brand.jpg",
+                            thumbnail: "https://tse1.mm.bing.net/th/id/OIP.bad-brand?pid=Api",
+                            width: 1400,
+                            height: 900,
+                        },
+                        {
+                            title: "Inter Script Font :: MyFonts",
+                            url: "https://www.myfonts.com/collections/inter-script-font",
+                            image: "https://cdn.myfonts.net/images/pim/inter-script.png",
+                            thumbnail: "https://tse1.mm.bing.net/th/id/OIP.bad-sib?pid=Api",
+                            width: 1200,
+                            height: 600,
+                        },
+                    ],
+                },
+                interCtx
+            );
+            expect(ddgParsed.candidates.map((c) => c.url)).toEqual([
+                "https://mir-s3-cdn-cf.behance.net/project_modules/max_3840_webp/aaa111.jpg",
+            ]);
+            expect(ddgParsed.fallbacks["https://mir-s3-cdn-cf.behance.net/project_modules/max_3840_webp/aaa111.jpg"]).toEqual([
+                "https://tse1.mm.bing.net/th/id/OIP.inter-thumb?pid=Api",
+            ]);
+
+            // Yandex & Bing also strictly reject FontsInUse/Typewolf
+            const yandexHtml = `<div data-state="${JSON.stringify({
+                initialState: {
+                    serpList: {
+                        items: {
+                            entities: {
+                                a: {
+                                    alt: "Inter Type Specimen :: Behance",
+                                    origUrl: "https://mir-s3-cdn-cf.behance.net/project_modules/max_3840_webp/bbb222.jpg",
+                                    origWidth: 1600,
+                                    origHeight: 1000,
+                                    image: "//avatars.mds.yandex.net/i?id=test-thumb",
+                                    snippet: {
+                                        title: "Inter Type Specimen :: Behance",
+                                        url: "https://www.behance.net/gallery/555/Inter-Type-Specimen",
+                                    },
+                                },
+                                b: {
+                                    alt: "Inter - Fonts In Use",
+                                    origUrl: "https://fontsinuse.com/foo.jpg",
+                                    origWidth: 1600,
+                                    origHeight: 1000,
+                                    snippet: { title: "Inter", url: "https://fontsinuse.com/typefaces/1/inter" },
+                                },
+                            },
+                        },
+                    },
+                },
+            }).replace(/"/g, "&quot;")}"></div>`;
+            const yParsed = posterMod.parseYandexHtml(yandexHtml, interCtx);
+            expect(yParsed.candidates.map((c) => c.url)).toEqual([
+                "https://mir-s3-cdn-cf.behance.net/project_modules/max_3840_webp/bbb222.jpg",
+            ]);
+            expect(yParsed.fallbacks["https://mir-s3-cdn-cf.behance.net/project_modules/max_3840_webp/bbb222.jpg"]).toEqual([
+                "https://avatars.mds.yandex.net/i?id=test-thumb",
+            ]);
+
+            const bingHtml = `<a m="${JSON.stringify({
+                murl: "https://www.typewolf.com/assets/inter.jpg",
+                purl: "https://www.typewolf.com/inter",
+                t: "Inter Type Specimen",
+                w: 1200,
+                h: 800,
+            }).replace(/"/g, "&quot;")}"></a>`;
+            const bParsed = posterMod.parseBingHtml(bingHtml, interCtx, true);
+            expect(bParsed.candidates).toEqual([]);
+        } finally {
+            if (posterMod?.resetCacheForTesting) posterMod.resetCacheForTesting();
+            Module._load = origLoad;
+            fs.rmSync(tmpDir, { recursive: true, force: true });
+        }
+    });
+
+    test("QA regressions: Browse/Detail variable font counts match (Option B) and list filmstrip images stay 144px", async () => {
+        // Live UI: Browse vs Family Detail counts match for Montserrat (20) and Alan Sans (8), and list filmstrip imgs <= 146px
         const session = await launchApp({ scenario: "dev-local", screenshotSubdir: "p5" });
         const { page } = session;
         try {
