@@ -821,7 +821,7 @@
         return { url: fallbackUrl, weightSlot: "r", fontWeight: "", fontVariationSettings: "", isVar: Boolean(localVarFace || (fam.isVariable && !isDownloaded)) };
     }
 
-    const DEAD_OR_BLOCKED_THUMB_RE = /fontsinuse\.com|typewolf\.com|fontsquirrel\.com|dafontfile\.org|elements-preview-images-0\.imgix\.net|blogger\.googleusercontent\.com|sun9-\d+\.userapi\.com|creativefabrica\.com\/wp-content\/uploads\//i;
+    const DEAD_OR_BLOCKED_THUMB_RE = /fontsinuse\.com|typewolf\.com|typographica\.org|ilovetypography\.com|fontsquirrel\.com|dafontfile\.org|elements-preview-images-0\.imgix\.net|blogger\.googleusercontent\.com|sun9-\d+\.userapi\.com|creativefabrica\.com\/wp-content\/uploads\//i;
     const BEHANCE_WEBP_MOD_RE = /^(https:\/\/mir-s3-cdn-cf\.behance\.net\/project_modules\/)(?:max_3840_webp|1400_webp)\/([^/?#]+)\.(jpe?g|png)(?:\?.*)?$/i;
 
     function getPosterFallbacksForFam(famOrId) {

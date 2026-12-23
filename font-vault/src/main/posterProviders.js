@@ -8,6 +8,7 @@
  *   - Respects HTTP 429/403/CAPTCHA/soft-blocks with per-provider cooldowns.
  *   - Never performs blocking HEAD storms; returns ranked candidates + fallback mirrors.
  */
+const crypto = require("crypto");
 const path = require("path");
 
 const USER_AGENT =
@@ -18,13 +19,22 @@ const PROVIDER_NAMES = ["adobe", "foundry", "ddg", "yandex", "bing"];
 const PROVIDER_MIN_GAP_MS = {
     adobe: 150,
     foundry: 250,
-    ddg: 400,
+    bing: 250,
+    ddg: 2000,
     yandex: 500,
-    bing: 500,
 };
 
-const COOLDOWN_RATE_LIMIT_MS = 15 * 60 * 1000; // 15 min on HTTP 429/403
+const COOLDOWN_RATE_LIMIT_MS = 15 * 60 * 1000; // 15 min on HTTP 429/403 (non-DDG)
 const COOLDOWN_SOFT_BLOCK_MS = 5 * 60 * 1000; // 5 min on 2x empty HTTP 200 or challenge
+const COOLDOWN_DDG_INITIAL_MS = 2 * 60 * 1000; // 2 min initial cooldown for DDG 202/403/429
+const COOLDOWN_DDG_MAX_MS = 5 * 60 * 1000; // 5 min max escalating cooldown for DDG
+
+const BEHANCE_PLACEHOLDER_FINGERPRINTS = [
+    { bytes: 6243, sha256: "b93335f60b26a80be66daf25144033e4b09b1abeee9812c56dbdcb2cb334952c" },
+    { bytes: 3727, sha256: "cca810ed1fdc92fafb262e6fd9296a6e2675343c9d69e556e139d72bbd009358" },
+];
+
+const COLOR_VERIFIED_SOURCES = new Set(["adobe_direct", "foundry_direct", "bing_color", "ddg_search"]);
 
 // Tier-1 Official Font Stores, Foundries & Type Presentation Galleries
 // (FontsInUse and Typewolf are STRICTLY EXCLUDED)
@@ -65,8 +75,6 @@ const TIER1_PROMO_HOSTS = [
     "fontfabric.com",
     "indiantypefoundry.com",
     "typenetwork.com",
-    "typographica.org",
-    "ilovetypography.com",
     "elements.envato.com",
     "graphicriver.net",
     "designcuts.com",
@@ -97,9 +105,13 @@ const TIER2_CRAFT_HOSTS = ["creativefabrica.com", "fontbundles.net", "fontspace.
 
 const DEDICATED_FONT_STORES = new Set(TIER1_PROMO_HOSTS.filter((h) => h !== "behance.net"));
 
+const EXCLUDED_BLOG_HOSTS = new Set(["typographica.org", "ilovetypography.com"]);
+
 const EXCLUDED_FOUNDRY_HOSTS = new Set([
     "fontsinuse.com",
     "typewolf.com",
+    "typographica.org",
+    "ilovetypography.com",
     "instagram.com",
     "facebook.com",
     "twitter.com",
@@ -159,6 +171,7 @@ const NON_FONT_PROJECT_RE =
     /\b(branding|brand\s+identity|visual\s+identity|packaging|website|web\s+design|ui\/ux|ux\/ui|app\s+design|mobile\s+app|album\s+cover|book\s+cover|magazine|editorial\s+design|rebrand|campaign|architecture|interior|fashion|photography|illustration\s+series|concert|festival|exhibition|menu\s+design|restaurant|cafe|coffee|skincare|cosmetics)\b/i;
 
 const EXCLUDED_SITE_RE = /(?:^|[\s/:.@])(?:[a-z0-9-]+\.)*(?:fontsinuse\.com|typewolf\.com)(?:[/:?#]|$)/i;
+const EXCLUDED_BLOG_RE = /(?:^|[\s/:.@])(?:[a-z0-9-]+\.)*(?:typographica\.org|ilovetypography\.com)(?:[/:?#]|$)/i;
 const PINTEREST_HOST_RE = /(?:^|\.)(?:pinterest\.[a-z.]+|pinimg\.com)$/i;
 
 const BEHANCE_WEBP_MODULE_RE =
@@ -210,12 +223,24 @@ function recordProviderResult(provider, outcome = {}, now = Date.now()) {
     const st = getProviderState(provider);
     if (outcome.rateLimited) {
         st.consecutiveErrors += 1;
-        st.disabledUntil = Math.max(st.disabledUntil, now + COOLDOWN_RATE_LIMIT_MS);
+        const duration =
+            provider === "ddg"
+                ? st.consecutiveErrors <= 1
+                    ? COOLDOWN_DDG_INITIAL_MS
+                    : COOLDOWN_DDG_MAX_MS
+                : COOLDOWN_RATE_LIMIT_MS;
+        st.disabledUntil = Math.max(st.disabledUntil, now + duration);
         return st;
     }
     if (outcome.challenge) {
         st.consecutiveErrors += 1;
-        st.disabledUntil = Math.max(st.disabledUntil, now + COOLDOWN_SOFT_BLOCK_MS);
+        const duration =
+            provider === "ddg"
+                ? st.consecutiveErrors <= 1
+                    ? COOLDOWN_DDG_INITIAL_MS
+                    : COOLDOWN_DDG_MAX_MS
+                : COOLDOWN_SOFT_BLOCK_MS;
+        st.disabledUntil = Math.max(st.disabledUntil, now + duration);
         return st;
     }
     if (outcome.rawEmpty) {
@@ -323,13 +348,35 @@ function isExcludedSiteUrl(url) {
     return EXCLUDED_SITE_RE.test(s);
 }
 
+function isExcludedBlogUrl(url) {
+    if (!url) return false;
+    const s = String(url).trim();
+    const host = extractHost(s);
+    if (host && Array.from(EXCLUDED_BLOG_HOSTS).some((d) => hostMatches(host, d))) {
+        return true;
+    }
+    return EXCLUDED_BLOG_RE.test(s);
+}
+
+function isBehanceCdnUrl(url) {
+    return /^https?:\/\/mir-s3-cdn-cf\.behance\.net\//i.test(String(url || "").trim());
+}
+
+function isColorVerifiedSource(source) {
+    return COLOR_VERIFIED_SOURCES.has(String(source || ""));
+}
+
+function clamp(n, min, max) {
+    return Math.max(min, Math.min(max, n));
+}
+
 function isBadImageUrl(u) {
     if (!u) return true;
     const s = String(u);
-    if (isExcludedSiteUrl(s)) return true;
+    if (isExcludedSiteUrl(s) || isExcludedBlogUrl(s)) return true;
     // Allow Yandex image-search CDN mirror thumbnails (hostname starts with "avatars.mds.yandex.net")
     if (/^https:\/\/avatars\.mds\.yandex\.net\/i\?/i.test(s)) return false;
-    return /360x344|top_hat|duck|logo|avatar|icon|badge|placeholder|opengraph|google-fonts|fontshub|fondfont|favicon|sprite|nameplate|profile_pic|user_avatar|banner_ad|\/avatars\/|\/static\/samples\/|\/use-media-items\/|fontsinuse\.com|typewolf\.com|cardshot|pps\.services\.adobe\.com|afwebcdn\.fonts\.adobe\.com|susi_light_modal_bg|\/api\/profile\/|see\.fontimg\.com|fontbrain\.com|tint\.fontspring\.com|fontsquirrel\.com|dafontfile\.org|elements-preview-images-0\.imgix\.net|blogger\.googleusercontent\.com|sun9-\d+\.userapi\.com|creativefabrica\.com\/wp-content\/uploads\//i.test(
+    return /360x344|top_hat|duck|logo|avatar|icon|badge|placeholder|opengraph|google-fonts|fontshub|fondfont|favicon|sprite|nameplate|profile_pic|user_avatar|banner_ad|\/avatars\/|\/static\/samples\/|\/use-media-items\/|fontsinuse\.com|typewolf\.com|typographica\.org|ilovetypography\.com|cardshot|pps\.services\.adobe\.com|afwebcdn\.fonts\.adobe\.com|susi_light_modal_bg|\/api\/profile\/|see\.fontimg\.com|fontbrain\.com|tint\.fontspring\.com|fontsquirrel\.com|dafontfile\.org|elements-preview-images-0\.imgix\.net|blogger\.googleusercontent\.com|sun9-\d+\.userapi\.com|creativefabrica\.com\/wp-content\/uploads\/|profile_image|headshot|portrait|author[-_]|designer[-_]|team[-_]|bio[-_]|-overlay-|-vs-|comparison|charmap|glyph[-_]?table|character[-_]?map/i.test(
         s
     );
 }
@@ -365,6 +412,80 @@ function getBehanceFallbackUrls(url) {
         chain.push(`${base}1400/${hash}.jpg`, `${base}fs/${hash}.jpg`);
     }
     return [...new Set(chain)];
+}
+
+/**
+ * Verifies ONLY `mir-s3-cdn-cf.behance.net` URLs against HTTP 404/410 and the two exact
+ * Behance empty-placeholder PNG fingerprints (6243 B and 3727 B), even when served as HTTP 200.
+ * Non-Behance URLs pass straight through with zero network requests.
+ * Transient errors/timeouts keep the URL so slow networks never cause false rejections.
+ */
+async function verifyBehanceCandidateUrl(url, { fetchFn = fetch, timeoutMs = 2500, hashFn } = {}) {
+    const raw = String(url || "").trim();
+    if (!isBehanceCdnUrl(raw)) {
+        return { ok: true, url: raw, reason: "non_behance_passthrough" };
+    }
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    try {
+        const res = await fetchFn(raw, {
+            method: "HEAD",
+            headers: { "User-Agent": USER_AGENT },
+            redirect: "follow",
+            signal: ctrl.signal,
+        });
+        if (res.status === 404 || res.status === 410) {
+            return { ok: false, url: raw, reason: "http_404" };
+        }
+        const ct = String(res.headers?.get?.("content-type") || "").toLowerCase();
+        const clRaw = res.headers?.get?.("content-length");
+        const cl = clRaw !== null && clRaw !== undefined && clRaw !== "" ? Number(clRaw) : 0;
+
+        if (ct.includes("image/png") && BEHANCE_PLACEHOLDER_FINGERPRINTS.some((fp) => fp.bytes === cl)) {
+            const getRes = await fetchFn(raw, {
+                method: "GET",
+                headers: { "User-Agent": USER_AGENT },
+                redirect: "follow",
+                signal: ctrl.signal,
+            });
+            if (getRes.status === 404 || getRes.status === 410) {
+                return { ok: false, url: raw, reason: "http_404" };
+            }
+            const buf = Buffer.from(await getRes.arrayBuffer());
+            const sha256 = hashFn ? hashFn(buf) : crypto.createHash("sha256").update(buf).digest("hex");
+            if (BEHANCE_PLACEHOLDER_FINGERPRINTS.some((fp) => fp.sha256 === sha256 && fp.bytes === buf.length)) {
+                return { ok: false, url: raw, reason: "behance_placeholder", sha256, bytes: buf.length };
+            }
+            return { ok: true, url: raw, reason: "verified_png" };
+        }
+
+        if (res.ok || res.status === 405) {
+            return { ok: true, url: raw, reason: "head_ok" };
+        }
+        return { ok: true, url: raw, reason: "transient_keep" };
+    } catch {
+        return { ok: true, url: raw, reason: "transient_keep" };
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+async function resolveVerifiedBehanceCandidate(url, { fetchFn = fetch, timeoutMs = 2500, hashFn, markDead } = {}) {
+    const raw = String(url || "").trim();
+    if (!isBehanceCdnUrl(raw)) {
+        return { ok: true, url: raw, reason: "non_behance_passthrough" };
+    }
+    const chain = getBehanceFallbackUrls(raw);
+    let lastReason = "http_404";
+    for (const variant of chain) {
+        const check = await verifyBehanceCandidateUrl(variant, { fetchFn, timeoutMs, hashFn });
+        if (check.ok) {
+            return { ok: true, url: variant, reason: check.reason };
+        }
+        lastReason = check.reason;
+        if (typeof markDead === "function") markDead(variant);
+    }
+    return { ok: false, url: raw, reason: lastReason };
 }
 
 function sleep(ms) {
@@ -508,6 +629,7 @@ function buildFontContext(payload = {}) {
     const isExcludedFoundry =
         !rawFoundryHost ||
         isExcludedSiteUrl(rawFoundryUrl) ||
+        isExcludedBlogUrl(rawFoundryUrl) ||
         EXCLUDED_FOUNDRY_HOSTS.has(rawFoundryHost) ||
         Array.from(EXCLUDED_FOUNDRY_HOSTS).some((d) => hostMatches(rawFoundryHost, d));
     const foundryHost = isExcludedFoundry ? "" : rawFoundryHost;
@@ -555,6 +677,7 @@ function scoreAndFilterCandidate({ imgUrl, pageUrl, title, w, h, fallbackUrls = 
     const cleanPage = normalizeHttpUrl(pageUrl);
     if (!cleanImg || !cleanPage || !/^https:\/\//i.test(cleanImg)) return null;
     if (isExcludedSiteUrl(cleanImg) || isExcludedSiteUrl(cleanPage)) return null;
+    if (isExcludedBlogUrl(cleanImg) || isExcludedBlogUrl(cleanPage)) return null;
     if (isBadImageUrl(cleanImg)) return null;
 
     const width = Number(w || 0);
@@ -565,6 +688,7 @@ function scoreAndFilterCandidate({ imgUrl, pageUrl, title, w, h, fallbackUrls = 
     const host = extractHost(cleanPage);
     if (!host) return null;
     if (hostMatches(host, "fontsinuse.com") || hostMatches(host, "typewolf.com")) return null;
+    if (Array.from(EXCLUDED_BLOG_HOSTS).some((d) => hostMatches(host, d))) return null;
     if (PINTEREST_HOST_RE.test(host) || PINTEREST_HOST_RE.test(extractHost(cleanImg))) return null;
 
     const cleanTitle = decodeHtmlEntities(String(title || "")).trim();
@@ -572,15 +696,18 @@ function scoreAndFilterCandidate({ imgUrl, pageUrl, title, w, h, fallbackUrls = 
     const foundryMatched =
         ctx.foundryTokens.length > 0 && ctx.foundryTokens.some((ft) => ft.length >= 3 && combinedLow.includes(ft));
     const hasArabicSignal = /\barabic\b|عربي|عربى|خط/i.test(combinedLow);
+    const isColorSource = isColorVerifiedSource(sourceTag);
 
-    let hostTierScore = 0;
+    let tier = -1;
     if (ctx.foundryHost && hostMatches(host, ctx.foundryHost)) {
-        hostTierScore = 38;
-    } else if (TIER1_PROMO_HOSTS.some((d) => hostMatches(host, d))) {
-        hostTierScore = 26;
+        tier = 0;
+    } else if (hostMatches(host, "behance.net")) {
+        tier = 2;
+    } else if (TIER1_PROMO_HOSTS.some((d) => d !== "behance.net" && hostMatches(host, d))) {
+        tier = 1;
     } else if (TIER2_CRAFT_HOSTS.some((d) => hostMatches(host, d))) {
         if (!foundryMatched && !(ctx.isArabic && hasArabicSignal)) return null;
-        hostTierScore = 15;
+        tier = 3;
     } else {
         return null;
     }
@@ -590,19 +717,64 @@ function scoreAndFilterCandidate({ imgUrl, pageUrl, title, w, h, fallbackUrls = 
     const matchInfo = hasStrictFontTitleMatch(cleanTitle, cleanPage, ctx.famTokens, ctx.famSet);
     if (!matchInfo.matched) return null;
 
-    let score = hostTierScore + (matchInfo.exactTitleLead ? 12 : 0);
-    if (foundryMatched) score += 22;
-    if (ctx.isArabic && hasArabicSignal) score += 16;
-    if (ctx.isArabic && ARABIC_FOUNDRY_HOSTS.some((d) => hostMatches(host, d))) score += 12;
-    if (/myfonts\.com|youworkforthem\.com|fontspring\.com|creativemarket\.com/i.test(host)) score += 10;
-    if (/behance\.net/i.test(host) && /specimen|font\s*family|typeface/i.test(cleanTitle)) score += 8;
-    if (/\/images\/pim\//i.test(cleanImg)) score += 10;
-    if (/width=1200|max_3840|\/1400\/|1400_webp|\/fs\//i.test(cleanImg)) score += 4;
-    if (/\.(webp|jpg|jpeg|png)(\?|$)/i.test(cleanImg)) score += 3;
+    let score = 0;
+    if (tier === 0) {
+        // Tier 0: Official Foundry host (140-149; Adobe specimen_images_data uses 150-155)
+        score = clamp(
+            140 + (isColorSource ? 5 : 0) + (matchInfo.exactTitleLead ? 2 : 0) + (foundryMatched ? 2 : 0),
+            140,
+            149
+        );
+    } else if (tier === 1) {
+        // Tier 1: Official commercial font stores & major foundries (105-135)
+        const storeBoost = /\/images\/pim\//i.test(cleanImg)
+            ? 12
+            : /myfonts\.com|youworkforthem\.com|fontspring\.com|creativemarket\.com/i.test(host)
+              ? 6
+              : 0;
+        score = clamp(
+            105 +
+                (isColorSource ? 15 : 0) +
+                storeBoost +
+                (matchInfo.exactTitleLead ? 3 : 0) +
+                (foundryMatched ? 3 : 0) +
+                (ctx.isArabic && hasArabicSignal ? 3 : 0) +
+                (ctx.isArabic && ARABIC_FOUNDRY_HOSTS.some((d) => hostMatches(host, d)) ? 3 : 0),
+            105,
+            135
+        );
+    } else if (tier === 2) {
+        // Tier 2: Dedicated Behance typeface presentations (66-99)
+        const glyphTablePenalty =
+            /\b(glyphs?|character\s*set|character\s*map|charset|charmap|alphabet\s*chart|unicode\s*chart)\b/i.test(
+                `${cleanTitle} ${cleanImg}`
+            )
+                ? -15
+                : 0;
+        score = clamp(
+            75 +
+                (isColorSource ? 15 : 0) +
+                (/specimen|font\s*family|typeface/i.test(cleanTitle) ? 4 : 0) +
+                (matchInfo.exactTitleLead ? 3 : 0) +
+                (foundryMatched ? 2 : 0) +
+                glyphTablePenalty,
+            66,
+            99
+        );
+    } else {
+        // Tier 3: Craft marketplaces (45-65)
+        score = clamp(
+            50 + (isColorSource ? 10 : 0) + (matchInfo.exactTitleLead ? 3 : 0) + (foundryMatched ? 2 : 0),
+            45,
+            65
+        );
+    }
 
     return {
         url: cleanImg,
         score,
+        trustTier: tier,
+        isColorSource,
         host,
         source: sourceTag,
         fallbacks: cleanFallbackList(fallbackUrls, cleanImg),
@@ -666,6 +838,62 @@ function dedupeAdobeAssets(urls) {
     return { urls: outUrls, fallbacks };
 }
 
+/**
+ * Extracts and JSON-parses an array value strictly after `"<keyName>": [...]`
+ * using a balanced-bracket scanner respecting JSON string escapes.
+ */
+function extractJsonArrayAfterKey(html, keyName = "specimen_images_data") {
+    const parseFrom = (text) => {
+        const re = new RegExp(`"${keyName}"\\s*:\\s*\\[`);
+        const m = re.exec(text);
+        if (!m) return null;
+        const start = m.index + m[0].length - 1;
+        let depth = 0;
+        let inStr = false;
+        let escaped = false;
+        for (let i = start; i < text.length; i++) {
+            const ch = text[i];
+            if (inStr) {
+                if (escaped) escaped = false;
+                else if (ch === "\\") escaped = true;
+                else if (ch === '"') inStr = false;
+                continue;
+            }
+            if (ch === '"') {
+                inStr = true;
+                continue;
+            }
+            if (ch === "[") depth++;
+            else if (ch === "]") {
+                depth--;
+                if (depth === 0) {
+                    const slice = text.slice(start, i + 1);
+                    try {
+                        const arr = JSON.parse(slice);
+                        return Array.isArray(arr) ? arr : null;
+                    } catch {
+                        return null;
+                    }
+                }
+            }
+        }
+        return null;
+    };
+
+    const s = String(html || "");
+    const direct = parseFrom(s);
+    if (direct) return direct;
+    if (s.includes("&quot;")) {
+        return parseFrom(decodeHtmlEntities(s)) || [];
+    }
+    return [];
+}
+
+/**
+ * Strict Adobe Fonts parser (v2.1 Fix 1):
+ * Extracts ONLY entries inside `"specimen_images_data":[...]`.
+ * NEVER reads `"profile_image_url"`, `"logo_url"`, or page-wide asset URLs.
+ */
 function parseAdobeFontsAssets(html, ctx, pageUrl = "") {
     const s = String(html || "");
     if (!s) return { urls: [], fallbacks: {}, titleMatched: false };
@@ -675,12 +903,46 @@ function parseAdobeFontsAssets(html, ctx, pageUrl = "") {
     if (!matchInfo.matched) {
         return { urls: [], fallbacks: {}, titleMatched: false };
     }
-    const matches = s.match(/https:\/\/assets\.fonts\.adobe\.com\/[^\s"'<>]+\.(?:webp|jpg|jpeg|png)/gi) || [];
-    const filtered = matches.filter(
-        (u) => !/susi_light_modal_bg|afwebcdn\.fonts\.adobe\.com/i.test(u) && !isBadImageUrl(u) && !isExcludedSiteUrl(u)
-    );
-    const deduped = dedupeAdobeAssets([...new Set(filtered)]);
-    return { urls: deduped.urls, fallbacks: deduped.fallbacks, titleMatched: true };
+
+    const items = extractJsonArrayAfterKey(s, "specimen_images_data");
+    if (!Array.isArray(items) || items.length === 0) {
+        return { urls: [], fallbacks: {}, titleMatched: true };
+    }
+
+    const isValidAdobeAsset = (u) =>
+        typeof u === "string" &&
+        /^https:\/\/assets\.fonts\.adobe\.com\//i.test(u) &&
+        !/susi_light_modal_bg|afwebcdn\.fonts\.adobe\.com/i.test(u) &&
+        !isBadImageUrl(u) &&
+        !isExcludedSiteUrl(u);
+
+    const outUrls = [];
+    const fallbacks = {};
+    const seen = new Set();
+
+    for (const item of items) {
+        if (!item || typeof item !== "object") continue;
+        const key = typeof item.key === "string" ? item.key.trim() : "";
+        const candidates = [
+            item.url_largest,
+            item.thumbnail_url,
+            key ? `https://assets.fonts.adobe.com/800x400/${key}.webp` : "",
+            item.url,
+        ];
+        const primary = candidates.find(isValidAdobeAsset);
+        if (!primary) continue;
+        const dedupeKey = key || imageStemKey(primary) || primary.toLowerCase();
+        if (seen.has(dedupeKey)) continue;
+        seen.add(dedupeKey);
+        outUrls.push(primary);
+
+        const fb = typeof item.url === "string" && isValidAdobeAsset(item.url) && item.url !== primary ? item.url : "";
+        if (fb) {
+            fallbacks[primary] = [fb];
+        }
+    }
+
+    return { urls: outUrls, fallbacks, titleMatched: true };
 }
 
 async function fetchAdobeFontsDirect(ctx, opts = {}) {
@@ -710,7 +972,9 @@ async function fetchAdobeFontsDirect(ctx, opts = {}) {
             recordProviderResult("adobe", { ok: true });
             const candidates = parsed.urls.map((url, idx) => ({
                 url,
-                score: 120 - idx,
+                score: clamp(155 - idx, 145, 155),
+                trustTier: 0,
+                isColorSource: true,
                 host: "fonts.adobe.com",
                 source: "adobe_direct",
                 fallbacks: parsed.fallbacks[url] || [],
@@ -734,7 +998,7 @@ function extractMetaContent(html, attrName, attrVal) {
 
 function parseFoundryHtml(html, foundryUrl, ctx) {
     const s = String(html || "");
-    if (!s || !foundryUrl || isExcludedSiteUrl(foundryUrl)) {
+    if (!s || !foundryUrl || isExcludedSiteUrl(foundryUrl) || isExcludedBlogUrl(foundryUrl)) {
         return { candidates: [], fallbacks: {}, titleMatched: false };
     }
     const titleM = s.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
@@ -763,8 +1027,8 @@ function parseFoundryHtml(html, foundryUrl, ctx) {
 
     const ogImg = extractMetaContent(s, "property", "og:image");
     const twImg = extractMetaContent(s, "name", "twitter:image");
-    if (ogImg) pushImg(ogImg, 95);
-    if (twImg) pushImg(twImg, 92);
+    if (ogImg) pushImg(ogImg, 145);
+    if (twImg) pushImg(twImg, 143);
 
     const slugNeedles = [ctx.familySlug, ctx.slug].filter((x) => x && x.length >= 3);
     for (const m of s.matchAll(/<img\b[^>]*>/gi)) {
@@ -779,7 +1043,7 @@ function parseFoundryHtml(html, foundryUrl, ctx) {
             slugNeedles.some((sl) => srcLow.includes(sl)) ||
             (alt && hasStrictFontTitleMatch(alt, "", ctx.famTokens, ctx.famSet).matched);
         if (matchesFamily) {
-            pushImg(srcRaw, 88);
+            pushImg(srcRaw, 140);
         }
     }
 
@@ -791,7 +1055,13 @@ function parseFoundryHtml(html, foundryUrl, ctx) {
         seen.add(stem);
         candidates.push({
             url: item.url,
-            score: item.score + (ctx.isArabic && ARABIC_FOUNDRY_HOSTS.some((d) => hostMatches(host, d)) ? 10 : 0),
+            score: clamp(
+                item.score + (ctx.isArabic && ARABIC_FOUNDRY_HOSTS.some((d) => hostMatches(host, d)) ? 3 : 0),
+                140,
+                149
+            ),
+            trustTier: 0,
+            isColorSource: true,
             host,
             source: "foundry_direct",
             fallbacks: [],
@@ -803,7 +1073,7 @@ function parseFoundryHtml(html, foundryUrl, ctx) {
 }
 
 async function fetchFoundryDirect(ctx, opts = {}) {
-    if (!ctx.foundryUrl || !ctx.foundryHost || isExcludedSiteUrl(ctx.foundryUrl)) {
+    if (!ctx.foundryUrl || !ctx.foundryHost || isExcludedSiteUrl(ctx.foundryUrl) || isExcludedBlogUrl(ctx.foundryUrl)) {
         return { candidates: [], fallbacks: {}, source: "foundry_direct", ok: true, throttled: false, skipped: true };
     }
     if (isProviderCoolingDown("foundry")) {
@@ -876,6 +1146,11 @@ async function fetchDdgImages(query, ctx, opts = {}) {
     const initUrl = `https://duckduckgo.com/?q=${encodeURIComponent(query)}&iax=images&ia=images`;
     const r1 = await politeFetchProvider("ddg", initUrl, { timeoutMs: 8000, fetchFn: opts.fetchFn });
     if (r1.skipped || r1.rateLimited) {
+        return { candidates: [], fallbacks: {}, source: "ddg_search", ok: false, throttled: true, rawCount: 0 };
+    }
+    // v2.1 Fix 4: Treat DDG HTTP 202 (challenge/anti-burst page) as throttled immediately without wasting r2
+    if (r1.status === 202) {
+        recordProviderResult("ddg", { rateLimited: true });
         return { candidates: [], fallbacks: {}, source: "ddg_search", ok: false, throttled: true, rawCount: 0 };
     }
     if (r1.error || !r1.ok || !r1.text) {
@@ -1139,10 +1414,15 @@ module.exports = {
     PROVIDER_MIN_GAP_MS,
     COOLDOWN_RATE_LIMIT_MS,
     COOLDOWN_SOFT_BLOCK_MS,
+    COOLDOWN_DDG_INITIAL_MS,
+    COOLDOWN_DDG_MAX_MS,
+    BEHANCE_PLACEHOLDER_FINGERPRINTS,
+    COLOR_VERIFIED_SOURCES,
     TIER1_PROMO_HOSTS,
     TIER2_CRAFT_HOSTS,
     ARABIC_FOUNDRY_HOSTS,
     EXCLUDED_FOUNDRY_HOSTS,
+    EXCLUDED_BLOG_HOSTS,
     normalizeKey,
     slugifyFamily,
     tokenizeWords,
@@ -1153,12 +1433,18 @@ module.exports = {
     hostMatches,
     imageStemKey,
     isExcludedSiteUrl,
+    isExcludedBlogUrl,
+    isBehanceCdnUrl,
+    isColorVerifiedSource,
     isBadImageUrl,
     getBehanceFallbackUrls,
+    verifyBehanceCandidateUrl,
+    resolveVerifiedBehanceCandidate,
     hasStrictFontTitleMatch,
     isFontPresentationPage,
     buildFontContext,
     scoreAndFilterCandidate,
+    extractJsonArrayAfterKey,
     detectChallengeHtml,
     getProviderStates,
     resetProviderStates,

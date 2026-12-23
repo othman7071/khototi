@@ -1,23 +1,27 @@
 /**
- * Lazy, polite client-side Font Promo Poster Enricher v2 for Khototi v8.x (Phase T1 + T2).
+ * Lazy, polite client-side Font Promo Poster Enricher v2.1 for Khototi v8.x (Phase T1 + T2).
  *
  * Strictly fetches up to 5 primary (+ up to 3 backup, max 8) unique PROMO POSTERS *OF*
- * THE FONT ITSELF (never "in-use" photos — fontsinuse.com and typewolf.com are strictly excluded).
+ * THE FONT ITSELF (never "in-use" photos, designer portraits, review overlays, or Behance placeholders).
  *
- * Waterfall order (stops once >= 3 unique high-quality posters are collected):
- *   1. Adobe Fonts Direct (fonts.adobe.com/fonts/<slug>)
- *   2. Foundry Direct (payload.foundryUrl, strictly excluding FontsInUse/Typewolf/social)
- *   3. DuckDuckGo Images JSON (duckduckgo.com/i.js) — primary search
- *   4. Yandex Images (yandex.com/images/search) — secondary search
- *   5. Bing Images — polite last-resort fallback (color first, B&W only if 0 prior hits)
+ * Waterfall order:
+ *   1. Primary — Original v4 Bing Color quoted multi-pass (250 ms gap) + Behance placeholder check.
+ *      Stops immediately if >= 1 verified poster is found.
+ *   2. Last-resort fallbacks (ONLY when Bing Color finds 0 verified posters):
+ *      2a. Adobe Fonts Direct (strict `specimen_images_data` only — zero designer portraits)
+ *      2b. Foundry Direct (payload.foundryUrl, skipping excluded/blog/social hosts)
+ *      2c. DuckDuckGo Images JSON (2000 ms gap; HTTP 202 throttles immediately for 2-5 min)
+ *      2d. Yandex Images
+ *      2e. Bing B&W Fallback
  *
  * Design guarantees:
- *   - Non-destructive v4/v5 -> v6 cache migration: keeps valid non-empty hits (+ fallbacks),
- *     drops poisoned empty misses, and strips any FontsInUse/Typewolf URLs.
- *   - Persistent deadUrls map (14-day TTL, max 2,000 entries) without banning CDN patterns.
- *   - Per-provider cooldown state machine (15m on 429/403, 5m on 2x empty HTTP 200 / challenge).
- *   - Never caches throttled/errored empties as 24h misses.
- *   - Removes blocking 10x HEAD storm; returns optional `fallbacks` map keyed by URL.
+ *   - Non-destructive v4/v5/v6 -> v7 cache cleanup migration: keeps valid promo/foundry/800x400 Adobe hits,
+ *     purges non-800x400 Adobe designer headshots, typographica/ilovetypography/fontsinuse/typewolf URLs,
+ *     expanded bad-image patterns, and all empty misses.
+ *   - Exact Behance placeholder PNG fingerprint verification (6243 B & 3727 B SHA-256, even on HTTP 200)
+ *     invoked ONLY on `mir-s3-cdn-cf.behance.net` URLs.
+ *   - Anti-poisoning miss guard: only persists a 24h miss when Bing Color AND at least one other search
+ *     provider (DDG or Yandex) both succeeded unthrottled with `rawCount >= 5` and returned 0 valid posters.
  *   - Backward-compatible IPC contract: { ok, urls, fallbacks, source, cached }.
  */
 const fs = require("fs");
@@ -26,12 +30,20 @@ const { app } = require("electron");
 const providers = require("./posterProviders");
 
 const {
+    BEHANCE_PLACEHOLDER_FINGERPRINTS,
     normalizeKey,
     imageStemKey,
     isExcludedSiteUrl,
+    isExcludedBlogUrl,
+    isBehanceCdnUrl,
+    isColorVerifiedSource,
     isBadImageUrl,
     getBehanceFallbackUrls,
+    verifyBehanceCandidateUrl,
+    resolveVerifiedBehanceCandidate,
     buildFontContext,
+    scoreAndFilterCandidate,
+    extractJsonArrayAfterKey,
     getProviderStates,
     resetProviderStates,
     isProviderCoolingDown,
@@ -49,16 +61,16 @@ const {
     fetchBingImages,
 } = providers;
 
-const CACHE_VERSION = 6;
+const CACHE_VERSION = 7;
 const GOAL_COUNT = 5;
 const MAX_CANDIDATES = 8; // up to 5 primary + up to 3 backup candidates
 const EARLY_STOP_COUNT = 3;
 const HIT_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
-const MISS_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours (only for legitimate unthrottled misses)
-const RETRY_BACKOFF_MS = 15 * 60 * 1000; // 15 min in-memory backoff when all providers throttled
+const MISS_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours (only for anti-poisoning-verified misses)
+const RETRY_BACKOFF_MS = 2 * 60 * 1000; // 2 min in-memory backoff when deferred_throttled
 const DEAD_URL_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
 const MAX_DEAD_URLS = 2000;
-const MAX_CONCURRENT = 2;
+const MAX_CONCURRENT = 3;
 
 let cachePath = null;
 let cacheData = null;
@@ -73,11 +85,17 @@ function sanitizeFallbacksMap(rawFallbacks, keepUrlsSet = null) {
     const out = {};
     if (!rawFallbacks || typeof rawFallbacks !== "object") return out;
     for (const [k, v] of Object.entries(rawFallbacks)) {
-        if (!k || isExcludedSiteUrl(k)) continue;
+        if (!k || isExcludedSiteUrl(k) || isExcludedBlogUrl(k)) continue;
         if (keepUrlsSet && !keepUrlsSet.has(k)) continue;
         const arr = Array.isArray(v) ? v : typeof v === "string" && v ? [v] : [];
         const clean = arr.filter(
-            (u) => typeof u === "string" && /^https:\/\//i.test(u) && !isExcludedSiteUrl(u) && !isBadImageUrl(u) && u !== k
+            (u) =>
+                typeof u === "string" &&
+                /^https:\/\//i.test(u) &&
+                !isExcludedSiteUrl(u) &&
+                !isExcludedBlogUrl(u) &&
+                !isBadImageUrl(u) &&
+                u !== k
         );
         if (clean.length > 0) {
             out[k] = [...new Set(clean)];
@@ -103,10 +121,21 @@ function pruneDeadUrls(rawDeadUrls, now = Date.now()) {
     return out;
 }
 
+function isCleanMigratedUrl(u, source, isLegacyVersion) {
+    if (typeof u !== "string" || !u) return false;
+    if (isExcludedSiteUrl(u) || isExcludedBlogUrl(u) || isBadImageUrl(u)) return false;
+    // Purge non-/800x400/ Adobe URLs from v4/v5/v6 caches (removes scraped designer headshots)
+    if (isLegacyVersion && (source === "adobe_direct" || /^https:\/\/assets\.fonts\.adobe\.com\//i.test(u))) {
+        if (!/\/800x400\//i.test(u)) return false;
+    }
+    return true;
+}
+
 /**
- * Pure non-destructive migration helper for v4/v5/v6 poster caches.
- * - v6: keeps entries (strips excluded URLs) & prunes deadUrls.
- * - v4/v5: keeps every entry with non-empty cleaned URLs (+ fallbacks), drops empty misses.
+ * Non-destructive migration helper for v4/v5/v6 -> v7 poster caches.
+ * - v7: keeps entries (stripping excluded/blog/bad URLs) & prunes deadUrls.
+ * - v4/v5/v6: preserves valid non-empty hits (requiring /800x400/ for adobe_direct URLs),
+ *   drops designer headshots, typographica/ilovetypography/fontsinuse/typewolf URLs, and all empty misses.
  */
 function migrateCacheData(parsed, now = Date.now()) {
     const fresh = { version: CACHE_VERSION, entries: {}, deadUrls: {} };
@@ -128,7 +157,7 @@ function migrateCacheData(parsed, now = Date.now()) {
                 continue;
             }
             const rawUrls = Array.isArray(entry.urls) ? entry.urls : [];
-            const cleanUrls = rawUrls.filter((u) => typeof u === "string" && u && !isExcludedSiteUrl(u));
+            const cleanUrls = rawUrls.filter((u) => isCleanMigratedUrl(u, entry.source, false));
             if (cleanUrls.length !== rawUrls.length) changed = true;
             if (rawUrls.length > 0 && cleanUrls.length === 0) {
                 changed = true;
@@ -149,7 +178,7 @@ function migrateCacheData(parsed, now = Date.now()) {
         return { data: cleaned, migrated: changed };
     }
 
-    if (ver === 4 || ver === 5) {
+    if (ver === 4 || ver === 5 || ver === 6) {
         const migrated = {
             version: CACHE_VERSION,
             entries: {},
@@ -158,8 +187,8 @@ function migrateCacheData(parsed, now = Date.now()) {
         for (const [key, entry] of Object.entries(parsed.entries)) {
             if (!entry || typeof entry !== "object") continue;
             const rawUrls = Array.isArray(entry.urls) ? entry.urls : [];
-            if (rawUrls.length === 0) continue; // Drop poisoned empty misses from v4/v5
-            const cleanUrls = rawUrls.filter((u) => typeof u === "string" && u && !isExcludedSiteUrl(u));
+            if (rawUrls.length === 0) continue; // Drop all empty/poisoned misses from v4/v5/v6
+            const cleanUrls = rawUrls.filter((u) => isCleanMigratedUrl(u, entry.source, true));
             if (cleanUrls.length === 0) continue;
             const keepSet = new Set(cleanUrls);
             const cleanFallbacks = sanitizeFallbacksMap(entry.fallbacks, keepSet);
@@ -269,7 +298,7 @@ function dedupeCandidateObjects(ranked, limit = MAX_CANDIDATES) {
     const out = [];
     const seenStems = new Set();
     for (const c of ranked) {
-        if (!c || !c.url || isExcludedSiteUrl(c.url) || isDeadUrl(c.url)) continue;
+        if (!c || !c.url || isExcludedSiteUrl(c.url) || isExcludedBlogUrl(c.url) || isDeadUrl(c.url)) continue;
         const stem = imageStemKey(c.url) || c.url.toLowerCase();
         if (seenStems.has(stem)) continue;
         seenStems.add(stem);
@@ -291,7 +320,14 @@ function buildWaterfallOutput(allCandidates, allFallbacks, sourceFallback = "non
         const rawA = Array.isArray(c.fallbacks) ? c.fallbacks : [];
         const rawB = Array.isArray(allFallbacks[c.url]) ? allFallbacks[c.url] : [];
         for (const u of [...rawA, ...rawB]) {
-            if (typeof u === "string" && /^https:\/\//i.test(u) && !isExcludedSiteUrl(u) && !isBadImageUrl(u) && u !== c.url) {
+            if (
+                typeof u === "string" &&
+                /^https:\/\//i.test(u) &&
+                !isExcludedSiteUrl(u) &&
+                !isExcludedBlogUrl(u) &&
+                !isBadImageUrl(u) &&
+                u !== c.url
+            ) {
                 list.push(u);
             }
         }
@@ -302,34 +338,105 @@ function buildWaterfallOutput(allCandidates, allFallbacks, sourceFallback = "non
 
     const sanitizedFallbacks = sanitizeFallbacksMap(fallbacks, keepSet);
     const primarySource = unique.length > 0 ? unique[0].source || sourceFallback : sourceFallback;
-    return { urls, fallbacks: sanitizedFallbacks, source: primarySource, uniqueCount: unique.length };
+    const primaryTier = unique.length > 0 && typeof unique[0].trustTier === "number" ? unique[0].trustTier : null;
+    return {
+        urls,
+        fallbacks: sanitizedFallbacks,
+        source: primarySource,
+        trustTier: primaryTier,
+        uniqueCount: unique.length,
+    };
 }
 
 /**
- * Runs the T2 multi-source waterfall sequentially, stopping early once >= 3 unique posters exist.
+ * Verifies ONLY Behance CDN URLs inside the top candidate pool against 404/410
+ * and exact placeholder PNG fingerprints (6243 B / 3727 B SHA-256).
+ * Non-Behance URLs pass straight through untouched.
+ */
+async function verifyBehanceInPool(collected, behanceVerifyCache, opts = {}, poolLimit = MAX_CANDIDATES + 4) {
+    const sorted = [...collected].sort((a, b) => (b.score || 0) - (a.score || 0));
+    const topUnique = dedupeCandidateObjects(sorted, poolLimit);
+    const toVerify = topUnique.filter((c) => isBehanceCdnUrl(c.url) && !behanceVerifyCache.has(c.url));
+
+    if (toVerify.length > 0) {
+        await Promise.all(
+            toVerify.map(async (c) => {
+                const origUrl = c.url;
+                const resolved = await resolveVerifiedBehanceCandidate(origUrl, {
+                    fetchFn: opts.fetchFn,
+                    timeoutMs: opts.behanceTimeoutMs || 2500,
+                    hashFn: opts.hashFn,
+                    markDead: markPosterUrlDead,
+                });
+                behanceVerifyCache.set(origUrl, resolved);
+            })
+        );
+    }
+
+    const next = [];
+    for (const c of collected) {
+        if (!isBehanceCdnUrl(c.url)) {
+            next.push(c);
+            continue;
+        }
+        const status = behanceVerifyCache.get(c.url);
+        if (!status) {
+            next.push(c);
+            continue;
+        }
+        if (status.ok) {
+            if (status.url !== c.url) {
+                next.push({ ...c, url: status.url });
+            } else {
+                next.push(c);
+            }
+        }
+        // Failed Behance placeholder/404 is omitted from `next` (and variants already marked dead)
+    }
+    return next;
+}
+
+function hasMetEarlyStop(collected) {
+    const unique = dedupeCandidateObjects(
+        [...collected].sort((a, b) => (b.score || 0) - (a.score || 0)),
+        MAX_CANDIDATES
+    );
+    if (unique.length < EARLY_STOP_COUNT) return false;
+    const hasHighTrust = unique.some((c) => typeof c.trustTier === "number" && c.trustTier <= 1);
+    const colorBehanceCount = unique.filter((c) => c.trustTier === 2 && c.isColorSource).length;
+    return hasHighTrust || colorBehanceCount >= EARLY_STOP_COUNT;
+}
+
+/**
+ * Runs the v2.1 multi-source waterfall with restored original v4 Bing quoted multi-pass color queries,
+ * Behance placeholder verification, and strict anti-poisoning miss logic.
  */
 async function fetchFontPromoPosters(payload, limit = MAX_CANDIDATES, opts = {}) {
     const ctx = buildFontContext(payload);
     if (ctx.famTokens.length === 0 || normalizeKey(ctx.family).length < 3) {
-        return { urls: [], fallbacks: {}, source: "none", cacheableMiss: true };
+        return { urls: [], fallbacks: {}, source: "none", trustTier: null, cacheableMiss: true };
     }
 
-    const collected = [];
+    let collected = [];
     const fallbacks = {};
-    let anySearchSucceeded = false;
+    const behanceVerifyCache = new Map();
+
+    let bingColorSucceeded = false;
+    let ddgSucceeded = false;
+    let yandexSucceeded = false;
 
     const mergeResult = (res) => {
         if (!res) return;
         if (Array.isArray(res.candidates)) {
             for (const c of res.candidates) {
-                if (c && c.url && !isExcludedSiteUrl(c.url) && !isDeadUrl(c.url)) {
+                if (c && c.url && !isExcludedSiteUrl(c.url) && !isExcludedBlogUrl(c.url) && !isDeadUrl(c.url)) {
                     collected.push(c);
                 }
             }
         }
         if (res.fallbacks && typeof res.fallbacks === "object") {
             for (const [k, v] of Object.entries(res.fallbacks)) {
-                if (isExcludedSiteUrl(k)) continue;
+                if (isExcludedSiteUrl(k) || isExcludedBlogUrl(k)) continue;
                 const existing = fallbacks[k] || [];
                 const incoming = Array.isArray(v) ? v : typeof v === "string" ? [v] : [];
                 fallbacks[k] = [...new Set([...existing, ...incoming])];
@@ -337,57 +444,112 @@ async function fetchFontPromoPosters(payload, limit = MAX_CANDIDATES, opts = {})
         }
     };
 
-    const currentUniqueCount = () => dedupeCandidateObjects(collected, MAX_CANDIDATES).length;
+    const uniqueCount = () => dedupeCandidateObjects(collected, MAX_CANDIDATES).length;
+    const syncBehanceAndRemap = async () => {
+        const before = collected;
+        collected = await verifyBehanceInPool(collected, behanceVerifyCache, opts, Math.max(limit, MAX_CANDIDATES) + 4);
+        for (const c of before) {
+            const st = behanceVerifyCache.get(c.url);
+            if (st && st.ok && st.url !== c.url && fallbacks[c.url]) {
+                fallbacks[st.url] = [...new Set([...(fallbacks[st.url] || []), ...fallbacks[c.url]])];
+            }
+        }
+    };
 
-    // Provider 1: Adobe Fonts Direct (fastest, official, zero search rate limit)
-    const p1 = await fetchAdobeFontsDirect(ctx, opts);
-    mergeResult(p1);
+    const returnIfFound = async () => {
+        if (uniqueCount() === 0) return null;
+        await syncBehanceAndRemap();
+        if (uniqueCount() === 0) return null;
+        const builtEarly = buildWaterfallOutput(collected, fallbacks, "none", limit);
+        if (builtEarly.urls.length === 0) return null;
+        return {
+            urls: builtEarly.urls,
+            fallbacks: builtEarly.fallbacks,
+            source: builtEarly.source,
+            trustTier: builtEarly.trustTier,
+            cacheableMiss: false,
+        };
+    };
 
-    // Provider 2: Foundry Direct (payload.foundryUrl, skipping excluded/FontsInUse/Typewolf hosts)
-    if (currentUniqueCount() < EARLY_STOP_COUNT) {
-        const p2 = await fetchFoundryDirect(ctx, opts);
-        mergeResult(p2);
+    // 1. Primary — Original v4 Bing Color quoted multi-pass (250 ms polite gap)
+    if (!isProviderCoolingDown("bing")) {
+        // Pass A: foundry-scoped quoted query
+        if (ctx.hasRealFoundry) {
+            const qA = `"${ctx.family}" ${ctx.rawFoundry} font`;
+            const pBingA = await fetchBingImages(qA, ctx, true, opts);
+            if (pBingA.ok && !pBingA.throttled && pBingA.rawCount >= 5) bingColorSucceeded = true;
+            mergeResult(pBingA);
+        }
+
+        // Pass B: type specimen / Behance font family
+        if (uniqueCount() < EARLY_STOP_COUNT && !isProviderCoolingDown("bing")) {
+            const qB = ctx.isArabic ? `"${ctx.family}" font family behance` : `"${ctx.family}" type specimen`;
+            const pBingB = await fetchBingImages(qB, ctx, true, opts);
+            if (pBingB.ok && !pBingB.throttled && pBingB.rawCount >= 5) bingColorSucceeded = true;
+            mergeResult(pBingB);
+        }
+
+        // Pass C: broad quoted font family
+        if (uniqueCount() < 2 && !isProviderCoolingDown("bing")) {
+            const qC = `"${ctx.family}" font family`;
+            const pBingC = await fetchBingImages(qC, ctx, true, opts);
+            if (pBingC.ok && !pBingC.throttled && pBingC.rawCount >= 5) bingColorSucceeded = true;
+            mergeResult(pBingC);
+        }
+
+        const primaryRes = await returnIfFound();
+        if (primaryRes) return primaryRes;
     }
 
-    // Provider 3: DuckDuckGo Images JSON (primary search, single query)
-    if (currentUniqueCount() < EARLY_STOP_COUNT) {
-        const qDdg = ctx.isArabic
-            ? ctx.hasRealFoundry
-                ? `"${ctx.family}" ${ctx.rawFoundry} font`
-                : `"${ctx.family}" font behance`
-            : `"${ctx.family}" type specimen`;
-        const p3 = await fetchDdgImages(qDdg, ctx, opts);
-        if (p3.ok && !p3.throttled) anySearchSucceeded = true;
-        mergeResult(p3);
-    }
+    // 2. Last-Resort Fallbacks (ONLY when Bing Color returned 0 verified posters)
 
-    // Provider 4: Yandex Images (secondary search, single query)
-    if (currentUniqueCount() < EARLY_STOP_COUNT) {
-        const qYandex = ctx.isArabic
-            ? `"${ctx.family}" arabic font specimen`
-            : ctx.hasRealFoundry
-              ? `"${ctx.family}" ${ctx.rawFoundry} font`
-              : `"${ctx.family}" font family`;
-        const p4 = await fetchYandexImages(qYandex, ctx, opts);
-        if (p4.ok && !p4.throttled) anySearchSucceeded = true;
-        mergeResult(p4);
-    }
+    // 2a. Adobe Fonts Direct (strict specimen_images_data only — zero designer portraits)
+    const pAdobe = await fetchAdobeFontsDirect(ctx, opts);
+    mergeResult(pAdobe);
+    const adobeRes = await returnIfFound();
+    if (adobeRes) return adobeRes;
 
-    // Provider 5: Bing Images (polite last-resort fallback, single query per pass)
-    if (currentUniqueCount() < EARLY_STOP_COUNT) {
-        const qBingColor = ctx.isArabic ? `"${ctx.family}" font family behance` : `"${ctx.family}" type specimen`;
-        const p5a = await fetchBingImages(qBingColor, ctx, true, opts);
-        if (p5a.ok && !p5a.throttled) anySearchSucceeded = true;
-        mergeResult(p5a);
-    }
+    // 2b. Foundry Direct (payload.foundryUrl, skipping excluded/blog/social hosts)
+    const pFoundry = await fetchFoundryDirect(ctx, opts);
+    mergeResult(pFoundry);
+    const foundryRes = await returnIfFound();
+    if (foundryRes) return foundryRes;
 
-    // Optional B&W Bing fallback ONLY if ZERO posters were found across all prior providers
-    if (currentUniqueCount() === 0 && !isProviderCoolingDown("bing")) {
+    // 2c. DuckDuckGo Images JSON (2000 ms gap; HTTP 202 throttles immediately)
+    const qDdg = ctx.isArabic
+        ? ctx.hasRealFoundry
+            ? `"${ctx.family}" ${ctx.rawFoundry} font`
+            : `"${ctx.family}" font behance`
+        : `"${ctx.family}" type specimen`;
+    const pDdg = await fetchDdgImages(qDdg, ctx, opts);
+    if (pDdg.ok && !pDdg.throttled && pDdg.rawCount >= 5) ddgSucceeded = true;
+    mergeResult(pDdg);
+    const ddgRes = await returnIfFound();
+    if (ddgRes) return ddgRes;
+
+    // 2d. Yandex Images
+    const qYandex = ctx.isArabic
+        ? `"${ctx.family}" arabic font specimen`
+        : ctx.hasRealFoundry
+          ? `"${ctx.family}" ${ctx.rawFoundry} font`
+          : `"${ctx.family}" font family`;
+    const pYandex = await fetchYandexImages(qYandex, ctx, opts);
+    if (pYandex.ok && !pYandex.throttled && pYandex.rawCount >= 5) yandexSucceeded = true;
+    mergeResult(pYandex);
+    const yandexRes = await returnIfFound();
+    if (yandexRes) return yandexRes;
+
+    // 2e. Bing B&W Fallback (only if 0 posters found across ALL prior providers)
+    if (!isProviderCoolingDown("bing")) {
         const qBingBw = `"${ctx.family}" type specimen`;
-        const p5b = await fetchBingImages(qBingBw, ctx, false, opts);
-        if (p5b.ok && !p5b.throttled) anySearchSucceeded = true;
-        mergeResult(p5b);
+        const pBingBw = await fetchBingImages(qBingBw, ctx, false, opts);
+        mergeResult(pBingBw);
+        const bwRes = await returnIfFound();
+        if (bwRes) return bwRes;
     }
+
+    // Final safety pass on Behance URLs before returning
+    await syncBehanceAndRemap();
 
     const built = buildWaterfallOutput(collected, fallbacks, "none", limit);
     if (built.urls.length > 0) {
@@ -395,15 +557,21 @@ async function fetchFontPromoPosters(payload, limit = MAX_CANDIDATES, opts = {})
             urls: built.urls,
             fallbacks: built.fallbacks,
             source: built.source,
+            trustTier: built.trustTier,
             cacheableMiss: false,
         };
     }
 
-    if (anySearchSucceeded) {
+    // Anti-poisoning miss guard (v2.1 Fix 4):
+    // ONLY allow caching a 24h miss when Bing Color AND at least one other search provider (DDG/Yandex)
+    // both completed unthrottled with real search results (rawCount >= 5).
+    const succeededSearchCount = (bingColorSucceeded ? 1 : 0) + (ddgSucceeded ? 1 : 0) + (yandexSucceeded ? 1 : 0);
+    if (bingColorSucceeded && succeededSearchCount >= 2) {
         return {
             urls: [],
             fallbacks: {},
             source: "none",
+            trustTier: null,
             cacheableMiss: true,
         };
     }
@@ -412,20 +580,23 @@ async function fetchFontPromoPosters(payload, limit = MAX_CANDIDATES, opts = {})
         urls: [],
         fallbacks: {},
         source: "deferred_throttled",
+        trustTier: null,
         cacheableMiss: false,
     };
 }
 
 async function fetchVerifiedPostersForFont(payload = {}, opts = {}) {
     const key = String(payload.canonicalId || payload.id || "").trim();
-    if (!key || !payload.family) return { ok: false, urls: [], fallbacks: {}, source: "none", cached: false };
+    if (!key || !payload.family) {
+        return { ok: false, urls: [], fallbacks: {}, source: "none", trustTier: null, cached: false };
+    }
 
     const cache = ensureCacheLoaded();
     const existing = cache.entries[key];
     const now = Date.now();
     if (existing && typeof existing.checkedAt === "number") {
         const rawUrls = Array.isArray(existing.urls) ? existing.urls : [];
-        const cleanUrls = rawUrls.filter((u) => !isExcludedSiteUrl(u) && !isDeadUrl(u, now));
+        const cleanUrls = rawUrls.filter((u) => !isExcludedSiteUrl(u) && !isExcludedBlogUrl(u) && !isDeadUrl(u, now));
         const ttl = rawUrls.length > 0 ? HIT_TTL_MS : MISS_TTL_MS;
         if (now - existing.checkedAt < ttl && (rawUrls.length === 0 || cleanUrls.length > 0)) {
             const cleanFallbacks = sanitizeFallbacksMap(existing.fallbacks, new Set(cleanUrls));
@@ -434,6 +605,7 @@ async function fetchVerifiedPostersForFont(payload = {}, opts = {}) {
                 urls: cleanUrls,
                 fallbacks: cleanFallbacks,
                 source: existing.source || "cache",
+                trustTier: typeof existing.trustTier === "number" ? existing.trustTier : null,
                 cached: true,
             };
         }
@@ -447,6 +619,7 @@ async function fetchVerifiedPostersForFont(payload = {}, opts = {}) {
                 urls: [],
                 fallbacks: {},
                 source: "deferred_throttled",
+                trustTier: null,
                 cached: false,
             };
         }
@@ -457,10 +630,15 @@ async function fetchVerifiedPostersForFont(payload = {}, opts = {}) {
     const task = (async () => {
         await acquireSlot();
         try {
-            const { urls, fallbacks, source, cacheableMiss } = await fetchFontPromoPosters(payload, MAX_CANDIDATES, opts);
+            const { urls, fallbacks, source, trustTier, cacheableMiss } = await fetchFontPromoPosters(
+                payload,
+                MAX_CANDIDATES,
+                opts
+            );
 
             if (urls.length > 0 || cacheableMiss) {
                 const entry = { urls, source, checkedAt: Date.now() };
+                if (typeof trustTier === "number") entry.trustTier = trustTier;
                 if (Object.keys(fallbacks || {}).length > 0) {
                     entry.fallbacks = fallbacks;
                 }
@@ -468,7 +646,7 @@ async function fetchVerifiedPostersForFont(payload = {}, opts = {}) {
                 retryBackoffByKey.delete(key);
                 scheduleSaveCache();
             } else {
-                // Never poison the persistent cache with throttled/errored empties
+                // Never poison the persistent cache with throttled/unverified empties
                 retryBackoffByKey.set(key, Date.now() + RETRY_BACKOFF_MS);
             }
 
@@ -479,6 +657,7 @@ async function fetchVerifiedPostersForFont(payload = {}, opts = {}) {
                 urls,
                 fallbacks: fallbacks || {},
                 source,
+                trustTier: typeof trustTier === "number" ? trustTier : null,
                 cached: false,
                 searchIndexRateLimited: anyThrottled,
             };
@@ -507,10 +686,18 @@ module.exports = {
     RETRY_BACKOFF_MS,
     DEAD_URL_TTL_MS,
     // Re-exports from posterProviders.js for tests & callers
+    BEHANCE_PLACEHOLDER_FINGERPRINTS,
     getBehanceFallbackUrls,
+    isBehanceCdnUrl,
+    verifyBehanceCandidateUrl,
+    resolveVerifiedBehanceCandidate,
     isExcludedSiteUrl,
+    isExcludedBlogUrl,
+    isColorVerifiedSource,
     isBadImageUrl,
     buildFontContext,
+    scoreAndFilterCandidate,
+    extractJsonArrayAfterKey,
     dedupeAdobeAssets,
     parseAdobeFontsAssets,
     parseFoundryHtml,

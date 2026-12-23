@@ -1,193 +1,141 @@
-# Thumbnail & Promo Poster Enricher v2 Plan (Phase T1 + T2)
+# Thumbnail & Promo Poster Enricher v2.1 Plan — Quality, Trust-Tiering & Recovery
 
-> Implementation plan for recovering and upgrading client-side font promo poster fetching in **Khototi Fonts** (`font-vault/`).
-> Date: `2026-12-23` · Scope: **Phase T1 + T2 only** (Phase T3 pre-baked R2 index deferred).
-
----
-
-## 1. Root-Cause Forensics (Why Thumbnails Broke in `v8.3.0`)
-
-Live probing of `%APPDATA%\arabic-font-vault\poster_cache.json` and [posterEnricher.js](../../font-vault/src/main/posterEnricher.js) identified **four compounding bugs**:
-
-1. **False-positive Behance ban (`isBrokenBehanceUrl`):**
-   - `v8.3.0` rejected every URL matching `mir-s3-cdn-cf.behance.net/project_modules/max_3840_webp/<hash>.(jpg|jpeg|png)`.
-   - Live `HEAD` probe proved that URL pattern is Behance's standard live CDN format returning **`HTTP 200 image/webp`** (whereas swapping `.jpg` → `.webp` returns `404`). This filter killed most valid Behance typeface posters.
-2. **Cache wipe + thundering-herd burst:**
-   - Bumping `CACHE_VERSION` from `4 → 5` dropped all prior valid hits immediately on launch.
-   - `posterQueue.maxInFlight = 6` + `IntersectionObserver` `rootMargin: "900px 900px"` + `MAX_CONCURRENT = 6` × 2 parallel Bing queries spaced `40 ms` apart fired ~12 simultaneous Bing requests on first Browse load.
-3. **Silent Bing soft-blocking (`HTTP 200` with `0` matches):**
-   - Bing did **not** return `429`/`403`; it returned `HTTP 200` with `0` image matches (or unrelated fallback results).
-   - Because `politeFetch()` only tripped `searchIndexDisabledForSession` on `429`/`403`, soft-blocks were treated as legitimate "no posters exist" responses.
-4. **7-day miss poisoning + blocking `HEAD` storm:**
-   - Running up to `10` parallel `HEAD` requests per font (`3.5 s` timeout) rejected valid hotlink-sensitive CDNs and added latency/timeouts.
-   - Every soft-block or `HEAD` failure was cached as `urls: []` for **7 days** (`MISS_TTL_MS`). Live inspection showed **`6` hits vs `107` poisoned misses (95% empty)**.
+> Updated implementation plan for **Khototi Fonts** (`font-vault/`) after live screenshot + cache forensics on `v8.4.1`.
+> Date: `2026-12-23` · Scope: **Phase T1 + T2 (v2.1 patch)** · Phase T3 (pre-baked R2 index) remains deferred.
 
 ---
 
-## 2. Guardrails & Scope Boundaries
+## 1. v2.1 Forensics (Exact Bugs Proven in `v8.4.1`)
 
-- **Included:** **Phase T1** (core recovery, cache migration, resilience) and **Phase T2** (multi-source direct + search provider waterfall).
-- **Deferred:** **Phase T3** (offline pre-baked R2 `posters_index.json.gz`) is **out of scope** for this pass.
-- **Poster-less fonts:** Keep the **default Adobe Fonts behavior** — fall back cleanly to the live `.woff2` specimen preview. Do **not** add generated editorial poster cards.
-- **Excluded sites (strict):** **FontsInUse** (`fontsinuse.com`) and **Typewolf** (`typewolf.com`) must remain **strictly excluded** from all providers and extractors.
-- **No anti-bot bypass:** Respect `429`/`403`/CAPTCHA/soft-blocks with per-provider cooldowns. Never attempt to solve or bypass challenges.
-- **Preserve existing IPC contract:** Keep `v8:fetch-font-posters` returning `{ ok, urls, source, cached, ... }` (optional `fallbacks` map keyed by URL) so `preload.js` and `index.js` need zero breaking changes.
-- **Do not** rebuild/reinstall the desktop app, upload to R2, or commit/push unless explicitly asked.
+Inspecting `%APPDATA%\arabic-font-vault\poster_cache.json` (`v6`, `61` entries: `30` empty misses, `18` `adobe_direct`, `7` `promo_color`, `6` `yandex_search`, **`0` `ddg_search`**, **`0` `bing_color`**) plus live HTML/CDN probes proved **four exact bugs**:
 
----
+1. **Designer Headshots Scraped as Font Posters (`Exo`, `Catamaran`, `Cairo`, `IBM Plex Arabic`, 4th slide of `Arimo`):**
+   - `parseAdobeFontsAssets()` in [posterProviders.js](../../font-vault/src/main/posterProviders.js#L678) used a page-wide regex for `https://assets.fonts.adobe.com/...`.
+   - When a font had no specimen images, it grabbed `"profile_image_url"` (the designer's portrait):
+     - `Exo` → `https://assets.fonts.adobe.com/EN1uJYZoNKr38ytV8LvwzxnE.webp` (`"profile_image_url"`)
+     - `Catamaran` → `https://assets.fonts.adobe.com/0ox9fiw4ykbbet0x0nks6zsivxj3.webp` (`"profile_image_url"`)
+     - `Arimo` slide #4 → `https://assets.fonts.adobe.com/4ugd3hzy5p1rdlzm38rle5eiht5o.webp` (`"profile_image_url"`)
+   - **Real fix:** Authentic Adobe Fonts promo posters live **strictly** inside the JSON array `"specimen_images_data":[...]` (e.g., `arimo`: 3, `montserrat`: 2, `josefin-sans`: 5, `oswald`: 5, `quicksand`: 4; `exo`/`catamaran`/`rubik`/`work-sans`/`cairo`/`ibm-plex-arabic`: `0`).
 
-## 3. Phase T1 — Core Recovery, Cache Migration & Renderer Resilience
+2. **Behance Empty Placeholder PNGs (Exact Fingerprints Verified Live):**
+   - Saving and matching the Behance placeholder fingerprint **is a great idea** — dead Behance module URLs serve two **exact constant PNGs** with fixed byte lengths and SHA-256 hashes:
 
-### 3.1 `font-vault/src/main/posterEnricher.js`
+   | Behance Path | HTTP | Content-Type | Dims | Exact Bytes | Full SHA-256 |
+   | --- | --- | --- | --- | ---: | --- |
+   | `max_3840_webp/*` & `1400/*` | `404` | `image/png` | `1400×500` | `6243` | `b93335f60b26a80be66daf25144033e4b09b1abeee9812c56dbdcb2cb334952c` |
+   | `fs/*` | `404` | `image/png` | `600×343` | `3727` | `cca810ed1fdc92fafb262e6fd9296a6e2675343c9d69e556e139d72bbd009358` |
 
-1. **Remove the `isBrokenBehanceUrl()` ban:**
-   - Stop filtering out `mir-s3-cdn-cf.behance.net/project_modules/max_3840_webp/<hash>.(jpg|jpeg|png)` in `queryFontPromoIndex()` and anywhere else in the main process.
-   - Export a small helper `getBehanceFallbackUrls(url)` (or share logic cleanly) if needed for tests.
-2. **Non-destructive cache migration (`CACHE_VERSION = 6`):**
-   - When loading `poster_cache.json`:
-     - If `parsed.version === 6`, load normally.
-     - If `parsed.version` is `4` or `5` (older cache), **migrate non-destructively**: keep every entry where `Array.isArray(entry.urls) && entry.urls.length > 0` (excluding FontsInUse/Typewolf URLs) and **drop all empty misses** (`urls.length === 0`) so poisoned entries recover immediately.
-     - Preserve optional `fallbacks` object (`{ [primaryUrl]: [cdnThumbUrl, ...] }`) when present.
-   - Add a small persistent `deadUrls` map (`{ [url]: checkedAt }`, 14-day expiry, capped at e.g. `2,000` entries) so URLs that genuinely fail to load in the renderer can be skipped on future lookups without ever banning an entire CDN pattern.
-3. **Per-provider cooldown state machine (detect soft-blocks):**
-   - Replace the single global `searchIndexDisabledForSession` boolean with a per-provider state map:
-     ```js
-     // provider: "adobe" | "foundry" | "ddg" | "yandex" | "bing"
-     { disabledUntil: 0, consecutiveEmpty: 0, consecutiveErrors: 0, lastFetchAt: 0 }
-     ```
-   - Trip a **provider-specific cooldown** (e.g., `5 min` on silent soft-block, `15 min` on `429`/`403`, never killing the whole session for all providers):
-     - `HTTP 429` or `HTTP 403` → mark that provider `throttled` for `15 min`.
-     - `HTTP 200` with `0` raw image matches **twice in a row** (or HTML containing obvious challenge/captcha text) → mark that provider `throttled` for `5 min`.
-     - Reset `consecutiveEmpty` / `consecutiveErrors` to `0` on any successful non-empty parse.
-   - **Never poison the cache:**
-     - Only write a **24-hour** miss (`MISS_TTL_MS = 24 * 60 * 60 * 1000`) when **at least one search provider succeeded normally without throttling/errors** and genuinely returned zero matching posters.
-     - If all attempted search providers were throttled/errored, return `{ ok: true, urls: [], source: "deferred_throttled", cached: false }` and **do not persist** a long miss (or keep only a `15 min` retry backoff).
-4. **Polite concurrency & spacing:**
-   - Lower live-search concurrency to `MAX_CONCURRENT = 2` (direct authoritative lookups like Adobe Fonts can still run fast with gentle `150 ms` spacing).
-   - Enforce per-provider minimum gaps:
-     - `adobe`: `150 ms`
-     - `foundry`: `250 ms`
-     - `ddg`: `400 ms`
-     - `yandex`: `500 ms`
-     - `bing`: `500 ms`
-   - Do **not** fire parallel double-queries to the same search engine for a single font.
-5. **Remove blocking 10× `HEAD` storm:**
-   - Do **not** block every font lookup on 10 parallel `HEAD` requests in main.
-   - Return up to `GOAL_COUNT = 5` (plus up to 3 backup candidates, max `8`) ranked URLs along with `fallbacks: { [imgUrl]: fallbackThumbUrl }` when provided by DDG/Yandex.
-   - Let the browser `<img>` tag load them natively with `referrerPolicy="no-referrer"` and step through fallbacks cleanly on failure.
+3. **Why `v8.4.1` Had Worse Coverage (`30 / 61` Empty) Than Original `v4` (`fd658eb`):**
+   - **DDG throttled immediately:** With a `400 ms` gap, DDG returned `r1: 202` / `r2: 403` after 1–2 rapid fonts and tripped a **15-minute** cooldown (`ddg_search: 0` in the user's cache!).
+   - **Yandex poisoned 30 fonts as 24-hour empty misses:** Yandex returned `rawCount: 30, candidates: 0`, which set `anySearchSucceeded = true`. So `posterEnricher.js` persisted `urls: []` for **24 hours** on `Montserrat`, `Poppins`, `Rubik`, `Work Sans`, `Karla`, `Outfit`, `Exo 2`, etc. — even while DDG and Bing never got a fair shot!
+   - **Bing got demoted from #1 to #5 with only 1 query:** Original `v4` (`fd658eb`) ran **quoted, color-filtered (`qft=+filterui:color2-color`) multi-pass Bing queries**:
+     1. `"${family}" ${rawFoundry} font`
+     2. `"${family}" font family behance` (Arabic) or `"${family}" type specimen` (Latin)
+     3. `"${family}" font family`
+     *(Live check confirmed `"Montserrat" type specimen` returned `24` matches while unquoted `Montserrat font type specimen` returned `0`!)*
 
-### 3.2 `font-vault/src/renderer/app-adobe.js`
-
-1. **Tone down burst queueing (`posterQueue`):**
-   - Lower `posterQueue.maxInFlight` from `6 → 3`.
-   - Narrow `IntersectionObserver` `rootMargin` from `"900px 900px"` → `"300px 200px"` so only cards near the viewport fetch posters.
-2. **Add `getPosterUrlChain(url, fallbacks)` helper:**
-   - Given a poster URL, return the ordered retry chain:
-     - For `mir-s3-cdn-cf.behance.net/project_modules/max_3840_webp/<hash>.(jpg|jpeg|png)`:
-       1. original URL (`max_3840_webp/<hash>.jpg`)
-       2. `https://mir-s3-cdn-cf.behance.net/project_modules/1400/<hash>.jpg`
-       3. `https://mir-s3-cdn-cf.behance.net/project_modules/fs/<hash>.jpg`
-       4. `fallbacks[url]` (if present)
-     - For all other URLs:
-       1. original URL
-       2. `fallbacks[url]` (if present)
-   - Store returned `fallbacks` in a renderer map (`state.posterFallbacksById`) alongside `state.posterCacheById`.
-3. **Apply resilient `<img referrerpolicy="no-referrer">` loading consistently in all 3 places:**
-   - `applyPostersToVisibleCards()` (List strip & Grid carousel)
-   - `buildFontCard()` (List strip & Grid carousel)
-   - `renderFamilyPosters()` (Family Detail Posters tab)
-   - For each `<img>`:
-     - Set `img.referrerPolicy = "no-referrer"`.
-     - In `onload`, verify `img.naturalWidth >= 120` (reject 1×1 tracking pixels or tiny broken placeholders); if too small, trigger the same retry step as `onerror`.
-     - In `onerror`, advance through the current poster's retry chain first (`max_3840_webp` → `1400` → `fs` → search CDN thumbnail) before advancing to the next poster slide; if all posters fail, hide `<img>` cleanly and show the default live `.woff2` specimen.
-     - In List view (`af-list-thumbs-strip`), try the retry chain per slot before removing the `<img>` element.
+4. **Review Blogs & Unfiltered B&W Glyph Tables Outranked Trusted Color Posters (`Public Sans`, `Manrope`):**
+   - `typographica.org` and `ilovetypography.com` were inside `TIER1_PROMO_HOSTS` at equal priority to MyFonts/Fontspring/YouWorkForThem/CreativeMarket — producing comparison overlays like `typographica.org/wp-content/uploads/2020/12/public-overlay-libre-franklin.png`.
+   - Unfiltered Yandex B&W glyph tables were accepted with no penalty and no color-source preference.
 
 ---
 
-## 4. Phase T2 — Multi-Source Direct & Search Provider Waterfall
+## 2. Guardrails & Scope
 
-Execute providers in order from **fastest/authoritative/zero-rate-limit** to **broadest search coverage**, stopping as soon as we collect `>= 3` unique high-quality posters (capped at `GOAL_COUNT = 5` returned, up to `8` candidates with fallbacks).
-
-Keep all parsing modular — either well-organized sections inside `font-vault/src/main/posterEnricher.js` or a companion `font-vault/src/main/posterProviders.js` imported by `posterEnricher.js`.
-
-### Provider 1 — Adobe Fonts Direct (`fonts.adobe.com/fonts/<slug>`)
-- **Verified live (`HTTP 200`, `0` search rate limits):** Official `800×400` `.webp` posters (`montserrat`: 4, `playfair-display`: 10, `bebas-neue`: 7, `ibm-plex-arabic`: 4, `cairo`: 1, `roboto`: 6, `futura-pt`: 12, `din-2014`: 11).
-- **Slug candidates** (try in order, stop on first valid match):
-  1. `payload.slug` (normalized lowercase kebab-case)
-  2. Slugified `payload.family` (e.g. `IBM Plex Sans Arabic` → `ibm-plex-sans-arabic`)
-  3. Arabic shorthand variant: replace `-sans-arabic` → `-arabic` (e.g. `ibm-plex-arabic`!)
-- **Validation:**
-  - Verify `<title>` matches the requested family via `hasStrictFontTitleMatch` so unrelated pages never leak.
-  - Extract `https://assets.fonts.adobe.com/[^\s"'<>]+\.(?:webp|jpg|jpeg|png)`.
-  - Filter out UI chrome (`susi_light_modal_bg`, `afwebcdn.fonts.adobe.com`).
-  - Deduplicate `800x400/<id>.webp` vs `<id>.webp` by basename `<id>`, preferring `800x400/<id>.webp` for fast Browse card loading (or full URL on Family Detail).
-  - Source tag: `"adobe_direct"`.
-
-### Provider 2 — Direct Foundry & Arabic Gallery Extractors
-- **`payload.foundryUrl` extractor** (`40,131` fonts in `catalog_master.json.gz` already have one):
-  - Skip if host is in `EXCLUDED_FOUNDRY_HOSTS` (`fontsinuse.com`, `typewolf.com`, social media, Wikipedia) or generic homepages that aren't font-specific unless the `<title>` / `og:title` strictly matches the family name.
-  - Fetch a single HTML page (timeout `6 s`), extract `og:image`, `twitter:image`, and high-signal `<img src>` candidates matching the family slug/title.
-  - Reject `isBadImageUrl()` (logos, favicons, avatars, opengraph defaults).
-- **Arabic font direct boost** (when `/ar/i.test(payload.script)`):
-  - If fewer than 2 posters after Adobe Direct + Foundry URL, allow polite lookup against verified Arabic type foundry/gallery domains (e.g., `29lt.com`, `boutrosfonts.com`, `arabictype.com`, `tptq-arabic.com`, `khatt.net`, `sakkal.com`) via search providers or direct page match — strictly title-verified.
-  - Source tag: `"foundry_direct"`.
-
-### Provider 3 — DuckDuckGo Images JSON (`duckduckgo.com/i.js`) *(Primary Search)*
-- **Verified live (`HTTP 200`, `60 KB` structured JSON):**
-  1. Fetch `https://duckduckgo.com/?q=<query>&iax=images&ia=images` and extract `vqd` token (`vqd=['"]?([0-9a-zA-Z_-]+)`).
-  2. Fetch `https://duckduckgo.com/i.js?l=us-en&o=json&q=<query>&vqd=<vqd>&f=,,,&p=1` with `Referer: https://duckduckgo.com/` and `Accept: application/json`.
-- **Exact verified JSON schema (`j.results[]`):**
-  - `title` (string)
-  - `url` (source page URL)
-  - `image` (full-size image URL)
-  - `thumbnail` (Bing/DDG CDN mirror URL — **store in `fallbacks[image]`!**)
-  - `width`, `height` (numbers)
-  - `encoding_format` (string)
-- **Filtering & scoring:**
-  - Apply the **exact same** `isBadImageUrl()`, dimension checks (`w >= 240`, `h >= 150`, sane aspect ratio), strict FontsInUse/Typewolf exclusion, Tier-1/Tier-2 host whitelist (plus `foundryHost`), `isFontPresentationPage()`, and `hasStrictFontTitleMatch()`.
-  - **Note on Pinterest (`pinterest.com` / `i.pinimg.com`):** DDG returns many Pinterest font posters. Do **not** blindly allow all Pinterest (to avoid random unrelated pins); keep it **excluded** by default unless explicitly opted in, keeping Tier-1/Tier-2 + Behance typeface projects as the quality bar.
-  - Source tag: `"ddg_search"`.
-
-### Provider 4 — Yandex Images (`yandex.com/images/search`) *(Secondary Search)*
-- **Verified live (`HTTP 200`, `456 KB`):** Rich in Tier-1 Behance, MyFonts, and CreativeMarket font posters with built-in `dups` mirrors and `thumb` CDN URLs.
-- **Extraction:**
-  - Parse HTML-unescaped JSON blocks / `serp-item` data for candidate `{ imgUrl, pageUrl, title, w, h, thumbUrl, dupUrls }`.
-  - Apply the same strict host whitelist (excluding FontsInUse/Typewolf), `isFontPresentationPage()`, `hasStrictFontTitleMatch()`, and `isBadImageUrl()`.
-  - Prefer full-res Tier-1 URLs with `dupUrls[0]` or `thumbUrl` (normalized `https://`) attached as `fallbacks[imgUrl]`.
-  - Notice `yandex.com` can return empty structured blocks on certain queries; treat 2 consecutive `0`-result parses as a `5 min` Yandex cooldown.
-  - Source tag: `"yandex_search"`.
-
-### Provider 5 — Bing Images (Polite Last-Resort Fallback)
-- Keep existing `queryFontPromoIndex()` logic as the final fallback **without** `isBrokenBehanceUrl()` and **without** the 10× `HEAD` storm.
-- Enforce `MIN_GAP_MS = 500` and single query per pass (`colorOnly = true`, then optional `colorOnly = false` only if `0` posters found across **all** prior providers).
-- Attach Bing's soft-block cooldown detector (`HTTP 200` with `0` raw `m="{...}"` matches × 2 → `5 min` cooldown).
-- Source tag: `"bing_color"` / `"bing_bw_fallback"`.
+- **Keep** FontsInUse (`fontsinuse.com`) and Typewolf (`typewolf.com`) **strictly excluded**.
+- **Keep** Pinterest excluded to avoid unrelated pin noise.
+- **Keep** poster-less fonts falling back cleanly to the live `.woff2` specimen preview.
+- **Keep** `v8:fetch-font-posters` IPC signature compatible (`{ ok, urls, fallbacks, source, cached }`).
+- **Keep** Behance `max_3840_webp/<hash>.jpg` allowed (it returns `200 image/webp` when valid); only reject confirmed `404`/`410` or placeholder fingerprint matches.
+- **Do NOT** rebuild/reinstall the desktop app, upload to R2, or commit/push unless explicitly asked.
+- **Never** bypass CAPTCHAs or anti-bot gates.
 
 ---
 
-## 5. Verification & QA Checklist
+## 3. Concrete v2.1 Fixes
 
-1. **Syntax & static checks:**
-   - `node -c font-vault/src/main/posterEnricher.js`
-   - `node -c font-vault/src/main/posterProviders.js` (if created)
-   - `node -c font-vault/src/renderer/app-adobe.js`
-2. **Update unit tests in `qa/tests/p5-adobe-ui-parity.spec.js`:**
-   - Remove/replace the obsolete `isBrokenBehanceUrl` test expecting `max_3840_webp/*.jpg` to be rejected.
-   - Add targeted unit tests verifying:
-     - `CACHE_VERSION = 6` migration preserves non-empty v4/v5 hits and drops empty misses (and strips any FontsInUse/Typewolf URLs).
-     - `getBehanceFallbackUrls` produces `max_3840_webp` → `1400` → `fs` in order.
-     - Per-provider cooldown trips after `429`/`403` or 2× empty `HTTP 200` soft-blocks without killing other providers, and throttled empties are **not** cached for 24h/7d.
-     - Strict exclusion of `fontsinuse.com` and `typewolf.com` across all providers.
-     - Adobe Fonts asset deduplication (`800x400/<id>.webp` vs `<id>.webp`) and DDG `results[]` parsing (preserving `thumbnail` fallback).
-3. **Live 12-font benchmark script (Node, read-only, isolated temp cache):**
-   - Test: `Inter`, `Montserrat`, `Poppins`, `Roboto`, `Playfair Display`, `Bebas Neue`, `Futura PT`, `Cairo`, `IBM Plex Sans Arabic`, `Amiri`, `Changa`, `Tajawal`.
-   - Print per-font: hit count, provider `source`, sample URL(s), and confirm **`0` FontsInUse/Typewolf URLs** and clear hit-rate improvement over the broken `6 / 113` baseline.
-4. **Playwright E2E tests (via `node .\node_modules\@playwright\test\cli.js` inside `qa/`):**
-   - Run `tests/p5-adobe-ui-parity.spec.js`, `tests/q2-browse-filters.spec.js`, and `tests/q2-font-page.spec.js`.
-   - Confirm Browse Grid, Browse List filmstrip, and Family Detail Posters tab load real posters cleanly with graceful live `.woff2` fallback when a font has none.
+### Fix 1 — Strict Adobe Fonts `specimen_images_data` Parser (`font-vault/src/main/posterProviders.js`)
+- Replace the page-wide `assets.fonts.adobe.com` regex in `parseAdobeFontsAssets()` with strict JSON parsing of `"specimen_images_data":[...]`:
+  - Extract the array with a balanced-bracket parser (or targeted JSON regex + `JSON.parse`).
+  - **Never** read `"profile_image_url"`, `"logo_url"`, or any URL outside `specimen_images_data`.
+  - For each entry `{ key, type, url, thumbnail_url }`, prefer `https://assets.fonts.adobe.com/800x400/${key}.webp` (or `thumbnail_url`) as primary and full `url` as fallback in `fallbacks[primary]`.
+  - Validate page `<title>` matches the requested family via `hasStrictFontTitleMatch`.
+  - When `specimen_images_data` is empty (`[]`) — e.g. `exo`, `catamaran`, `rubik`, `work-sans`, `cairo`, `ibm-plex-arabic` — return **`0` Adobe candidates** so the waterfall proceeds cleanly to trusted promo search.
+
+### Fix 2 — Exact Behance Placeholder Fingerprint Verification (`posterProviders.js` + `posterEnricher.js`)
+- Export `BEHANCE_PLACEHOLDER_FINGERPRINTS`:
+  ```js
+  const BEHANCE_PLACEHOLDER_FINGERPRINTS = [
+      { bytes: 6243, sha256: "b93335f60b26a80be66daf25144033e4b09b1abeee9812c56dbdcb2cb334952c" },
+      { bytes: 3727, sha256: "cca810ed1fdc92fafb262e6fd9296a6e2675343c9d69e556e139d72bbd009358" },
+  ];
+  ```
+- Export `verifyBehanceCandidateUrl(url, { fetchFn, timeoutMs = 2500 })`, invoked **ONLY** on `mir-s3-cdn-cf.behance.net` URLs (never non-Behance CDNs!):
+  1. Send a fast `HEAD` (`2.5 s` timeout).
+  2. If `status === 404` or `status === 410` → return `{ ok: false, reason: "http_404" }` (add to `deadUrls`).
+  3. If `content-type` includes `image/png` AND `content-length` matches `6243` or `3727` (**even on `HTTP 200`**!) → `GET` the tiny 4–6 KB body, compute SHA-256, and reject with `{ ok: false, reason: "behance_placeholder" }` if it matches either fingerprint (add to `deadUrls`).
+  4. If a `max_3840_webp/<hash>.jpg` candidate fails, automatically check its `1400/<hash>.jpg` and `fs/<hash>.jpg` siblings via `getBehanceFallbackUrls()` before discarding.
+  5. If `HEAD` times out or throws a transient network error (not `404`/placeholder), **keep the URL** so slow networks never cause false rejections.
+
+### Fix 3 — Explicit 5-Tier Trust Hierarchy & Anti-Noise Filtering (`posterProviders.js`)
+Replace flat host scoring with clear, non-overlapping trust tiers so trusted sources **always** outrank less-trusted sources:
+
+| Tier | Score Band | Sources |
+| :---: | :---: | --- |
+| **Tier 0** | **`140–155`** | Adobe Fonts `specimen_images_data` (`150`), Official Foundry direct (`foundry_direct` / `ctx.foundryHost` match, e.g. `rsms.me/inter/res/share.png`, `140`) |
+| **Tier 1** | **`105–130`** | Official Commercial Font Stores & Major Foundries (`myfonts.com` `+12` for `/images/pim/`, `youworkforthem.com`, `fontspring.com`, `creativemarket.com`, `fontshare.com`, `futurefonts.xyz`, `typenetwork.com`, `linotype.com`, `monotype.com`, `elements.envato.com`, `graphicriver.net`, `designcuts.com`, `29lt.com`, `boutrosfonts.com`, `pangrampangram.com`, `dinamo.ch`, `klim.co.nz`, `commercialtype.com`, `type-together.com`, `indiantypefoundry.com`, `fontfabric.com`, `arabictype.com`, `tptq-arabic.com`, `khatt.net`, `sakkal.com`, etc.) |
+| **Tier 2** | **`75–95`** | Dedicated Behance Typeface Presentations (`behance.net`, verified non-placeholder, `+10` if color-filtered, `-15` penalty if URL/title suggests a plain glyph table / character map) |
+| **Tier 3** | **`50–65`** | Craft Marketplaces (`creativefabrica.com`, `fontbundles.net`, `fontspace.com` — strict foundry match or Arabic signal required) |
+
+- **Remove review blogs from `TIER1_PROMO_HOSTS`:** Remove `typographica.org` and `ilovetypography.com` (they produce comparison overlays like `public-overlay-libre-franklin.png` and author headshots).
+- **Expand `isBadImageUrl()`** to block designer portraits/headshots, comparison overlays, and raw glyph tables:
+  ```
+  profile_image|headshot|portrait|author[-_]|designer[-_]|team[-_]|bio[-_]|-overlay-|-vs-|comparison|charmap|glyph[-_]?table|character[-_]?map
+  ```
+- **Color-source preference:** Add `+15` bonus for color-verified sources (`adobe_direct`, `foundry_direct`, `bing_color`, `ddg_search`) over unfiltered `yandex_search` and `bing_bw_fallback`.
+
+### Fix 4 — Restore Original `v4` Bing Multi-Pass Color Quality + Smart Waterfall Order & Anti-Poisoning (`posterEnricher.js` + `posterProviders.js`)
+Re-order the waterfall to combine the **original `v4` quality** with **new trusted sources**:
+
+1. **Adobe Fonts Direct** (`specimen_images_data` only — Tier 0, 0 search quota).
+2. **Foundry Direct** (`payload.foundryUrl`, excluding FontsInUse/Typewolf/blogs/social — Tier 0, 0 search quota).
+3. **Bing Color — restored original `v4` quoted multi-pass** (spaced politely `MIN_GAP_MS = 350 ms`):
+   - Pass A (if `ctx.hasRealFoundry`): `"${family}" ${rawFoundry} font`
+   - Pass B (if `< 3` unique posters): `"${family}" font family behance` (Arabic) or `"${family}" type specimen` (Latin)
+   - Pass C (if `< 2` unique posters): `"${family}" font family`
+4. **DuckDuckGo Images JSON** (only if `< 3` unique high-trust posters so far):
+   - Polite `MIN_GAP_MS = 2000 ms`.
+   - Treat `r1.status === 202` (challenge/anti-burst page) as throttled **immediately** without wasting `r2`.
+   - Shorter cooldown: `2 min` initial (escalating to `5 min` max), NOT `15 min`.
+5. **Yandex Images** (only if `< 2` unique posters so far; never allowed to outrank Tier 0/1 color posters).
+6. **Bing B&W Fallback** (only if `0` posters found across all prior providers).
+
+- **Early-stop rule:** Stop early **only** when `>= 3` unique verified posters are collected **AND** at least `1` is Tier 0/1 (or `>= 3` are verified Tier 2 color posters).
+- **Behance verification step:** Before returning final ranked URLs, run `verifyBehanceCandidateUrl()` **only** on any Behance URLs in the top candidates (non-Behance URLs pass straight through untouched).
+- **Anti-poisoning miss guard:** Only persist a `24h` empty miss when **Bing Color AND DDG** (or at least 2 search providers including Bing Color) **both** completed unthrottled with real search results (`rawCount >= 5`) and returned `0` valid posters. If either was throttled/cooling/empty, return `source: "deferred_throttled"` with only a `2 min` in-memory retry backoff — **never** write a 24-hour miss.
+
+### Fix 5 — Non-Destructive `v6 → v7` Cache Cleanup Migration (`posterEnricher.js`)
+- Bump `CACHE_VERSION = 7`.
+- When migrating from `v4`, `v5`, or `v6`:
+  - **Keep** valid `promo_color`, `bing_color`, `ddg_search`, `foundry_direct`, and `adobe_direct` entries that contain `/800x400/` specimen URLs (keeps `Josefin Sans`, `Oswald`, `Quicksand`, `Inter`, `Epilogue`, etc.).
+  - **Purge** any `adobe_direct` URL that does **not** include `/800x400/` (immediately removes all designer headshots like `Exo`, `Catamaran`, `Cairo`, `IBM Plex Arabic`, and Arimo's 4th slide!).
+  - **Purge** any URL from `typographica.org`, `ilovetypography.com`, `fontsinuse.com`, `typewolf.com`, or matching the expanded `isBadImageUrl()`.
+  - **Purge** all empty `urls: []` misses so all 30 previously poisoned fonts (`Montserrat`, `Poppins`, `Rubik`, `Work Sans`, `Karla`, `Outfit`, `Exo 2`, etc.) immediately re-fetch cleanly.
 
 ---
 
-## 6. Single Implementation Prompt (Copy & Paste)
+## 4. Verification & QA Checklist
 
-See the chat reply for the ready-to-send single prompt referencing this plan.
+1. **Syntax check:** `node -c` on `posterProviders.js`, `posterEnricher.js`, and `app-adobe.js`.
+2. **Unit tests in `qa/tests/p5-adobe-ui-parity.spec.js`:**
+   - `parseAdobeFontsAssets()` extracts **only** `specimen_images_data` and **rejects** `profile_image_url` headshots (even when `specimen_images_data` is `[]`).
+   - `verifyBehanceCandidateUrl()` rejects **both** exact Behance placeholder PNGs (`6243 B` SHA-256 `b93335f6...` and `3727 B` SHA-256 `cca810ed...`), even on `HTTP 200`, rejects `404`, keeps valid `max_3840_webp` posters, and keeps URLs on transient timeout/network error.
+   - 5-tier trust sorting guarantees **Tier 0 (Adobe/Foundry) > Tier 1 (MyFonts/Fontspring/YWFT/CM) > Tier 2 (Behance) > Tier 3 (Craft)**, and `typographica.org` / `ilovetypography.com` / `fontsinuse.com` / `typewolf.com` are all rejected.
+   - Anti-poisoning guard verifies Yandex alone returning `rawCount: 30, candidates: 0` does **not** cache a 24h miss when Bing/DDG are throttled.
+   - `v6 → v7` cache migration drops `adobe_direct` non-`800x400` headshots, `typographica.org` overlays, and all empty misses while preserving valid hits (`Josefin Sans`, `Oswald`, `Inter`, `Epilogue`).
+3. **Live 16-font Node benchmark (isolated temp cache):**
+   - Test: `Inter`, `Montserrat`, `Poppins`, `Rubik`, `Work Sans`, `Karla`, `Outfit`, `Exo`, `Catamaran`, `Arimo`, `Public Sans`, `Manrope`, `Josefin Sans`, `Oswald`, `Cairo`, `IBM Plex Sans Arabic`.
+   - Print hit count, primary `source`, trust tier, and top URL per font.
+   - Confirm: **`0` designer portraits**, **`0` Behance placeholders**, **`0` FontsInUse/Typewolf/Typographica overlays**, and strong poster coverage on previously empty fonts (`Montserrat`, `Poppins`, `Rubik`, `Work Sans`, `Karla`, `Outfit`).
+4. **Playwright E2E tests** (via `node .\node_modules\@playwright\test\cli.js` inside `qa/`):
+   - `tests/p5-adobe-ui-parity.spec.js`, `tests/q2-browse-filters.spec.js`, and `tests/q2-font-page.spec.js`.
