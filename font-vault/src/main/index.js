@@ -512,6 +512,17 @@ app.whenReady().then(async () => {
             const res = await checkForUpdates();
             if (res && res.ok && res.updateAvailable) {
                 emitToRenderer("update-status", res);
+                if (app.isPackaged && res.downloadUrl) {
+                    downloadAndInstallUpdate(
+                        {
+                            downloadUrl: res.downloadUrl,
+                            assetName: res.assetName,
+                            silent: true,
+                            relaunch: true,
+                        },
+                        (prog) => emitToRenderer("update-download-progress", prog)
+                    ).catch(() => {});
+                }
             }
         } catch {}
     }, 4500);

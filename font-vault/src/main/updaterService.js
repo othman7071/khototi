@@ -200,7 +200,7 @@ function downloadFileWithProgress(url, destPath, onProgress, maxRedirects = 6) {
     });
 }
 
-async function downloadAndInstallUpdate({ downloadUrl, assetName, silent = false }, onProgress) {
+async function downloadAndInstallUpdate({ downloadUrl, assetName, silent = true, relaunch = true }, onProgress) {
     if (!downloadUrl) throw new Error("No Windows installer asset URL found in release.");
     const safeName = path.basename(String(assetName || "ArabicFontVault-Setup.exe")).replace(/[^a-zA-Z0-9._ -]/g, "_");
     const targetPath = path.join(os.tmpdir(), safeName);
@@ -211,19 +211,38 @@ async function downloadAndInstallUpdate({ downloadUrl, assetName, silent = false
         throw new Error("Downloaded installer appears incomplete.");
     }
 
-    const args = silent ? ["/S"] : [];
-    const child = spawn(targetPath, args, {
-        detached: true,
-        stdio: "ignore",
-    });
-    child.unref();
+    if (silent && relaunch && process.platform === "win32" && app.isPackaged) {
+        const psPath = path.join(os.tmpdir(), "afv_silent_update.ps1");
+        const q = (s) => String(s || "").replace(/'/g, "''");
+        const script = [
+            "Start-Sleep -Seconds 2",
+            `Start-Process -FilePath '${q(targetPath)}' -ArgumentList '/S' -Wait`,
+            "Start-Sleep -Seconds 1",
+            `if (Test-Path '${q(process.execPath)}') { Start-Process -FilePath '${q(process.execPath)}' }`,
+            `Remove-Item -Path '${q(psPath)}' -Force -ErrorAction SilentlyContinue`,
+        ].join("\r\n");
+        fs.writeFileSync(psPath, script, "utf8");
+        const child = spawn(
+            "powershell.exe",
+            ["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", psPath],
+            { detached: true, stdio: "ignore", windowsHide: true }
+        );
+        child.unref();
+    } else {
+        const args = silent ? ["/S"] : [];
+        const child = spawn(targetPath, args, {
+            detached: true,
+            stdio: "ignore",
+        });
+        child.unref();
+    }
 
-    // Quit cleanly shortly after launching NSIS so installer can replace running files
+    // Quit cleanly shortly after launching silent installer so files can be replaced
     setTimeout(() => {
         app.quit();
     }, 650);
 
-    return { ok: true, installerPath: targetPath };
+    return { ok: true, installerPath: targetPath, silent: Boolean(silent), relaunch: Boolean(relaunch) };
 }
 
 module.exports = {

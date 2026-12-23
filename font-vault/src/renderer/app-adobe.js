@@ -4323,10 +4323,12 @@
                 const res = await window.fontVault?.installAppUpdate?.({
                     downloadUrl: info.downloadUrl,
                     assetName: info.assetName,
+                    silent: true,
+                    relaunch: true,
                 });
                 if (res?.ok) {
-                    if (progLbl) progLbl.textContent = "Launching installer…";
-                    toast("Installer started — restarting to update…");
+                    if (progLbl) progLbl.textContent = "Installing silently…";
+                    toast("Installing update silently — app will restart automatically…");
                 } else {
                     throw new Error(res?.error || "Update download failed.");
                 }

@@ -166,6 +166,7 @@ let cacheData = null;
 let saveTimer = null;
 
 let searchIndexDisabledForSession = false;
+let yandexDisabledForSession = false;
 
 let activeCount = 0;
 let lastFetchAt = 0;
@@ -375,6 +376,57 @@ function isFontPresentationPage(title, pageUrl, host, foundryHost) {
     return /\b(font|fonts|typeface|type\s+specimen|specimen|type\s+family|type\s+system|foundry)\b|خط/i.test(combined);
 }
 
+function scorePromoCandidate(imgUrl, pageUrl, title, w, h, payload, famTokens, famSet, foundryTokens, foundryHost) {
+    if (!imgUrl || !pageUrl || !/^https:\/\//i.test(imgUrl)) return null;
+    if (isBadImageUrl(imgUrl)) return null;
+
+    // Skip tiny icons or extreme thin strips when dimensions are present
+    const width = Number(w || 0);
+    const height = Number(h || 0);
+    if ((width > 0 && width < 240) || (height > 0 && height < 150)) return null;
+    if (width > 0 && height > 0 && (width / height > 3.5 || height / width > 2.5)) return null;
+
+    const host = extractHost(pageUrl);
+    if (!host) return null;
+    // Never accept FontsInUse or Typewolf (in-use photos / website screenshots)
+    if (hostMatches(host, "fontsinuse.com") || hostMatches(host, "typewolf.com")) return null;
+
+    const combinedLow = `${title} ${pageUrl}`.toLowerCase();
+    const foundryMatched =
+        foundryTokens.length > 0 && foundryTokens.some((ft) => ft.length >= 3 && combinedLow.includes(ft));
+    const isArabicFont = /ar/i.test(String(payload.script || ""));
+    const hasArabicSignal = /\barabic\b|عربي|عربى|خط/i.test(combinedLow);
+
+    let hostTierScore = 0;
+    if (foundryHost && hostMatches(host, foundryHost)) {
+        hostTierScore = 38;
+    } else if (TIER1_PROMO_HOSTS.some((d) => hostMatches(host, d))) {
+        hostTierScore = 26;
+    } else if (TIER2_CRAFT_HOSTS.some((d) => hostMatches(host, d))) {
+        // Craft marketplaces require foundry match (or Arabic signal for AR fonts) to avoid generic-name collisions
+        if (!foundryMatched && !(isArabicFont && hasArabicSignal)) return null;
+        hostTierScore = 15;
+    } else {
+        return null;
+    }
+
+    if (!isFontPresentationPage(title, pageUrl, host, foundryHost)) return null;
+
+    const matchInfo = hasStrictFontTitleMatch(title, pageUrl, famTokens, famSet);
+    if (!matchInfo.matched) return null;
+
+    let score = hostTierScore + (matchInfo.exactTitleLead ? 12 : 0);
+    if (foundryMatched) score += 22;
+    if (isArabicFont && hasArabicSignal) score += 16;
+    if (/myfonts\.com|youworkforthem\.com|fontspring\.com|creativemarket\.com/i.test(host)) score += 10;
+    if (/behance\.net/i.test(host) && /specimen|font\s*family|typeface/i.test(title)) score += 8;
+    if (/\/images\/pim\//i.test(imgUrl)) score += 10; // Direct MyFonts official promo slide
+    if (/width=1200|max_3840|\/1400\/|\/fs\//i.test(imgUrl)) score += 4;
+    if (/\.(webp|jpg|jpeg|png)(\?|$)/i.test(imgUrl)) score += 3;
+
+    return { url: imgUrl, score, host };
+}
+
 async function queryFontPromoIndex(query, payload, famTokens, famSet, foundryTokens, foundryHost, colorOnly = true) {
     if (searchIndexDisabledForSession) return [];
     const colorParam = colorOnly ? "&qft=+filterui:color2-color&form=IRFLTR" : "&form=HDRSC2";
@@ -394,56 +446,56 @@ async function queryFontPromoIndex(query, payload, famTokens, famSet, foundryTok
             const imgUrl = decodeHtmlUrl(obj.murl || "");
             const pageUrl = decodeHtmlUrl(obj.purl || "");
             const title = String(obj.t || "").trim();
-            if (!imgUrl || !pageUrl || !/^https:\/\//i.test(imgUrl)) continue;
-            if (isBadImageUrl(imgUrl)) continue;
-
-            // Skip tiny icons or extreme thin strips when dimensions are present
-            const w = Number(obj.w || 0);
-            const h = Number(obj.h || 0);
-            if ((w > 0 && w < 240) || (h > 0 && h < 150)) continue;
-            if (w > 0 && h > 0 && (w / h > 3.5 || h / w > 2.5)) continue;
-
-            const host = extractHost(pageUrl);
-            if (!host) continue;
-            // Never accept FontsInUse or Typewolf (in-use photos / website screenshots)
-            if (hostMatches(host, "fontsinuse.com") || hostMatches(host, "typewolf.com")) continue;
-
-            const combinedLow = `${title} ${pageUrl}`.toLowerCase();
-            const foundryMatched =
-                foundryTokens.length > 0 && foundryTokens.some((ft) => ft.length >= 3 && combinedLow.includes(ft));
-            const isArabicFont = /ar/i.test(String(payload.script || ""));
-            const hasArabicSignal = /\barabic\b|عربي|عربى|خط/i.test(combinedLow);
-
-            let hostTierScore = 0;
-            if (foundryHost && hostMatches(host, foundryHost)) {
-                hostTierScore = 38;
-            } else if (TIER1_PROMO_HOSTS.some((d) => hostMatches(host, d))) {
-                hostTierScore = 26;
-            } else if (TIER2_CRAFT_HOSTS.some((d) => hostMatches(host, d))) {
-                // Craft marketplaces require foundry match (or Arabic signal for AR fonts) to avoid generic-name collisions
-                if (!foundryMatched && !(isArabicFont && hasArabicSignal)) continue;
-                hostTierScore = 15;
-            } else {
-                continue;
-            }
-
-            if (!isFontPresentationPage(title, pageUrl, host, foundryHost)) continue;
-
-            const matchInfo = hasStrictFontTitleMatch(title, pageUrl, famTokens, famSet);
-            if (!matchInfo.matched) continue;
-
-            let score = hostTierScore + (matchInfo.exactTitleLead ? 12 : 0);
-            if (foundryMatched) score += 22;
-            if (isArabicFont && hasArabicSignal) score += 16;
-            if (/myfonts\.com|youworkforthem\.com|fontspring\.com|creativemarket\.com/i.test(host)) score += 10;
-            if (/behance\.net/i.test(host) && /specimen|font\s*family|typeface/i.test(title)) score += 8;
-            if (/\/images\/pim\//i.test(imgUrl)) score += 10; // Direct MyFonts official promo slide
-            if (/width=1200|max_3840|\/1400\/|\/fs\//i.test(imgUrl)) score += 4;
-            if (/\.(webp|jpg|jpeg|png)(\?|$)/i.test(imgUrl)) score += 3;
-
-            candidates.push({ url: imgUrl, score, host });
+            const scored = scorePromoCandidate(imgUrl, pageUrl, title, obj.w, obj.h, payload, famTokens, famSet, foundryTokens, foundryHost);
+            if (scored) candidates.push(scored);
         } catch {
             // ignore malformed JSON snippet
+        }
+    }
+
+    candidates.sort((a, b) => b.score - a.score);
+    return candidates;
+}
+
+async function queryYandexPromoIndex(query, payload, famTokens, famSet, foundryTokens, foundryHost) {
+    if (yandexDisabledForSession) return [];
+    const url = `https://yandex.com/images/search?text=${encodeURIComponent(query)}`;
+    const res = await politeFetch(url, 8000);
+    if (res.rateLimited) {
+        yandexDisabledForSession = true;
+        return [];
+    }
+    if (!res.text) return [];
+
+    const candidates = [];
+    for (const m of res.text.matchAll(/data-state="([^"]+)"/g)) {
+        try {
+            const decoded = decodeHtmlUrl(m[1]).replace(/&#34;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">");
+            const obj = JSON.parse(decoded);
+            const entities = obj?.initialState?.serpList?.items?.entities;
+            if (!entities || typeof entities !== "object") continue;
+            for (const ent of Object.values(entities)) {
+                if (!ent || typeof ent !== "object") continue;
+                const vd = ent.viewerData || {};
+                const imgUrl = decodeHtmlUrl(ent.origUrl || vd.img_href || vd.preview?.[0]?.url || "");
+                const pageUrl = decodeHtmlUrl(ent.snippet?.url || vd.snippet?.url || "");
+                const title = String(ent.snippet?.title || ent.alt || vd.snippet?.title || "").trim();
+                const scored = scorePromoCandidate(
+                    imgUrl,
+                    pageUrl,
+                    title,
+                    ent.origWidth || ent.width || 0,
+                    ent.origHeight || ent.height || 0,
+                    payload,
+                    famTokens,
+                    famSet,
+                    foundryTokens,
+                    foundryHost
+                );
+                if (scored) candidates.push(scored);
+            }
+        } catch {
+            // ignore malformed data-state snippet
         }
     }
 
@@ -465,7 +517,7 @@ function dedupeCandidates(ranked, limit = GOAL_COUNT) {
 }
 
 async function fetchFontPromoPosters(payload, limit = GOAL_COUNT) {
-    if (searchIndexDisabledForSession) return { urls: [], source: "none" };
+    if (searchIndexDisabledForSession && yandexDisabledForSession) return { urls: [], source: "none" };
     const family = String(payload.family || "").trim();
     const famTokens = tokenizeWords(family);
     if (famTokens.length === 0 || normalizeKey(family).length < 3) return { urls: [], source: "none" };
@@ -511,6 +563,16 @@ async function fetchFontPromoPosters(payload, limit = GOAL_COUNT) {
         const bwUrls = dedupeCandidates(bwRanked, Math.min(3, limit));
         if (bwUrls.length > 0) {
             return { urls: bwUrls, source: "promo_bw_fallback" };
+        }
+    }
+
+    // Yandex fallback when Bing is blocked or returned zero trusted posters (same host/title rules)
+    if (!yandexDisabledForSession) {
+        const qYandex = isArabic ? `"${family}" font family behance` : `"${family}" type specimen`;
+        const yRanked = await queryYandexPromoIndex(qYandex, payload, famTokens, famSet, foundryTokens, foundryHost);
+        const yUrls = dedupeCandidates(yRanked, limit);
+        if (yUrls.length > 0) {
+            return { urls: yUrls, source: "yandex_fallback" };
         }
     }
 
