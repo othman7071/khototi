@@ -2792,6 +2792,7 @@ input.af-sample-input:not(#af-sample-input) {
 
 /* Header Settings Gear Button */
 .af-icon-gear-btn {
+    position: relative;
     width: 32px;
     height: 32px;
     border-radius: 50%;
@@ -2802,6 +2803,17 @@ input.af-sample-input:not(#af-sample-input) {
     align-items: center;
     justify-content: center;
     cursor: pointer;
+}
+.af-gear-dot {
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--blue);
+    border: 1.5px solid var(--bg);
+    pointer-events: none;
 }
 .af-icon-gear-btn:hover {
     border-color: var(--ink);
@@ -2821,8 +2833,8 @@ input.af-sample-input:not(#af-sample-input) {
 }
 .af-modal-card {
     width: 100%;
-    max-width: 560px;
-    max-height: 85vh;
+    max-width: 640px;
+    max-height: 86vh;
     background: var(--bg);
     border: 1px solid var(--border);
     border-radius: 12px;
@@ -2838,27 +2850,170 @@ input.af-sample-input:not(#af-sample-input) {
     padding: 16px 20px;
     border-bottom: 1px solid var(--border);
 }
+.af-modal-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
 .af-modal-head h2 {
     margin: 0;
     font-size: 17px;
     font-weight: 600;
+    color: var(--ink);
+}
+.af-version-pill {
+    display: inline-flex;
+    align-items: center;
+    height: 22px;
+    padding: 0 8px;
+    border-radius: 9999px;
+    border: 1px solid var(--border);
+    background: var(--bg-subtle);
+    color: var(--ink-2);
+    font-size: 11.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
 }
 .af-modal-body {
     padding: 18px 20px 22px;
     overflow-y: auto;
     display: flex;
     flex-direction: column;
-    gap: 20px;
+    gap: 18px;
+}
+.af-modal-group {
+    padding-bottom: 18px;
+    border-bottom: 1px solid var(--border);
+}
+.af-modal-group:last-child {
+    padding-bottom: 0;
+    border-bottom: none;
 }
 .af-modal-group h3 {
-    margin: 0 0 10px;
-    font-size: 13.5px;
+    margin: 0 0 12px;
+    font-size: 13px;
     font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--ink-2);
 }
 .af-modal-actions {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
+}
+.af-st-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 9px 0;
+}
+.af-st-row + .af-st-row {
+    border-top: 1px solid var(--bg-subtle);
+}
+.af-st-row-text {
+    min-width: 0;
+    flex: 1;
+}
+.af-st-label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+    line-height: 1.3;
+}
+.af-st-desc {
+    font-size: 12px;
+    color: var(--ink-2);
+    line-height: 1.4;
+    margin-top: 2px;
+}
+.af-st-select {
+    height: 32px;
+    min-width: 112px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border-strong);
+    background: var(--bg);
+    color: var(--ink);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+}
+.af-st-select:hover,
+.af-st-select:focus-visible {
+    border-color: var(--ink);
+    outline: none;
+}
+.af-update-card {
+    padding: 12px 14px;
+    margin-bottom: 8px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+.af-update-status {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+    line-height: 1.4;
+}
+.af-update-progress-wrap {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.af-update-progress-track {
+    flex: 1;
+    height: 6px;
+    border-radius: 9999px;
+    background: var(--border);
+    overflow: hidden;
+}
+.af-update-progress-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 9999px;
+    background: var(--ink);
+    transition: width 150ms ease;
+}
+.af-update-progress-label {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--ink-2);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+.af-update-notes {
+    margin: 0;
+    padding: 10px 12px;
+    max-height: 140px;
+    overflow-y: auto;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--ink-2);
+    font-family: var(--font-ui);
+    font-size: 12px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+.af-root-path-box {
+    padding: 8px 10px;
+    margin-bottom: 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg-subtle);
+    color: var(--ink-2);
+    font-size: 12px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 .af-settings-list {
     display: flex;
@@ -2875,6 +3030,7 @@ input.af-sample-input:not(#af-sample-input) {
     border: 1px solid var(--border);
     border-radius: 6px;
     font-size: 12.5px;
+    color: var(--ink);
 }
 .af-folder-path {
     overflow: hidden;

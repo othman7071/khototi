@@ -8,6 +8,24 @@
     function perfMark(name) { if (PERF_ENABLED) try { performance.mark(name); } catch {} }
     function perfMeasure(name, start, end) { if (PERF_ENABLED) try { performance.measure(name, start, end); } catch {} }
 
+    const savedDefView = (() => {
+        try {
+            const v = localStorage.getItem("afv_default_view");
+            return v === "list" ? "list" : "grid";
+        } catch { return "grid"; }
+    })();
+    const savedDefSize = (() => {
+        try {
+            const n = Number(localStorage.getItem("afv_default_font_size"));
+            return Number.isFinite(n) && n >= 14 && n <= 120 ? n : 36;
+        } catch { return 36; }
+    })();
+    const savedDefShowImages = (() => {
+        try {
+            return localStorage.getItem("afv_default_show_images") !== "0";
+        } catch { return true; }
+    })();
+
     const state = {
         route: "browse",
         prevRoute: "browse",
@@ -25,14 +43,14 @@
         catalogPrefixes: null,
         filtered: [],
         page: 1,
-        viewMode: "grid", // "grid" | "list"
-        showImages: true,
+        viewMode: savedDefView, // "grid" | "list"
+        showImages: savedDefShowImages,
         search: "",
         sort: "featured",
         sampleText: "The quick brown fox jumps over the lazy dog",
         samplePreset: "en",
         sampleWorldExpanded: false,
-        fontSize: 36,
+        fontSize: savedDefSize,
         language: "ALL",
         classes: new Set(),
         weight: "",
@@ -60,6 +78,10 @@
         registeredFonts: new Map(),
         fontStyleNodes: new Map(),
         posterCacheById: new Map(),
+        appVersion: "",
+        settings: {},
+        latestUpdate: null,
+        isDownloadingUpdate: false,
     };
 
     try {
@@ -3664,14 +3686,17 @@
             $("af-fam-sources-menu")?.classList.toggle("hidden");
         });
 
-        if ($("dd-toggle-theme")) {
-            $("dd-toggle-theme").textContent = document.documentElement.dataset.theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode";
-        }
+        const syncThemeUiLabels = () => {
+            const isDark = document.documentElement.dataset.theme === "dark";
+            if ($("dd-toggle-theme")) $("dd-toggle-theme").textContent = isDark ? "Switch to Light Mode" : "Switch to Dark Mode";
+            if ($("st-theme-label")) $("st-theme-label").textContent = isDark ? "Dark Mode" : "Light Mode";
+        };
+        syncThemeUiLabels();
         $("dd-toggle-theme")?.addEventListener("click", () => {
             const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
             document.documentElement.dataset.theme = next;
             localStorage.setItem("afv_theme", next);
-            $("dd-toggle-theme").textContent = next === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode";
+            syncThemeUiLabels();
         });
         $("dd-filter-active")?.addEventListener("click", () => { clearAllFilters(); state.activeOnly = true; navigate("browse"); });
         $("dd-filter-favorites")?.addEventListener("click", () => { clearAllFilters(); state.favoritesOnly = true; navigate("browse"); });
@@ -3843,6 +3868,19 @@
             document.querySelector(".af-browse-main")?.scrollTo({ top: 0 });
         });
         $("btn-clear-filters")?.addEventListener("click", () => { clearAllFilters(); renderBrowsePage(); });
+
+        // Apply persisted Browse display defaults to toolbar controls on boot
+        const syncBrowseDefaultControls = () => {
+            $("btn-mode-list")?.classList.toggle("active", state.viewMode === "list");
+            $("btn-mode-grid")?.classList.toggle("active", state.viewMode !== "list");
+            const imgChk = $("chk-show-images");
+            if (imgChk) imgChk.checked = Boolean(state.showImages);
+            const szSlider = $("af-size-slider");
+            if (szSlider) szSlider.value = String(state.fontSize);
+            const szVal = $("af-size-val");
+            if (szVal) szVal.textContent = String(state.fontSize);
+        };
+        syncBrowseDefaultControls();
 
         // View controls
         $("btn-mode-list")?.addEventListener("click", () => {
@@ -4077,13 +4115,127 @@
             $("af-glyph-metrics-lines")?.classList.toggle("hidden", !e.target.checked);
         });
 
-        // Settings Gear Modal (Linked Folders, Telegram, Adobe Common Fonts, Theme)
+        // Settings Gear Modal (Updates, General, Appearance, Catalog, Storage, Linked Folders, CC & Telegram)
         const stModal = $("af-settings-modal");
+        let reloadCatalogIndex = null;
+
+        const formatBytesMB = (bytes) => `${(Math.max(0, Number(bytes) || 0) / (1024 * 1024)).toFixed(1)} MB`;
+
+        function renderUpdateCard(info = state.latestUpdate) {
+            const statusEl = $("af-settings-update-status");
+            const notesEl = $("af-settings-update-notes");
+            const installBtn = $("st-install-update");
+            const dotEl = $("af-settings-update-dot");
+            const hasUpdate = Boolean(info && info.ok && info.updateAvailable);
+            dotEl?.classList.toggle("hidden", !hasUpdate);
+            if (!statusEl) return;
+            if (!info) {
+                const verTxt = state.appVersion ? `v${state.appVersion}` : "current version";
+                statusEl.textContent = `Running ${verTxt}. Click "Check for Updates" to check GitHub Releases.`;
+                notesEl?.classList.add("hidden");
+                installBtn?.classList.add("hidden");
+                return;
+            }
+            if (!info.ok) {
+                statusEl.textContent = `Update check failed: ${info.error || "Unable to reach GitHub Releases."}`;
+                notesEl?.classList.add("hidden");
+                installBtn?.classList.add("hidden");
+                return;
+            }
+            if (info.updateAvailable) {
+                const sizeHint = info.assetSize ? ` (${formatBytesMB(info.assetSize)})` : "";
+                statusEl.textContent = `Update available: v${info.latestVersion} (you have v${info.currentVersion})${sizeHint}`;
+                if (notesEl) {
+                    if (info.releaseNotes && info.releaseNotes.trim()) {
+                        notesEl.textContent = info.releaseNotes.trim();
+                        notesEl.classList.remove("hidden");
+                    } else {
+                        notesEl.classList.add("hidden");
+                    }
+                }
+                if (installBtn) {
+                    installBtn.classList.toggle("hidden", !info.downloadUrl);
+                    installBtn.disabled = state.isDownloadingUpdate;
+                    installBtn.textContent = state.isDownloadingUpdate ? "Downloading…" : `Download & Install v${info.latestVersion}`;
+                }
+            } else {
+                statusEl.textContent = `You're up to date (v${info.currentVersion || state.appVersion || ""}).`;
+                notesEl?.classList.add("hidden");
+                installBtn?.classList.add("hidden");
+            }
+        }
+
+        function setCheckboxValue(id, val) {
+            const el = $(id);
+            if (el) el.checked = Boolean(val);
+        }
+
+        function syncSettingsControlsFromState(stRes, snapRes) {
+            if (stRes?.appVersion) state.appVersion = stRes.appVersion;
+            if (stRes?.savedConfigHint?.settings) state.settings = { ...stRes.savedConfigHint.settings };
+            const s = state.settings || {};
+            if ($("st-app-version") && state.appVersion) $("st-app-version").textContent = `v${state.appVersion}`;
+            setCheckboxValue("st-auto-check-updates", s.autoCheckUpdates !== false);
+            setCheckboxValue("st-launch-at-login", Boolean(s.launchAtLogin));
+            setCheckboxValue("st-minimize-to-tray", s.minimizeToTray !== false);
+            setCheckboxValue("st-start-minimized", Boolean(s.startMinimized));
+            setCheckboxValue("st-auto-launch-adobe", s.autoLaunchWithAdobePlugin !== false);
+            setCheckboxValue("st-auto-watch-folders", s.autoWatchImportedFolders !== false);
+            setCheckboxValue("st-link-in-place", s.linkImportedFoldersInPlace !== false);
+            syncThemeUiLabels();
+            if ($("st-default-view")) $("st-default-view").value = (() => {
+                try { return localStorage.getItem("afv_default_view") === "list" ? "list" : "grid"; } catch { return "grid"; }
+            })();
+            if ($("st-default-size")) {
+                const sz = (() => {
+                    try { return String(Number(localStorage.getItem("afv_default_font_size")) || 36); } catch { return "36"; }
+                })();
+                const sel = $("st-default-size");
+                if ([...sel.options].some((o) => o.value === sz)) sel.value = sz;
+                else sel.value = "36";
+            }
+            setCheckboxValue("st-default-show-images", (() => {
+                try { return localStorage.getItem("afv_default_show_images") !== "0"; } catch { return true; }
+            })());
+            const catEl = $("af-settings-catalog-status");
+            if (catEl) {
+                const man = snapRes?.manifest || snapRes?.localManifest || null;
+                const count = man?.counts?.canonicalFonts || baseCatalogRows.length || state.families.length || 0;
+                const gen = man?.generatedAt ? new Date(man.generatedAt).toLocaleDateString() : "";
+                catEl.textContent = count > 0
+                    ? `${count.toLocaleString()} catalog fonts${gen ? ` · Snapshot updated ${gen}` : ""}`
+                    : "Catalog snapshot not loaded yet.";
+            }
+            const rootEl = $("af-settings-root-path");
+            if (rootEl) {
+                const p = stRes?.rootConfig?.activeRoot || stRes?.vaultDataDir || "";
+                rootEl.textContent = p || "Default AppData vault location";
+                rootEl.title = p || "";
+            }
+            const adEl = $("af-settings-adobe-status");
+            if (adEl && stRes) {
+                const writable = Boolean(stRes.adobeCommonWritable);
+                const activeCount = Object.values(stRes.activationMap || {}).filter(Boolean).length;
+                adEl.textContent = `Creative Cloud: ${writable ? "Common Fonts writable" : "Read-only — click Unlock below"} · ${activeCount} active`;
+            }
+            renderUpdateCard();
+        }
+
         async function refreshSettingsModal() {
+            const [stRes, snapRes, wfRes, tgRes] = await Promise.all([
+                window.fontVault?.getState?.().catch(() => null),
+                window.fontVault?.v8GetSnapshotState?.().catch(() => null),
+                window.fontVault?.listWatchedFolders?.().catch(() => null),
+                window.fontVault?.tgGetStatus?.().catch(() => null),
+            ]);
+            if (stRes?.ok) {
+                state.activationMap = stRes.activationMap || state.activationMap;
+                updateHeaderActiveBadge();
+            }
+            syncSettingsControlsFromState(stRes, snapRes);
             const fHost = $("af-settings-folders");
-            if (fHost && window.fontVault?.listWatchedFolders) {
-                const res = await window.fontVault.listWatchedFolders().catch(() => null);
-                const list = res?.watchedFolders || [];
+            if (fHost) {
+                const list = wfRes?.watchedFolders || [];
                 fHost.innerHTML = "";
                 if (list.length === 0) {
                     fHost.innerHTML = `<div class="af-muted" style="font-size:12.5px;">No linked folders yet.</div>`;
@@ -4092,7 +4244,11 @@
                         const fp = typeof wf === "string" ? wf : wf.path;
                         const row = document.createElement("div");
                         row.className = "af-folder-row";
-                        row.innerHTML = `<span class="af-folder-path" title="${fp}">${fp}</span>`;
+                        const span = document.createElement("span");
+                        span.className = "af-folder-path";
+                        span.title = fp;
+                        span.textContent = fp;
+                        row.appendChild(span);
                         const rm = document.createElement("button");
                         rm.type = "button";
                         rm.className = "af-blue-link";
@@ -4107,17 +4263,195 @@
                 }
             }
             const tgEl = $("af-settings-tg-status");
-            if (tgEl && window.fontVault?.tgGetStatus) {
-                const tg = await window.fontVault.tgGetStatus().catch(() => null);
-                tgEl.textContent = tg?.authorized ? `Telegram connected (${tg.user?.firstName || "Active"})` : "Telegram not signed in";
+            if (tgEl) {
+                tgEl.textContent = tgRes?.authorized ? `Telegram connected (${tgRes.user?.firstName || "Active"})` : "Telegram not signed in";
             }
         }
+
+        const bindSettingToggle = (id, key) => {
+            $(id)?.addEventListener("change", async (e) => {
+                const checked = Boolean(e.target.checked);
+                state.settings = { ...(state.settings || {}), [key]: checked };
+                try {
+                    const r = await window.fontVault?.savePreferences?.({ settings: { [key]: checked } });
+                    if (r?.saved?.settings) state.settings = { ...r.saved.settings };
+                    toast("Setting saved");
+                } catch {
+                    toast("Failed to save setting");
+                }
+            });
+        };
+        bindSettingToggle("st-auto-check-updates", "autoCheckUpdates");
+        bindSettingToggle("st-launch-at-login", "launchAtLogin");
+        bindSettingToggle("st-minimize-to-tray", "minimizeToTray");
+        bindSettingToggle("st-start-minimized", "startMinimized");
+        bindSettingToggle("st-auto-launch-adobe", "autoLaunchWithAdobePlugin");
+        bindSettingToggle("st-auto-watch-folders", "autoWatchImportedFolders");
+        bindSettingToggle("st-link-in-place", "linkImportedFoldersInPlace");
+
+        $("st-check-updates")?.addEventListener("click", async () => {
+            const btn = $("st-check-updates");
+            const statusEl = $("af-settings-update-status");
+            if (btn) btn.disabled = true;
+            if (statusEl) statusEl.textContent = "Checking GitHub Releases…";
+            try {
+                const res = await window.fontVault?.checkForUpdates?.();
+                state.latestUpdate = res || { ok: false, error: "Update check unavailable." };
+                renderUpdateCard(state.latestUpdate);
+                if (res?.ok && res.updateAvailable) toast(`Update v${res.latestVersion} available`);
+                else if (res?.ok) toast("You're up to date");
+            } catch (err) {
+                state.latestUpdate = { ok: false, error: err?.message || "Update check failed." };
+                renderUpdateCard(state.latestUpdate);
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        });
+        $("st-install-update")?.addEventListener("click", async () => {
+            const info = state.latestUpdate;
+            if (!info?.downloadUrl || state.isDownloadingUpdate) return;
+            state.isDownloadingUpdate = true;
+            const installBtn = $("st-install-update");
+            const progWrap = $("af-update-progress-wrap");
+            const progFill = $("af-update-progress-fill");
+            const progLbl = $("af-update-progress-label");
+            if (installBtn) { installBtn.disabled = true; installBtn.textContent = "Downloading…"; }
+            progWrap?.classList.remove("hidden");
+            if (progFill) progFill.style.width = "0%";
+            if (progLbl) progLbl.textContent = "Starting download…";
+            try {
+                const res = await window.fontVault?.installAppUpdate?.({
+                    downloadUrl: info.downloadUrl,
+                    assetName: info.assetName,
+                });
+                if (res?.ok) {
+                    if (progLbl) progLbl.textContent = "Launching installer…";
+                    toast("Installer started — restarting to update…");
+                } else {
+                    throw new Error(res?.error || "Update download failed.");
+                }
+            } catch (err) {
+                state.isDownloadingUpdate = false;
+                if (installBtn) { installBtn.disabled = false; installBtn.textContent = `Download & Install v${info.latestVersion}`; }
+                if ($("af-settings-update-status")) $("af-settings-update-status").textContent = `Update failed: ${err?.message || "Download error"}`;
+                toast("Update download failed");
+            }
+        });
+        $("st-open-releases")?.addEventListener("click", () => {
+            const url = state.latestUpdate?.releaseUrl || "https://github.com/othman7071/khototi/releases";
+            window.fontVault?.openExternalUrl?.(url);
+        });
+
+        $("st-default-view")?.addEventListener("change", (e) => {
+            const v = e.target.value === "list" ? "list" : "grid";
+            try { localStorage.setItem("afv_default_view", v); } catch {}
+            state.viewMode = v;
+            syncBrowseDefaultControls();
+            if (state.route === "browse") renderBrowsePage();
+            toast(`Default view set to ${v === "list" ? "List" : "Grid"}`);
+        });
+        $("st-default-size")?.addEventListener("change", (e) => {
+            const n = Math.max(14, Math.min(120, Number(e.target.value) || 36));
+            try { localStorage.setItem("afv_default_font_size", String(n)); } catch {}
+            state.fontSize = n;
+            syncBrowseDefaultControls();
+            document.querySelectorAll(".af-fc-specimen, .af-fc-hover-live").forEach((el) => { el.style.fontSize = `${n}px`; });
+            toast(`Default preview size set to ${n}px`);
+        });
+        $("st-default-show-images")?.addEventListener("change", (e) => {
+            const checked = Boolean(e.target.checked);
+            try { localStorage.setItem("afv_default_show_images", checked ? "1" : "0"); } catch {}
+            state.showImages = checked;
+            syncBrowseDefaultControls();
+            if (state.route === "browse") renderBrowsePage();
+            toast(checked ? "Poster images enabled by default" : "Poster images hidden by default");
+        });
+        $("st-reset-prefs")?.addEventListener("click", () => {
+            try {
+                localStorage.removeItem("afv_default_view");
+                localStorage.removeItem("afv_default_font_size");
+                localStorage.removeItem("afv_default_show_images");
+            } catch {}
+            state.viewMode = "grid";
+            state.fontSize = 36;
+            state.showImages = true;
+            syncBrowseDefaultControls();
+            if ($("st-default-view")) $("st-default-view").value = "grid";
+            if ($("st-default-size")) $("st-default-size").value = "36";
+            setCheckboxValue("st-default-show-images", true);
+            if (state.route === "browse") renderBrowsePage();
+            toast("Browse preferences reset to defaults");
+        });
+
+        $("st-sync-catalog")?.addEventListener("click", async () => {
+            const btn = $("st-sync-catalog");
+            if (btn) { btn.disabled = true; btn.textContent = "Syncing…"; }
+            try {
+                const res = await window.fontVault?.v8SyncSnapshots?.();
+                if (res?.ok && res?.updated) {
+                    const freshDiscover = await window.fontVault.v8GetDiscoverPayload();
+                    if (freshDiscover?.ok) state.discover = freshDiscover;
+                    if (typeof reloadCatalogIndex === "function") await reloadCatalogIndex();
+                    toast("Catalog updated to latest snapshot");
+                } else if (res?.ok) {
+                    toast("Catalog is already up to date");
+                } else {
+                    toast(res?.error || "Catalog sync failed");
+                }
+                refreshSettingsModal();
+            } finally {
+                if (btn) { btn.disabled = false; btn.textContent = "Sync Catalog Now"; }
+            }
+        });
+        $("st-scan-system")?.addEventListener("click", async () => {
+            const btn = $("st-scan-system");
+            if (btn) { btn.disabled = true; btn.textContent = "Scanning…"; }
+            try {
+                const res = await window.fontVault?.scanSystemFonts?.();
+                toast(res?.ok ? `System scan complete${typeof res.added === "number" ? ` (+${res.added})` : ""}` : (res?.error || "System scan failed"));
+                scheduleVaultRefresh?.();
+            } finally {
+                if (btn) { btn.disabled = false; btn.textContent = "Scan System Fonts"; }
+            }
+        });
+        $("st-dedupe-vault")?.addEventListener("click", async () => {
+            const btn = $("st-dedupe-vault");
+            if (btn) { btn.disabled = true; btn.textContent = "Cleaning…"; }
+            try {
+                const res = await window.fontVault?.deduplicateFonts?.();
+                toast(res?.ok ? `Deduplication complete${typeof res.removed === "number" ? ` (${res.removed} removed)` : ""}` : (res?.error || "Deduplication failed"));
+                scheduleVaultRefresh?.();
+            } finally {
+                if (btn) { btn.disabled = false; btn.textContent = "Deduplicate Vault"; }
+            }
+        });
+        $("st-change-root")?.addEventListener("click", async () => {
+            try {
+                const pick = await window.fontVault?.pickCustomRootFolder?.();
+                if (!pick?.ok || pick.canceled || !pick.path) return;
+                const res = await window.fontVault?.changeRootFolder?.({ newRoot: pick.path, moveExisting: true });
+                if (res?.ok) {
+                    toast("Vault location updated");
+                    refreshSettingsModal();
+                } else {
+                    toast(res?.error || "Could not change vault location");
+                }
+            } catch (err) {
+                toast(err?.message || "Could not change vault location");
+            }
+        });
+
         $("af-settings-btn")?.addEventListener("click", () => {
             stModal?.classList.remove("hidden");
             refreshSettingsModal();
         });
         $("af-settings-close")?.addEventListener("click", () => stModal?.classList.add("hidden"));
         stModal?.addEventListener("click", (e) => { if (e.target === stModal) stModal.classList.add("hidden"); });
+        document.addEventListener("keydown", (e) => {
+            if (e.key === "Escape" && stModal && !stModal.classList.contains("hidden")) {
+                stModal.classList.add("hidden");
+            }
+        });
         $("st-add-folder")?.addEventListener("click", async () => {
             await runLocalImport("folder");
             refreshSettingsModal();
@@ -4338,10 +4672,38 @@
             if (st?.ok) {
                 state.localFamilies = st.families || [];
                 state.activationMap = st.activationMap || {};
+                if (st.appVersion) state.appVersion = st.appVersion;
+                if (st.savedConfigHint?.settings) state.settings = { ...st.savedConfigHint.settings };
                 state.localFamilies.forEach((f) => state.localById.set(f.id, f));
                 updateHeaderActiveBadge();
+                if ($("st-app-version") && state.appVersion) $("st-app-version").textContent = `v${state.appVersion}`;
             }
         } catch {}
+
+        // App updater background notifications & download progress
+        window.fontVault?.on?.("update-status", (info) => {
+            if (!info) return;
+            const prevAvail = Boolean(state.latestUpdate?.updateAvailable);
+            state.latestUpdate = info;
+            renderUpdateCard(info);
+            if (info.ok && info.updateAvailable && !prevAvail) {
+                toast(`Update v${info.latestVersion} available — open Settings to install`);
+            }
+        });
+        window.fontVault?.on?.("update-download-progress", (prog) => {
+            if (!prog) return;
+            const wrap = $("af-update-progress-wrap");
+            const fill = $("af-update-progress-fill");
+            const lbl = $("af-update-progress-label");
+            wrap?.classList.remove("hidden");
+            const pct = Math.max(0, Math.min(100, Number(prog.percent) || 0));
+            if (fill) fill.style.width = `${pct}%`;
+            if (lbl) {
+                lbl.textContent = prog.totalBytes
+                    ? `${pct}% · ${formatBytesMB(prog.downloadedBytes)} / ${formatBytesMB(prog.totalBytes)}`
+                    : `${pct}%`;
+            }
+        });
 
         // Live Adobe Creative Cloud activation sync & local vault update listeners
         window.fontVault?.on?.("adobe-activation-changed", (map) => {
@@ -4428,6 +4790,7 @@
                 }
             } catch {}
         };
+        reloadCatalogIndex = loadFullCatalogIndex;
         await loadFullCatalogIndex();
 
         // Background R2 delta-sync check so installed apps pick up new snapshots automatically

@@ -106,6 +106,7 @@ const {
 const { TelegramService, parseProxyLink, fetchSoliSpiritProxies } = require("./telegramService");
 const { createSocks5HttpBridge } = require("./socksHttpBridge");
 const { checkForUpdates, downloadAndInstallUpdate } = require("./updaterService");
+const pkg = require("../../package.json");
 const {
     syncWatchedFolder,
     syncAllWatchedFolders,
@@ -545,6 +546,7 @@ ipcMain.handle("vault:get-state", async () => {
     const cfg = loadConfig();
     return {
         ok: true,
+        appVersion: pkg.version || app.getVersion(),
         families: db.families,
         activationMap: activation.map,
         adobeCommonWritable: activation.adobeCommonWritable,
