@@ -32,7 +32,7 @@ const { app } = require("electron");
 const USER_AGENT =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-const CACHE_VERSION = 4;
+const CACHE_VERSION = 5;
 const GOAL_COUNT = 5;
 const HIT_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
 const MISS_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
@@ -396,6 +396,7 @@ async function queryFontPromoIndex(query, payload, famTokens, famSet, foundryTok
             const title = String(obj.t || "").trim();
             if (!imgUrl || !pageUrl || !/^https:\/\//i.test(imgUrl)) continue;
             if (isBadImageUrl(imgUrl)) continue;
+            if (isBrokenBehanceUrl(imgUrl)) continue;
 
             // Skip tiny icons or extreme thin strips when dimensions are present
             const w = Number(obj.w || 0);
@@ -451,6 +452,42 @@ async function queryFontPromoIndex(query, payload, famTokens, famSet, foundryTok
     return candidates;
 }
 
+function isBrokenBehanceUrl(url) {
+    return /mir-s3-cdn-cf\.behance\.net\/project_modules\/max_3840_webp\/[^/?#]+\.(?:jpe?g|png)(?:\?|$)/i.test(
+        String(url || "")
+    );
+}
+
+async function verifyLiveImageUrls(urls, limit = GOAL_COUNT, timeoutMs = 3500) {
+    const list = Array.isArray(urls) ? urls.filter(Boolean) : [];
+    if (list.length === 0) return [];
+    const results = await Promise.all(
+        list.map(async (url) => {
+            if (isBrokenBehanceUrl(url)) return { url, ok: false };
+            const ctrl = new AbortController();
+            const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+            try {
+                const res = await fetch(url, {
+                    method: "HEAD",
+                    headers: { "User-Agent": USER_AGENT },
+                    redirect: "follow",
+                    signal: ctrl.signal,
+                });
+                if (res.status === 405) return { url, ok: true };
+                if (!res.ok) return { url, ok: false };
+                const ct = String(res.headers.get("content-type") || "").trim().toLowerCase();
+                if (!ct || ct.startsWith("image/")) return { url, ok: true };
+                return { url, ok: false };
+            } catch {
+                return { url, ok: false };
+            } finally {
+                clearTimeout(timer);
+            }
+        })
+    );
+    return results.filter((r) => r.ok).map((r) => r.url).slice(0, limit);
+}
+
 function dedupeCandidates(ranked, limit = GOAL_COUNT) {
     const out = [];
     const seenStems = new Set();
@@ -499,7 +536,8 @@ async function fetchFontPromoPosters(payload, limit = GOAL_COUNT) {
         ranked = [...ranked, ...more].sort((a, b) => b.score - a.score);
     }
 
-    const colorUrls = dedupeCandidates(ranked, limit);
+    const colorCandidates = dedupeCandidates(ranked, Math.min(limit * 2, 10));
+    const colorUrls = await verifyLiveImageUrls(colorCandidates, limit);
     if (colorUrls.length > 0) {
         return { urls: colorUrls, source: "promo_color" };
     }
@@ -508,7 +546,9 @@ async function fetchFontPromoPosters(payload, limit = GOAL_COUNT) {
     if (!searchIndexDisabledForSession) {
         const qBw = `"${family}" type specimen`;
         const bwRanked = await queryFontPromoIndex(qBw, payload, famTokens, famSet, foundryTokens, foundryHost, false);
-        const bwUrls = dedupeCandidates(bwRanked, Math.min(3, limit));
+        const bwLimit = Math.min(3, limit);
+        const bwCandidates = dedupeCandidates(bwRanked, Math.min(bwLimit * 2, 6));
+        const bwUrls = await verifyLiveImageUrls(bwCandidates, bwLimit);
         if (bwUrls.length > 0) {
             return { urls: bwUrls, source: "promo_bw_fallback" };
         }
@@ -558,4 +598,4 @@ async function fetchVerifiedPostersForFont(payload = {}) {
     return task;
 }
 
-module.exports = { fetchVerifiedPostersForFont };
+module.exports = { fetchVerifiedPostersForFont, verifyLiveImageUrls, isBrokenBehanceUrl };

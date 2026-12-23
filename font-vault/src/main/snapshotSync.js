@@ -378,6 +378,79 @@ function loadSnapshotData(forceReload = false, _didRecoverCorruptCache = false) 
     return memoryCache;
 }
 
+function inferWeightFromPreviewPath(relOrUrl) {
+    if (!relOrUrl) return 0;
+    const m = String(relOrUrl).match(/-(\d{2,4})-[a-z0-9_]+\.woff2(?:\?.*)?$/i);
+    if (!m) return 0;
+    const n = Number(m[1]);
+    return Number.isFinite(n) && n > 0 && n <= 1000 ? n : 0;
+}
+
+function pickWeightManifestPreviews(f) {
+    const wm = Array.isArray(f?.weightManifest) ? f.weightManifest : [];
+    let bestLight = null;
+    let bestReg = null;
+    let bestBold = null;
+    let matchedPrimary = null;
+
+    const isItalicEntry = (w) => /italic|oblique/i.test(`${w?.style || ""} ${w?.previewWoff2 || ""}`);
+    const isBetter = (cur, cand, target, preferInRange) => {
+        if (!cur) return true;
+        const curIt = isItalicEntry(cur);
+        const candIt = isItalicEntry(cand);
+        if (curIt !== candIt) return !candIt;
+        const cw = Number(cur.weight || 400);
+        const nw = Number(cand.weight || 400);
+        if (preferInRange) {
+            const cIn = preferInRange(cw);
+            const nIn = preferInRange(nw);
+            if (cIn !== nIn) return nIn;
+        }
+        const cd = Math.abs(cw - target);
+        const nd = Math.abs(nw - target);
+        if (nd !== cd) return nd < cd;
+        return nw > cw;
+    };
+
+    for (const w of wm) {
+        if (!w || !w.previewWoff2) continue;
+        if (f.previewWoff2 && w.previewWoff2 === f.previewWoff2) {
+            matchedPrimary = w;
+        }
+        const wt = Number(w.weight || 0) || inferWeightFromPreviewPath(w.previewWoff2) || 400;
+        if (wt <= 350) {
+            if (isBetter(bestLight, { ...w, weight: wt }, 300)) bestLight = { ...w, weight: wt };
+        } else if (wt < 600) {
+            if (isBetter(bestReg, { ...w, weight: wt }, 400)) bestReg = { ...w, weight: wt };
+        }
+        if (wt >= 600) {
+            if (isBetter(bestBold, { ...w, weight: wt }, 700, (x) => x >= 700 && x <= 800)) {
+                bestBold = { ...w, weight: wt };
+            }
+        }
+    }
+
+    const primaryWeightRaw = matchedPrimary
+        ? (Number(matchedPrimary.weight || 0) || inferWeightFromPreviewPath(matchedPrimary.previewWoff2) || 400)
+        : (inferWeightFromPreviewPath(f?.previewWoff2) || 400);
+
+    let primaryRel = f?.previewWoff2 || "";
+    let primaryWeight = primaryWeightRaw;
+    if ((!primaryRel || primaryWeightRaw <= 350 || primaryWeightRaw >= 600) && bestReg) {
+        primaryRel = bestReg.previewWoff2;
+        primaryWeight = bestReg.weight;
+    }
+
+    return {
+        primaryRel,
+        primaryWeight: Number.isFinite(primaryWeight) && primaryWeight > 0 && primaryWeight <= 1000 ? primaryWeight : 400,
+        lightRel: bestLight?.previewWoff2 || "",
+        lightWeight: bestLight?.weight || 0,
+        boldRel: bestBold?.previewWoff2 || "",
+        boldWeight: bestBold?.weight || 0,
+    };
+}
+
 function projectSnapshotFontForRenderer(f, dlRec = null, localMatch = null) {
     const scripts = Array.isArray(f.scripts) ? f.scripts : [];
     const hasAr = scripts.some((s) => /arab/i.test(s));
@@ -470,6 +543,10 @@ function projectSnapshotFontForRenderer(f, dlRec = null, localMatch = null) {
         faces = [{ ps: f.slug, style: "Regular", weightClass: f.weightMin || 400 }];
     }
 
+    const isDownloadedLocal = Boolean(dlRec?.faces?.length || localMatch?.faces?.length);
+    const pvm = pickWeightManifestPreviews(f);
+    const previewResolver = memoryCache?.resolvePreviewUrl;
+
     return {
         id: `v8_${f.canonicalId}`,
         canonicalId: f.canonicalId,
@@ -545,7 +622,10 @@ function projectSnapshotFontForRenderer(f, dlRec = null, localMatch = null) {
         tags: Array.isArray(f.tags) ? f.tags : [],
         popularity: f.popularity || { score: 0, trendingScore: 0, badges: [] },
         thumbnails: thumbs,
-        previewWoff2Url: (dlRec?.faces?.length || localMatch?.faces?.length) ? "" : (f._previewUrl || ""),
+        previewWoff2Url: isDownloadedLocal ? "" : ((pvm.primaryRel && previewResolver ? previewResolver(pvm.primaryRel) : "") || f._previewUrl || ""),
+        previewLightUrl: isDownloadedLocal ? "" : (pvm.lightRel && previewResolver ? previewResolver(pvm.lightRel) : ""),
+        previewBoldUrl: isDownloadedLocal ? "" : (pvm.boldRel && previewResolver ? previewResolver(pvm.boldRel) : ""),
+        previewWeight: pvm.primaryWeight || 400,
         weightManifest: Array.isArray(f.weightManifest) ? f.weightManifest : [],
         mirrors: Array.isArray(f.mirrors) ? f.mirrors : [],
         faces,
@@ -622,19 +702,28 @@ function getSlimCatalogIndexJson(forceRebuild = false) {
     const r2ThumbsPrefix = snap.baseUrl ? `${snap.baseUrl}/thumbs/` : "";
     const r2PreviewsPrefix = snap.baseUrl ? `${snap.baseUrl}/previews/` : "";
 
+    const encodePreviewRef = (rawUrlOrRel) => {
+        if (!rawUrlOrRel) return "";
+        const resolved = /^https?:\/\/|^file:\/\//i.test(rawUrlOrRel)
+            ? rawUrlOrRel
+            : (snap.resolvePreviewUrl ? snap.resolvePreviewUrl(rawUrlOrRel) : rawUrlOrRel);
+        if (!resolved) return "";
+        if (localPreviewsPrefix && resolved.startsWith(localPreviewsPrefix)) return "L:" + resolved.slice(localPreviewsPrefix.length);
+        if (cachePreviewsPrefix && resolved.startsWith(cachePreviewsPrefix)) return "C:" + resolved.slice(cachePreviewsPrefix.length);
+        if (r2PreviewsPrefix && resolved.startsWith(r2PreviewsPrefix)) return "R:" + resolved.slice(r2PreviewsPrefix.length);
+        return resolved;
+    };
+
     const downloadsState = loadDownloadsState();
     const rows = [];
     for (const f of snap.canonicalById.values()) {
         const dlRec = downloadsState[f.canonicalId] || null;
         // Snapshot .webp thumbnails disabled for now — only use client-side poster fetching
         const thumbRef = "";
-        let previewRef = "";
-        if (f._previewUrl) {
-            if (localPreviewsPrefix && f._previewUrl.startsWith(localPreviewsPrefix)) previewRef = "L:" + f._previewUrl.slice(localPreviewsPrefix.length);
-            else if (cachePreviewsPrefix && f._previewUrl.startsWith(cachePreviewsPrefix)) previewRef = "C:" + f._previewUrl.slice(cachePreviewsPrefix.length);
-            else if (r2PreviewsPrefix && f._previewUrl.startsWith(r2PreviewsPrefix)) previewRef = "R:" + f._previewUrl.slice(r2PreviewsPrefix.length);
-            else previewRef = f._previewUrl;
-        }
+        const pvm = pickWeightManifestPreviews(f);
+        const previewRef = encodePreviewRef(pvm.primaryRel || f._previewUrl || "");
+        const previewLightRef = encodePreviewRef(pvm.lightRel);
+        const previewBoldRef = encodePreviewRef(pvm.boldRel);
 
         const hasDirect = Array.isArray(f.mirrors) && f.mirrors.some((m) => m.downloadType === "direct_archive" && m.url);
         const hasAr = Array.isArray(f.scripts) && f.scripts.some((s) => /arab/i.test(s));
@@ -681,6 +770,9 @@ function getSlimCatalogIndexJson(forceRebuild = false) {
             dl: dlRec?.faces?.length ? 1 : 0,
         };
         if (arTech.length > 0) rowObj.arTech = arTech;
+        if (previewLightRef) rowObj.pvL = previewLightRef;
+        if (previewBoldRef) rowObj.pvB = previewBoldRef;
+        if (pvm.primaryWeight && pvm.primaryWeight !== 400) rowObj.pvW = pvm.primaryWeight;
         if (f.subStyle) rowObj.ss = String(f.subStyle);
         if (typeof f.visualWeight === "number" && Number.isFinite(f.visualWeight) && f.visualWeight > 0) {
             rowObj.vw = Math.round(f.visualWeight);

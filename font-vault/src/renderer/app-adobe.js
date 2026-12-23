@@ -30,7 +30,9 @@
         search: "",
         sort: "featured",
         sampleText: "The quick brown fox jumps over the lazy dog",
-        fontSize: 32,
+        samplePreset: "en",
+        sampleWorldExpanded: false,
+        fontSize: 36,
         language: "ALL",
         classes: new Set(),
         weight: "",
@@ -109,21 +111,106 @@
     }
 
     function hasArabic(text) {
-        return /[\u0600-\u06FF]/.test(String(text || ""));
+        return /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(String(text || ""));
+    }
+
+    function hasRtlText(text) {
+        return /[\u0590-\u05FF\u0600-\u06FF\u0750-\u07BF\u07C0-\u07FF\u08A0-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF\u{1E900}-\u{1E95F}]/u.test(String(text || ""));
+    }
+
+    const DEFAULT_LATIN_SPECIMEN = "The quick brown fox jumps over the lazy dog";
+    const DEFAULT_ARABIC_SPECIMEN = "على غرار الكلمات والجمل، تتميز أشكال الأحرف بنبرة ولون وأسلوب.";
+
+    // Sample Text presets: Adobe Fonts verbatim strings (docs/ui/ADOBE_FONTS_RESCAN.md Section 2) + practical typography presets
+    const SAMPLE_PRESETS = [
+        // Custom entry
+        { id: "custom", group: "custom", label: "Enter your own text...", text: "", isCustomTrigger: true },
+        // Core typography presets (Latin)
+        { id: "en", group: "latin", label: "English", text: "The quick brown fox jumps over the lazy dog" },
+        { id: "alpha", group: "latin", label: "Alphabet", text: "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz" },
+        { id: "para", group: "latin", label: "Paragraph", text: "Typography is the art and technique of arranging type to make written language legible, readable, and appealing when displayed." },
+        { id: "num", group: "latin", label: "Numerals & Symbols", text: "0123456789 !@#$%&*().,;:?" },
+        { id: "head", group: "latin", label: "Headlines", text: "Design Shapes Culture" },
+        // Arabic (RTL) presets
+        { id: "ar", group: "arabic", label: "Arabic", text: "على غرار الكلمات والجمل، تتميز أشكال الأحرف بنبرة ولون وأسلوب.", rtl: true },
+        { id: "ar-alpha", group: "arabic", label: "Arabic Alphabet", text: "أ ب ت ث ج ح خ د ذ ر ز س ش ص ض ط ظ ع غ ف ق ك ل م ن هـ و ي", rtl: true },
+        { id: "ar-num", group: "arabic", label: "Arabic Numerals & Symbols", text: "٠١٢٣٤٥٦٧٨٩ 0123456789 !@#$%&*()،؛؟", rtl: true },
+        { id: "ar-head", group: "arabic", label: "Arabic Headlines", text: "جماليات الحرف العربي المعاصر", rtl: true },
+        // World scripts (exact verbatim strings from Adobe Fonts rescan)
+        { id: "ru", group: "world", label: "Russian / Cyrillic", text: "Съешь ещё этих мягких французских булок, да выпей же чаю." },
+        { id: "Deva", group: "world", label: "Devanagari", text: "शब्दों और वाक्यों की तरह ही अक्षराकृतियों के भी स्वर, ध्वनि और व्यक्तित्व होते हैं ।" },
+        { id: "el", group: "world", label: "Greek", text: "Προχωρούσαμε αμίλητοι μέσα από τα στενά δρομάκια του χωριού" },
+        { id: "gu", group: "world", label: "Gujarati", text: "શબ્દો તથા વાક્યોની જેમ જ, લેટરફૉર્મ્સના ટોન, સ્વર અને લાક્ષણિકતાઓ હોય છે." },
+        { id: "Guru", group: "world", label: "Gurmukhi", text: "ਕਿਸੇ ਅੱਖਰ ਦੇ ਆਕਾਰ ਵਿੱਚ ਲਹਿਜਾ, ਲੈਅ ਅਤੇ ਗੁਣ ਹੁੰਦੇ ਹਨ ਜਿਵੇਂ ਕਿ ਸ਼ਬਦਾਂ ਅਤੇ ਵਾਕਾਂ ਵਿੱਚ ਹੁੰਦੇ ਹਨ।" },
+        { id: "he", group: "world", label: "Hebrew", text: "עטלף אבק נס דרך מזגן שהתפוצץ כי חם", rtl: true },
+        { id: "HK", group: "world", label: "Traditional Chinese (HK)", text: "這句話後來演變成「飲水思源」這個成語，意為喝水的時候想一想流水的源頭，比喻不忘本。" },
+        { id: "ja", group: "world", label: "Japanese", text: "新しい時代のこころを映すタイプフェイスデザイン" },
+        { id: "ko", group: "world", label: "Korean", text: "동해 물과 백두산이 마르고 닳도록 하느님이 보우하사 우리나라 만세." },
+        { id: "ta", group: "world", label: "Tamil", text: "எழுத்து வடிவங்களுக்கு வார்த்தைகள் மற்றும் வாக்கியங்கள் போலவே தொனி, ஒலி பண்பு, தன்மை உண்டு." },
+        { id: "zh-Hant", group: "world", label: "Traditional Chinese", text: "這句話後來演變成「飲水思源」這個成語，意為喝水的時候想一想流水的源頭，比喻不忘本。" },
+        { id: "zh-Hans", group: "world", label: "Simplified Chinese", text: "这句话后来演变成“饮水思源”这个成语，意为喝水的时候想一想流水的源头，比喻不忘本。" },
+        { id: "bn", group: "world", label: "Bengali", text: "লেটারফর্মগুলিতে টোন, টিম্বার, অক্ষর থাকে ঠিক শব্দ এবং বাক্যগুলির মতো৷" },
+        { id: "kn", group: "world", label: "Kannada", text: "ಶಬ್ದ ಮತ್ತು ವಾಕ್ಯಗಳಂತೆಯೇ ಲೆಟರ್ಫಾರ್ಮ್ಗಳು ಕೂಡ ತಮ್ಮದೇ ಆದ ಟೋನ್, ಲಹರಿ ಮತ್ತು ವಿಶೇಷ ಗುಣಗಳನ್ನು ಹೊಂದಿರುತ್ತವೆ." },
+        { id: "chr", group: "world", label: "Cherokee", text: "ᏌᏇᏃ ᏳᏩᎩᏘ ᎯᎠ ᎠᏂᏧᏣ ᎠᎾᎢᏎ ᎭᏫᏂ ᏚᎨᏓᎵᏴ ᎤᏲᏍᏛ ᎠᎴ ᏅᏲᎯ ᎨᏒ, ᎤᎾᏃ ᎠᎾᎢᎡ ᏧᏔᎾ ᏘᎪᏍᏓᏯ ᏅᏯ ᏕᎦᎳᎨᏴ ᏅᏲᏩᏛᎮ ᎢᎾᏓ ᎤᏔᎾ ᎦᏂᎬ ᏅᏲ ᎦᏚᎢ." },
+        { id: "th", group: "world", label: "Thai", text: "ลักษณะของตัวพิมพ์แต่ละตัวสามารถแสดงออกได้ถึงระดับเสียง" },
+        { id: "hy", group: "world", label: "Armenian", text: "Բել դղյակի ձախ ժամն օֆ ազգությանը ցպահանջ չճշտած վնաս էր և փառք" },
+        { id: "te", group: "world", label: "Telugu", text: "లెటర్ఫారమ్లు పదాలు మరియు వాక్యాలు వలె టోన్, స్వరం, అక్షరాలను కలిగి ఉంటాయి." },
+        { id: "ml", group: "world", label: "Malayalam", text: "അജവും ആനയും ഐരാവതവും ഗരുഡനും കഠോര സ്വരം പൊഴിക്കെ ഹാരവും ഒഢ്യാണവും ഫാലത്തില് മഞ്ഞളും" },
+        { id: "vai", group: "world", label: "Vai", text: "ꕪꔤ ꗏꗒ ꕎ ꗪ ꕇ ꕚꕌꕯ ꕚꕌꘂ ꗏ ꕉꖷ ꕉ ꗃꕎꘋꕡ ꕢꕨ ꕒ ꗏ." },
+        { id: "so-Osma", group: "world", label: "Osmanya (Somali)", text: "𐒚𐒁𐒖𐒄 𐒚𐒐 𐒚 𐒎𐒚𐒍𐒚𐒐 𐒑𐒚𐒒𐒆𐒚𐒐 𐒎𐒚𐒑𐒁𐒗 𐒚𐒁𐒖𐒄 𐒚𐒌𐒖𐒄" },
+        { id: "am", group: "world", label: "Amharic / Ethiopic", text: "በአንድ ወቅት ላም ያላት ሰጎንና በሬ ያለው አንበሣ ነበሩ፡፡" },
+        { id: "shi", group: "world", label: "Tachelhit / Tifinagh", text: "ⵃⵉⵏⴰ ⴳ ⵉⵣⵎⴰⵣ ⵉⵖⵎⴰⵏ ⵙ ⵓⵎⴹⴰⵢ ⵉⵕⵥⴰⴳⵏ ⵏ ⵓⵍⵉⵍⵉ" },
+        { id: "nqo", group: "world", label: "N'Ko", text: "ߤߘߊߡߊߘߋ߲ ߘߋ߲ߓߦߊ ߛߌ߲߬ߝߏ߲ ߓߍ߯ ߟߊ߫ ߘߊ߲߬ߠߊ߬ߕߊ߬ߡߌ߲߬ߠߊ߫ ߓߐߣߍ߲ߢߐ߲߰ߡߊ ߟߊߟߐ߲ߠߌ߲ ߠߋ߬", rtl: true },
+        { id: "ff-Adlm", group: "world", label: "Fulah / Adlam", text: "𞤑𞤵𞥅𞤤𞤢𞤤 𞤺𞤢𞤣𞤢𞤲𞤢𞤤 𞤋𞤲𞥆𞤢𞤥𞤢 𞤢𞥄𞤣𞤫𞥅𞤶𞤭 𞤬𞤮𞤬 𞤨𞤮𞤼𞤭", rtl: true },
+        { id: "ka", group: "world", label: "Georgian", text: "მიჯნურს ძღვნად ხვანჭკარა და ტყლაპი უბოძა." },
+        { id: "km", group: "world", label: "Khmer", text: "ដោយយល់ឃើញថា ការទទួលស្គាល់សេចក្ដីថ្លៃថ្នូរជាប់ពីកំណើត និងសិទ្ធិស្មើភាពគ្នា" },
+        { id: "lo", group: "world", label: "Lao", text: "ມະນຸດເກີດມາມີສິດເສລີພາບ ແລະ ສະເໝີໜ້າກັນໃນທາງກຽດຕິສັກ" },
+        { id: "or", group: "world", label: "Odia", text: "ସବୁ ମନୁଷ୍ୟ ଜନ୍ମକାଳରୁ ସ୍ୱାଧୀନ. ସେମାନଙ୍କର ମର୍ଯ୍ୟାଦା ଓ ଅଧିକାର ସମାନ." },
+        { id: "si", group: "world", label: "Sinhala", text: "ලෝකයේ පවත්නා නිදහස, යුක්තිය සහ සාමය යන්නෙහි පදනම මිනිස් පවුලේ" },
+        { id: "bg", group: "world", label: "Bulgarian", text: "Под южно дърво, цъфтящо в синьо, бягаше малко пухкаво зайче." },
+        { id: "Phag", group: "world", label: "Phags-pa", text: "ꡀꡁꡂꡃꡄꡅꡆꡇꡈꡉꡊꡋꡌꡍꡎꡏꡐꡑꡒꡓꡔꡕꡖꡗꡘꡙꡚꡛ" },
+        { id: "dv", group: "world", label: "Thaana / Divehi", text: "ހުރިހާ އިންސާނުންވެސް ދުނިޔެއަށް އުފަންވަނީ، މިނިވަންކަމުގައި، ހަމަހަމަ ޙައްޤުތަކަކާއެކު", rtl: true },
+        { id: "jv", group: "world", label: "Javanese", text: "꧋ꦱꦧꦼꦤ꧀ꦲꦸꦮꦺꦴꦁꦏꦭꦲꦶꦂꦫꦏꦺꦏꦤ꧀ꦛꦶꦩꦂꦢꦶꦏꦭꦤ꧀ꦢꦂꦧꦺꦩꦂꦠꦧꦠ꧀" },
+        { id: "khb", group: "world", label: "New Tai Lue", text: "ᦅᧄᦔᦱᧅᦟᦲᧅᦷᦎ ᦗᦸᧇᦵᦣᧃᦟᦴᧅᦀᦸᧃᧈᦗᦱᧃᧈᦓᦾᧉ ᦐᦽᧈᦒᦲ᧒" },
+        { id: "my", group: "world", label: "Myanmar / Burmese", text: "လူတိုင်းသည် တူညီ လွတ်လပ်သော ဂုဏ်သိက္ခာဖြင့် လည်းကောင်း" },
+        { id: "tdd", group: "world", label: "Tai Le", text: "ᥑᥣᥛᥰ ᥖᥭᥰ ᥘᥫᥴ，ᥖᥤ ᥖᥒᥰ ᥘᥣᥭᥴ ᥞᥧᥳ ᥓᥐᥴ ᥘᥛᥴ" },
+        { id: "uz", group: "world", label: "Uzbek (Cyrillic)", text: "Барча одамлар эркин, қадр‐қиммат ва ҳуқуқларда тенг бўлиб туғиладилар" },
+        { id: "mr", group: "world", label: "Marathi", text: "शब्दों और वाक्यों की तरह ही अक्षराकृतियों के भी स्वर, ध्वनि और व्यक्तित्व होते हैं ।" },
+    ];
+    const SAMPLE_PRESET_BY_ID = new Map(SAMPLE_PRESETS.map((p) => [p.id, p]));
+
+    function getSpecimenTextAndDir(fam, rawText) {
+        const famSupportsAr = Boolean(fam && (fam.supports_arabic || fam.script === "AR" || fam.script === "AR/EN"));
+        const famIsArOnly = Boolean(fam && (fam.script === "AR" || (fam.supports_arabic && fam.script !== "AR/EN")));
+        const txt = String(rawText ?? "");
+        if (!txt.trim()) {
+            return famSupportsAr
+                ? { text: DEFAULT_ARABIC_SPECIMEN, dir: "rtl" }
+                : { text: DEFAULT_LATIN_SPECIMEN, dir: "ltr" };
+        }
+        const txtHasAr = hasArabic(txt);
+        const txtIsRtl = hasRtlText(txt);
+        if (txtHasAr && !famSupportsAr) {
+            return { text: DEFAULT_LATIN_SPECIMEN, dir: "ltr" };
+        }
+        if (!txtHasAr && !txtIsRtl && famIsArOnly) {
+            return { text: DEFAULT_ARABIC_SPECIMEN, dir: "rtl" };
+        }
+        return { text: txt, dir: txtIsRtl ? "rtl" : "ltr" };
     }
 
     // ==================== PHASE M0: CANONICAL TAXONOMY & NORMALIZATION ====================
     const CANONICAL_ARABIC_STYLES = [
-        { id: "naskh", en: "Naskh", ar: "نسخ" },
-        { id: "modern-sans", en: "Modern Sans", ar: "عصري مبسط" },
-        { id: "kufi", en: "Kufi", ar: "كوفي" },
-        { id: "ruqah", en: "Ruq'ah", ar: "رقعة" },
-        { id: "thuluth", en: "Thuluth", ar: "ثلث" },
-        { id: "diwani", en: "Diwani", ar: "ديواني" },
-        { id: "nastaliq", en: "Nastaliq", ar: "نستعليق" },
-        { id: "maghribi", en: "Maghribi", ar: "مغربي" },
-        { id: "freehand", en: "Freehand", ar: "حر ويدوي" },
-        { id: "display-arabic", en: "Display", ar: "عناوين وزخرفي" },
+        { id: "naskh", en: "Naskh", ar: "نسخ", arShort: "نسخ", fontFamily: "ARStyle_naskh" },
+        { id: "modern-sans", en: "Modern Sans", ar: "عصري مبسط", arShort: "عصري", fontFamily: "ARStyle_modern_sans" },
+        { id: "kufi", en: "Kufi", ar: "كوفي", arShort: "كوفي", fontFamily: "ARStyle_kufi" },
+        { id: "ruqah", en: "Ruq'ah", ar: "رقعة", arShort: "رقعة", fontFamily: "ARStyle_ruqah" },
+        { id: "thuluth", en: "Thuluth", ar: "ثلث", arShort: "ثلث", fontFamily: "ARStyle_thuluth" },
+        { id: "diwani", en: "Diwani", ar: "ديواني", arShort: "ديواني", fontFamily: "ARStyle_diwani" },
+        { id: "nastaliq", en: "Nastaliq", ar: "نستعليق", arShort: "نستعليق", fontFamily: "ARStyle_nastaliq" },
+        { id: "maghribi", en: "Maghribi", ar: "مغربي", arShort: "مغربي", fontFamily: "ARStyle_maghribi" },
+        { id: "freehand", en: "Freehand", ar: "حر ويدوي", arShort: "حر", fontFamily: "ARStyle_freehand" },
+        { id: "display-arabic", en: "Display", ar: "عناوين وزخرفي", arShort: "عناوين", fontFamily: "ARStyle_display_arabic" },
     ];
     const ARABIC_STYLE_BY_ID = new Map(CANONICAL_ARABIC_STYLES.map((s) => [s.id, s]));
 
@@ -454,9 +541,18 @@
         );
     }
 
-    function ensureFontFace(urlOrPath, key, isVar = false) {
+    function makeFontFaceKey(baseId, weightSlot = "") {
+        const cleanSlot = weightSlot ? `_${weightSlot}` : "";
+        const maxBase = Math.max(1, 64 - cleanSlot.length);
+        const cleanBase = String(baseId || "font").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, maxBase);
+        return `${cleanBase}${cleanSlot}`;
+    }
+
+    function ensureFontFace(urlOrPath, key, isVar = false, weightSlot = "") {
         if (!urlOrPath) return "";
-        const safeKey = String(key || "font").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
+        const safeKey = weightSlot
+            ? makeFontFaceKey(key, weightSlot)
+            : String(key || "font").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
         const alias = `AFFont_${safeKey}`;
         const url = toFileUrl(urlOrPath);
         if (previewFileSizeCache.get(urlOrPath) === -2 || previewFileSizeCache.get(url) === -2) return "";
@@ -607,6 +703,99 @@
             return pref?.file_path || pref?.previewUrl || "";
         }
         return "";
+    }
+
+    function pickBestFaceByWeight(faces, minW, maxW, targetW) {
+        if (!Array.isArray(faces) || faces.length === 0) return null;
+        let best = null;
+        let bestItalic = true;
+        let bestDist = Infinity;
+        for (const fc of faces) {
+            const fp = fc?.file_path || fc?.previewUrl;
+            if (!fp || fc.isVariable) continue;
+            const w = Number(fc.weightClass || fc.weight || 400);
+            if (w < minW || w > maxW) continue;
+            const isIt = /italic|oblique/i.test(`${fc.style || ""} ${fc.ps || ""} ${fp}`);
+            const dist = Math.abs(w - targetW);
+            if (!best || (bestItalic && !isIt) || (bestItalic === isIt && dist < bestDist)) {
+                best = fc;
+                bestItalic = isIt;
+                bestDist = dist;
+            }
+        }
+        return best;
+    }
+
+    function getPreviewSpecForWeight(fam, activeWeight = "") {
+        const wMode = String(activeWeight || "").toLowerCase();
+        const fallbackUrl = getPrimaryPreviewUrl(fam);
+        if (!fam) {
+            return { url: "", weightSlot: "r", fontWeight: "", fontVariationSettings: "", isVar: false };
+        }
+        const isDownloaded = Boolean(fam.downloaded || fam.localVaultId || !fam.isSnapshotCatalog);
+        const faces = Array.isArray(fam.faces) ? fam.faces : [];
+        const localVarFace = isDownloaded ? faces.find((fc) => fc?.isVariable && fc?.file_path) : null;
+
+        if (wMode === "light") {
+            if (isDownloaded) {
+                const lf = pickBestFaceByWeight(faces, 1, 350, 300);
+                if (lf?.file_path) {
+                    return { url: lf.file_path, weightSlot: "l", fontWeight: "", fontVariationSettings: "", isVar: false };
+                }
+                if (localVarFace?.file_path) {
+                    return { url: localVarFace.file_path, weightSlot: "l", fontWeight: "250", fontVariationSettings: '"wght" 250', isVar: true };
+                }
+            }
+            if (fam.previewLightUrl) {
+                return { url: fam.previewLightUrl, weightSlot: "l", fontWeight: "", fontVariationSettings: "", isVar: false };
+            }
+            const catLight = pickBestFaceByWeight(faces, 1, 350, 300);
+            if (catLight) {
+                return { url: catLight.file_path || catLight.previewUrl, weightSlot: "l", fontWeight: "", fontVariationSettings: "", isVar: false };
+            }
+            if (fam.isVariable) {
+                return { url: fallbackUrl, weightSlot: "l", fontWeight: "250", fontVariationSettings: '"wght" 250', isVar: true };
+            }
+            return { url: fallbackUrl, weightSlot: "l", fontWeight: "", fontVariationSettings: "", isVar: false };
+        }
+
+        if (wMode === "regular") {
+            if (isDownloaded) {
+                const rf = pickBestFaceByWeight(faces, 360, 540, 400);
+                if (rf?.file_path) {
+                    return { url: rf.file_path, weightSlot: "r", fontWeight: "", fontVariationSettings: "", isVar: false };
+                }
+                if (localVarFace?.file_path) {
+                    return { url: localVarFace.file_path, weightSlot: "r", fontWeight: "400", fontVariationSettings: '"wght" 400', isVar: true };
+                }
+            }
+            return { url: fallbackUrl, weightSlot: "r", fontWeight: "", fontVariationSettings: "", isVar: Boolean(localVarFace) };
+        }
+
+        if (wMode === "heavy") {
+            if (isDownloaded) {
+                const bf = pickBestFaceByWeight(faces, 650, 1000, 750);
+                if (bf?.file_path) {
+                    return { url: bf.file_path, weightSlot: "b", fontWeight: "", fontVariationSettings: "", isVar: false };
+                }
+                if (localVarFace?.file_path) {
+                    return { url: localVarFace.file_path, weightSlot: "b", fontWeight: "800", fontVariationSettings: '"wght" 800', isVar: true };
+                }
+            }
+            if (fam.previewBoldUrl) {
+                return { url: fam.previewBoldUrl, weightSlot: "b", fontWeight: "", fontVariationSettings: "", isVar: false };
+            }
+            const catBold = pickBestFaceByWeight(faces, 600, 1000, 700);
+            if (catBold) {
+                return { url: catBold.file_path || catBold.previewUrl, weightSlot: "b", fontWeight: "", fontVariationSettings: "", isVar: false };
+            }
+            if (fam.isVariable) {
+                return { url: fallbackUrl, weightSlot: "b", fontWeight: "800", fontVariationSettings: '"wght" 800', isVar: true };
+            }
+            return { url: fallbackUrl, weightSlot: "b", fontWeight: "", fontVariationSettings: "", isVar: false };
+        }
+
+        return { url: fallbackUrl, weightSlot: "r", fontWeight: "", fontVariationSettings: "", isVar: Boolean(localVarFace || (fam.isVariable && !isDownloaded)) };
     }
 
     const DEAD_OR_BLOCKED_THUMB_RE = /fontsquirrel\.com|dafontfile\.org|elements-preview-images-0\.imgix\.net|blogger\.googleusercontent\.com|sun9-\d+\.userapi\.com|creativefabrica\.com\/wp-content\/uploads\//i;
@@ -978,11 +1167,8 @@
         card.dataset.fid = fam.id;
         card.addEventListener("click", () => navigate("family", { family: fam }));
 
-        const previewUrl = getPrimaryPreviewUrl(fam);
-        const isAr = fam.supports_arabic || fam.script === "AR" || fam.script === "AR/EN";
-        const sample = isAr && !hasArabic(state.sampleText)
-            ? "على غرار الكلمات والجمل، تتميز أشكال الأحرف بأسلوب"
-            : state.sampleText;
+        const pvSpec = getPreviewSpecForWeight(fam, state.weight);
+        const specimen = getSpecimenTextAndDir(fam, state.sampleText);
         const thumbs = state.showImages ? getAllowedThumbs(fam) : [];
         const isList = state.viewMode === "list";
 
@@ -1009,16 +1195,21 @@
         // Live specimen sits underneath posters and serves as the LAST carousel slide
         const spec = document.createElement("div");
         spec.className = "af-fc-specimen";
-        const safeKey = String(fam.canonicalId || fam.id || "font").replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
-        const knownAlias = `AFFont_${safeKey}`;
-        if (previewUrl && state.registeredFonts.has(knownAlias) && !isPreviewUrlBlockedForCard(previewUrl)) {
+        const fontKey = makeFontFaceKey(fam.canonicalId || fam.id, pvSpec.weightSlot);
+        const knownAlias = `AFFont_${fontKey}`;
+        spec.dataset.fid = fam.id;
+        spec.dataset.weightSlot = pvSpec.weightSlot;
+        spec.dataset.fontUrl = pvSpec.url || "";
+        if (pvSpec.fontWeight) spec.style.fontWeight = pvSpec.fontWeight;
+        if (pvSpec.fontVariationSettings) spec.style.fontVariationSettings = pvSpec.fontVariationSettings;
+        if (pvSpec.url && state.registeredFonts.get(knownAlias) === toFileUrl(pvSpec.url) && !isPreviewUrlBlockedForCard(pvSpec.url)) {
             spec.style.fontFamily = `"${knownAlias}", sans-serif`;
-        } else if (previewUrl) {
-            scheduleCardFontLoad(spec, previewUrl, fam.canonicalId || fam.id, Boolean(fam.isVariable));
+        } else if (pvSpec.url) {
+            scheduleCardFontLoad(spec, pvSpec.url, fontKey, pvSpec.isVar);
         }
         spec.style.fontSize = `${state.fontSize}px`;
-        if (isAr) spec.dir = "rtl";
-        spec.textContent = sample;
+        spec.dir = specimen.dir;
+        spec.textContent = specimen.text;
         stage.appendChild(spec);
 
         if (!isList && thumbs.length > 0) {
@@ -1124,9 +1315,13 @@
         actions.appendChild(icons);
         actions.appendChild(actBtn);
 
+        const footer = document.createElement("div");
+        footer.className = "af-fc-footer";
+        footer.appendChild(meta);
+        if (!compact) footer.appendChild(actions);
+
         card.appendChild(stage);
-        card.appendChild(meta);
-        if (!compact) card.appendChild(actions);
+        card.appendChild(footer);
 
         observeForPosters(card, fam.id);
         return card;
@@ -1395,11 +1590,66 @@
         });
 
         if (state.sort === "name") out.sort((a, b) => String(a.family).localeCompare(String(b.family)));
+        else if (state.sort === "newest") out.sort((a, b) => {
+            const ya = Number(a.releaseYear || a.addedAt || a.year || 0);
+            const yb = Number(b.releaseYear || b.addedAt || b.year || 0);
+            if (yb !== ya) return yb - ya;
+            const ta = Number(a.trendingScore || 0);
+            const tb = Number(b.trendingScore || 0);
+            if (tb !== ta) return tb - ta;
+            return (b.popScore || 0) - (a.popScore || 0);
+        });
         else if (state.sort === "styles") out.sort((a, b) => (b.stylesCount || 1) - (a.stylesCount || 1));
         else if (state.sort === "trending") out.sort((a, b) => (b.trendingScore || 0) - (a.trendingScore || 0));
         else out.sort((a, b) => (b.popScore || 0) - (a.popScore || 0));
 
         return out;
+    }
+
+    function hasActiveBrowseFilters() {
+        return Boolean(
+            (state.search && state.search.trim()) ||
+            state.language !== "ALL" ||
+            state.foundry ||
+            state.packId ||
+            state.classes.size > 0 ||
+            state.features.size > 0 ||
+            state.arStyles.size > 0 ||
+            state.arTech.size > 0 ||
+            state.subStyles.size > 0 ||
+            state.tags.size > 0 ||
+            state.weight ||
+            state.width ||
+            state.xheight ||
+            state.contrast ||
+            state.italic ||
+            state.capsonly ||
+            state.stylescount ||
+            state.techVar ||
+            state.techColor ||
+            state.favoritesOnly ||
+            state.activeOnly ||
+            state.iconsOnly
+        );
+    }
+
+    function syncBrowseToolbarState() {
+        const filtered = hasActiveBrowseFilters();
+        const featOpt = document.querySelector('#af-sort option[value="featured"]');
+        if (featOpt) {
+            const nextLabel = filtered ? "Best match" : "Featured";
+            if (featOpt.textContent !== nextLabel) featOpt.textContent = nextLabel;
+        }
+        const imgChk = $("chk-show-images");
+        const imgLbl = $("lbl-show-images");
+        const disableImg = state.viewMode === "list" || filtered;
+        if (imgChk) imgChk.disabled = disableImg;
+        if (imgLbl) {
+            imgLbl.classList.toggle("is-disabled", disableImg);
+            imgLbl.title = disableImg
+                ? (state.viewMode === "list" ? "Images toggle is available in Grid view" : "Images are hidden while filters or search are active")
+                : "Show font poster images in Grid view";
+        }
     }
 
     function renderActiveChips() {
@@ -1511,6 +1761,7 @@
         const countEl = $("af-results-count");
         if (countEl) countEl.textContent = `${list.length.toLocaleString()} ${list.length === 1 ? "font family" : "font families"}`;
         renderActiveChips();
+        syncBrowseToolbarState();
 
         const totalPages = Math.max(1, Math.ceil(list.length / PAGE_SIZE));
         if (state.page > totalPages) state.page = totalPages;
@@ -2006,7 +2257,7 @@
             const host = $("af-pack-fonts-list");
             if (!host) return;
             const sampleTxt = $("pk-sample-input")?.value || "The quick brown fox jumps over the lazy dog";
-            const sz = Number($("pk-size-slider")?.value || 32);
+            const sz = Number($("pk-size-slider")?.value || 36);
             if ($("pk-size-val")) $("pk-size-val").textContent = String(sz);
             host.innerHTML = "";
             if (pkMode === "grid") {
@@ -2024,7 +2275,8 @@
                     const alias = ensureFontFace(getPrimaryPreviewUrl(f), f.canonicalId || f.id, f.isVariable);
                     const isAr = f.supports_arabic || f.script === "AR" || f.script === "AR/EN";
                     const txt = isAr && !hasArabic(sampleTxt) ? "على غرار الكلمات والجمل، تتميز أشكال الأحرف بأسلوب" : sampleTxt;
-                    row.innerHTML = `<div class="af-pack-spec-meta"><strong>${f.family}</strong><span>${f.foundry || ""}</span><span class="af-blue-link">View family</span></div><div class="af-pack-spec-sample" style="${alias ? `font-family:'${alias}', sans-serif;` : ""}font-size:${sz}px" dir="${isAr ? "rtl" : "ltr"}">${txt}</div>`;
+                    const dir = (isAr || hasRtlText(txt)) ? "rtl" : "ltr";
+                    row.innerHTML = `<div class="af-pack-spec-meta"><strong>${f.family}</strong><span>${f.foundry || ""}</span><span class="af-blue-link">View family</span></div><div class="af-pack-spec-sample" style="${alias ? `font-family:'${alias}', sans-serif;` : ""}font-size:${sz}px" dir="${dir}">${txt}</div>`;
                     frag.appendChild(row);
                 });
                 host.appendChild(frag);
@@ -2739,6 +2991,11 @@
         preview.style.fontVariationSettings = "";
         preview.dir = fam.supports_arabic ? "rtl" : "ltr";
         preview.textContent = fam.supports_arabic ? "أبجد هوز · حروفي" : "Handgloves";
+        preview.oninput = () => {
+            const val = String(preview.textContent || "");
+            if (!val.trim()) preview.dir = fam.supports_arabic ? "rtl" : "ltr";
+            else preview.dir = hasRtlText(val) ? "rtl" : "ltr";
+        };
 
         const isDownloadedFamily = Boolean(fam.downloaded || fam.localVaultId || !fam.isSnapshotCatalog);
         const axesBox = $("af-tester-axes");
@@ -2903,7 +3160,10 @@
             );
         }
         const totalDisplayedRows = Math.max(1, activeFaces.length + lockedFaces.length);
-        $("af-fam-styles-count").textContent = `· ${totalDisplayedRows} ${totalDisplayedRows === 1 ? "font" : "fonts"}`;
+        const finalStylesCount = (!isDownloadedFamily && fam.isVariable)
+            ? Math.max(stCount, totalDisplayedRows)
+            : totalDisplayedRows;
+        $("af-fam-styles-count").textContent = `· ${finalStylesCount} ${finalStylesCount === 1 ? "font" : "fonts"}`;
 
         const renderWeightRow = (fc, locked, idx = 0) => {
             const r = document.createElement("div");
@@ -3027,7 +3287,8 @@
                 c.className = "af-ot-card";
                 c.dataset.otTag = tag;
                 const fontCss = alias ? `font-family:'${alias}', sans-serif;` : "";
-                c.innerHTML = `<div class="af-ot-card-head"><span>${info.name}</span><span class="af-ot-tag">${tag}</span></div><div class="af-ot-preview" style="${fontCss}"><span class="af-ot-before" style="font-feature-settings:${beforeFfs}${beforeVar}">${beforeTxt}</span><span style="opacity:.4;font-size:15px">→</span><span class="af-ot-after" style="font-feature-settings:${afterFfs}${afterVar}">${afterTxt}</span></div>`;
+                const isArOt = Boolean(fam.supports_arabic && (hasArabic(beforeTxt) || hasArabic(afterTxt)));
+                c.innerHTML = `<div class="af-ot-card-head"><span>${info.name}</span><span class="af-ot-tag">${tag}</span></div><div class="af-ot-preview${isArOt ? " is-rtl" : ""}" style="${fontCss}"><span class="af-ot-before" dir="${isArOt ? "rtl" : "ltr"}" style="font-feature-settings:${beforeFfs}${beforeVar}">${beforeTxt}</span><span class="af-ot-arrow" aria-hidden="true">→</span><span class="af-ot-after" dir="${isArOt ? "rtl" : "ltr"}" style="font-feature-settings:${afterFfs}${afterVar}">${afterTxt}</span></div>`;
                 otGrid.appendChild(c);
             });
         };
@@ -3141,6 +3402,9 @@
             popScore: r.p || 0,
             trendingScore: r.tr || 0,
             previewWoff2Url: ref(r.pv),
+            previewLightUrl: ref(r.pvL),
+            previewBoldUrl: ref(r.pvB),
+            previewWeight: r.pvW || 400,
             _search: normalizeSearchText(`${r.f || ""} ${normFoundry} ${r.fn || ""} ${tags.join(" ")} ${r.ss || ""}`),
         };
     }
@@ -3248,18 +3512,26 @@
                 const count = arCounts.get(st.id) || 0;
                 const b = document.createElement("button");
                 b.type = "button";
-                b.className = "af-tag-pill has-count" + (count === 0 ? " is-empty" : "") + (state.arStyles.has(st.id) ? " active" : "");
+                b.className = "af-ar-tile af-tag-pill" + (count === 0 ? " is-empty" : "") + (state.arStyles.has(st.id) ? " active" : "");
                 b.dataset.val = st.id;
                 b.dataset.count = String(count);
-                b.title = `${st.en} · ${st.ar} (${count.toLocaleString()} Arabic ${count === 1 ? "font" : "fonts"})`;
+                b.title = `${st.en} · ${st.ar}`;
+                const glyphBox = document.createElement("span");
+                glyphBox.className = "af-ar-glyph-box";
+                const glyph = document.createElement("span");
+                glyph.className = `af-ar-glyph ar-g-${st.id}`;
+                glyph.setAttribute("dir", "rtl");
+                glyph.setAttribute("lang", "ar");
+                glyph.textContent = st.arShort || st.ar;
+                glyphBox.appendChild(glyph);
+                const meta = document.createElement("span");
+                meta.className = "af-ar-meta";
                 const lbl = document.createElement("span");
-                lbl.className = "af-pill-lbl";
-                lbl.textContent = `${st.en} · ${st.ar}`;
-                const cnt = document.createElement("span");
-                cnt.className = "af-pill-cnt";
-                cnt.textContent = count > 0 ? count.toLocaleString() : "0";
-                b.appendChild(lbl);
-                b.appendChild(cnt);
+                lbl.className = "af-ar-lbl";
+                lbl.textContent = st.en;
+                meta.appendChild(lbl);
+                b.appendChild(glyphBox);
+                b.appendChild(meta);
                 b.onclick = () => {
                     if (state.arStyles.has(st.id)) state.arStyles.delete(st.id);
                     else state.arStyles.add(st.id);
@@ -3278,18 +3550,14 @@
                 const count = arTechCounts.get(flag.id) || 0;
                 const b = document.createElement("button");
                 b.type = "button";
-                b.className = "af-tag-pill has-count" + (count === 0 ? " is-empty" : "") + (state.arTech.has(flag.id) ? " active" : "");
+                b.className = "af-tag-pill" + (count === 0 ? " is-empty" : "") + (state.arTech.has(flag.id) ? " active" : "");
                 b.dataset.val = flag.id;
                 b.dataset.count = String(count);
-                b.title = `${flag.title} (${count.toLocaleString()} Arabic ${count === 1 ? "font" : "fonts"})`;
+                b.title = flag.title;
                 const lbl = document.createElement("span");
                 lbl.className = "af-pill-lbl";
                 lbl.textContent = flag.label;
-                const cnt = document.createElement("span");
-                cnt.className = "af-pill-cnt";
-                cnt.textContent = count > 0 ? count.toLocaleString() : "0";
                 b.appendChild(lbl);
-                b.appendChild(cnt);
                 b.onclick = () => {
                     if (state.arTech.has(flag.id)) state.arTech.delete(flag.id);
                     else state.arTech.add(flag.id);
@@ -3309,18 +3577,14 @@
                 .forEach(([name, count]) => {
                     const b = document.createElement("button");
                     b.type = "button";
-                    b.className = "af-tag-pill has-count" + (count === 0 ? " is-empty" : "") + (state.tags.has(name) ? " active" : "");
+                    b.className = "af-tag-pill" + (count === 0 ? " is-empty" : "") + (state.tags.has(name) ? " active" : "");
                     b.dataset.val = name;
                     b.dataset.count = String(count);
-                    b.title = `${name} (${count.toLocaleString()} ${count === 1 ? "font" : "fonts"})`;
+                    b.title = name;
                     const lbl = document.createElement("span");
                     lbl.className = "af-pill-lbl";
                     lbl.textContent = name;
-                    const cnt = document.createElement("span");
-                    cnt.className = "af-pill-cnt";
-                    cnt.textContent = count > 0 ? count.toLocaleString() : "0";
                     b.appendChild(lbl);
-                    b.appendChild(cnt);
                     b.onclick = () => {
                         if (state.tags.has(name)) state.tags.delete(name);
                         else state.tags.add(name);
@@ -3338,18 +3602,14 @@
             sortedSubs.forEach(([name, count]) => {
                 const b = document.createElement("button");
                 b.type = "button";
-                b.className = "af-tag-pill has-count" + (state.subStyles.has(name) ? " active" : "");
+                b.className = "af-tag-pill" + (state.subStyles.has(name) ? " active" : "");
                 b.dataset.val = name;
                 b.dataset.count = String(count);
-                b.title = `${name} (${count.toLocaleString()} ${count === 1 ? "font" : "fonts"})`;
+                b.title = name;
                 const lbl = document.createElement("span");
                 lbl.className = "af-pill-lbl";
                 lbl.textContent = name;
-                const cnt = document.createElement("span");
-                cnt.className = "af-pill-cnt";
-                cnt.textContent = count.toLocaleString();
                 b.appendChild(lbl);
-                b.appendChild(cnt);
                 b.onclick = () => {
                     if (state.subStyles.has(name)) state.subStyles.delete(name);
                     else state.subStyles.add(name);
@@ -3517,11 +3777,15 @@
         // Sidebar collapse & Expand/Collapse all
         $("btn-collapse-sidebar")?.addEventListener("click", () => {
             $("af-sidebar")?.classList.add("hidden");
+            $("btn-collapse-sidebar")?.setAttribute("aria-expanded", "false");
             $("btn-open-sidebar")?.classList.remove("hidden");
+            $("btn-open-sidebar")?.setAttribute("aria-expanded", "false");
         });
         $("btn-open-sidebar")?.addEventListener("click", () => {
             $("af-sidebar")?.classList.remove("hidden");
+            $("btn-collapse-sidebar")?.setAttribute("aria-expanded", "true");
             $("btn-open-sidebar")?.classList.add("hidden");
+            $("btn-open-sidebar")?.setAttribute("aria-expanded", "true");
         });
         $("btn-expand-all")?.addEventListener("click", () => document.querySelectorAll("#af-sidebar .af-acc").forEach((d) => { d.open = true; }));
         $("btn-collapse-all")?.addEventListener("click", () => document.querySelectorAll("#af-sidebar .af-acc").forEach((d) => { d.open = false; }));
@@ -3598,10 +3862,176 @@
             renderBrowsePage();
         });
         $("af-sort")?.addEventListener("change", (e) => { state.sort = e.target.value; state.page = 1; renderBrowsePage(); });
-        $("af-sample-input")?.addEventListener("input", (e) => {
-            state.sampleText = e.target.value || "The quick brown fox jumps over the lazy dog";
-            document.querySelectorAll(".af-fc-specimen, .af-fc-hover-live").forEach((el) => { el.textContent = state.sampleText; });
+
+        // Multi-preset Adobe Sample Text combobox (#af-sample-input preserved for QA tests)
+        const sampleCombo = $("af-sample-combo");
+        const sampleInput = $("af-sample-input");
+        const sampleBadge = $("af-sample-preset-badge");
+        const sampleToggle = $("af-sample-toggle");
+        const sampleMenu = $("af-sample-menu");
+
+        const updateSamplePresetBadge = () => {
+            if (!sampleBadge) return;
+            if (!state.sampleText.trim()) {
+                sampleBadge.textContent = "Default";
+                sampleBadge.title = "Native default specimen per font";
+            } else if (state.samplePreset === "custom") {
+                sampleBadge.textContent = "Custom";
+                sampleBadge.title = "Custom sample text";
+            } else {
+                const p = SAMPLE_PRESET_BY_ID.get(state.samplePreset);
+                sampleBadge.textContent = p ? p.label : "Custom";
+                sampleBadge.title = p ? p.label : "Custom sample text";
+            }
+        };
+
+        const applySampleTextToVisibleSpecimens = () => {
+            document.querySelectorAll(".af-fc-specimen, .af-fc-hover-live").forEach((el) => {
+                const fid = el.dataset.fid || el.closest("[data-fid]")?.dataset?.fid;
+                const fam = fid ? findFamily(fid) : null;
+                const specimen = getSpecimenTextAndDir(fam, state.sampleText);
+                el.dir = specimen.dir;
+                el.textContent = specimen.text;
+            });
+        };
+
+        const closeSampleMenu = () => {
+            if (!sampleMenu) return;
+            sampleMenu.classList.add("hidden");
+            sampleInput?.setAttribute("aria-expanded", "false");
+            sampleToggle?.setAttribute("aria-expanded", "false");
+        };
+
+        const renderSampleMenu = () => {
+            if (!sampleMenu) return;
+            sampleMenu.innerHTML = "";
+            const appendOption = (preset) => {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.role = "option";
+                const isSelected = preset.id === state.samplePreset && !preset.isCustomTrigger;
+                btn.className = "af-sample-opt" + (isSelected ? " selected" : "");
+                btn.dataset.presetId = preset.id;
+                btn.setAttribute("aria-selected", isSelected ? "true" : "false");
+
+                const check = document.createElement("span");
+                check.className = "af-sample-opt-check";
+                check.textContent = isSelected ? "✓" : "";
+
+                const body = document.createElement("span");
+                body.className = "af-sample-opt-body";
+                const lbl = document.createElement("span");
+                lbl.className = "af-sample-opt-lbl";
+                lbl.textContent = preset.label;
+                body.appendChild(lbl);
+
+                if (!preset.isCustomTrigger && preset.text) {
+                    const prev = document.createElement("span");
+                    prev.className = "af-sample-opt-preview";
+                    if (preset.rtl || hasRtlText(preset.text)) prev.dir = "rtl";
+                    prev.textContent = preset.text;
+                    body.appendChild(prev);
+                }
+
+                btn.appendChild(check);
+                btn.appendChild(body);
+                btn.addEventListener("click", (ev) => {
+                    ev.stopPropagation();
+                    if (preset.isCustomTrigger) {
+                        state.samplePreset = "custom";
+                        updateSamplePresetBadge();
+                        closeSampleMenu();
+                        sampleInput?.focus();
+                        sampleInput?.select();
+                        return;
+                    }
+                    state.samplePreset = preset.id;
+                    state.sampleText = preset.text;
+                    if (sampleInput) sampleInput.value = preset.text;
+                    updateSamplePresetBadge();
+                    closeSampleMenu();
+                    applySampleTextToVisibleSpecimens();
+                });
+                sampleMenu.appendChild(btn);
+            };
+
+            const appendGroup = (title, items) => {
+                const hdr = document.createElement("div");
+                hdr.className = "af-sample-group-lbl";
+                hdr.textContent = title;
+                sampleMenu.appendChild(hdr);
+                items.forEach(appendOption);
+            };
+
+            const customItems = SAMPLE_PRESETS.filter((p) => p.group === "custom");
+            const latinItems = SAMPLE_PRESETS.filter((p) => p.group === "latin");
+            const arabicItems = SAMPLE_PRESETS.filter((p) => p.group === "arabic");
+            const worldItems = SAMPLE_PRESETS.filter((p) => p.group === "world");
+
+            customItems.forEach(appendOption);
+            const sep0 = document.createElement("div");
+            sep0.className = "af-sample-sep";
+            sampleMenu.appendChild(sep0);
+
+            appendGroup("Latin & Typography", latinItems);
+            const sep1 = document.createElement("div");
+            sep1.className = "af-sample-sep";
+            sampleMenu.appendChild(sep1);
+
+            appendGroup("Arabic (RTL)", arabicItems);
+            const sep2 = document.createElement("div");
+            sep2.className = "af-sample-sep";
+            sampleMenu.appendChild(sep2);
+
+            const worldToggle = document.createElement("button");
+            worldToggle.type = "button";
+            worldToggle.className = "af-sample-world-toggle";
+            worldToggle.innerHTML = `<span>World scripts (${worldItems.length})</span><span>${state.sampleWorldExpanded ? "⌃" : "⌄"}</span>`;
+            worldToggle.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                state.sampleWorldExpanded = !state.sampleWorldExpanded;
+                renderSampleMenu();
+            });
+            sampleMenu.appendChild(worldToggle);
+            if (state.sampleWorldExpanded) {
+                worldItems.forEach(appendOption);
+            }
+        };
+
+        const openSampleMenu = () => {
+            if (!sampleMenu) return;
+            renderSampleMenu();
+            sampleMenu.classList.remove("hidden");
+            sampleInput?.setAttribute("aria-expanded", "true");
+            sampleToggle?.setAttribute("aria-expanded", "true");
+        };
+
+        sampleToggle?.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            if (!sampleMenu) return;
+            if (sampleMenu.classList.contains("hidden")) openSampleMenu();
+            else closeSampleMenu();
         });
+        sampleMenu?.addEventListener("click", (ev) => ev.stopPropagation());
+        sampleInput?.addEventListener("keydown", (ev) => {
+            if (ev.key === "Escape") closeSampleMenu();
+        });
+        document.addEventListener("click", (ev) => {
+            if (sampleCombo && !sampleCombo.contains(ev.target)) closeSampleMenu();
+        });
+        sampleInput?.addEventListener("input", (e) => {
+            const val = e.target.value;
+            state.sampleText = val;
+            if (!val.trim()) {
+                state.samplePreset = "";
+            } else {
+                const match = SAMPLE_PRESETS.find((p) => !p.isCustomTrigger && p.text === val);
+                state.samplePreset = match ? match.id : "custom";
+            }
+            updateSamplePresetBadge();
+            applySampleTextToVisibleSpecimens();
+        });
+        updateSamplePresetBadge();
         $("af-size-slider")?.addEventListener("input", (e) => {
             state.fontSize = Number(e.target.value);
             $("af-size-val").textContent = String(state.fontSize);

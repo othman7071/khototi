@@ -32,6 +32,7 @@ __pycache__/
 *.otf
 *.woff
 *.woff2
+!font-vault/src/renderer/assets/ar-styles/*.woff2
 ArabicFontVault_All_Fonts.zip
 ArabicFontVault_Standalone_Installer.zip
 ArabicFontVault_Standalone_Installer/Software_Installer/*.exe

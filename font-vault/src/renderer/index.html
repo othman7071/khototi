@@ -48,7 +48,7 @@
                     <input id="af-top-search" type="text" placeholder="Search" spellcheck="false" aria-label="Search fonts" />
                     <button id="af-top-search-clear" class="af-search-clear hidden" type="button" aria-label="Clear search">×</button>
                     <span class="af-search-sep"></span>
-                    <button id="af-top-cam-btn" class="af-cam-btn" type="button" title="Identify font from image">
+                    <button id="af-top-cam-btn" class="af-cam-btn" type="button" title="Upload a photo to scan for similar fonts." aria-label="Identify font from image">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
                     </button>
                 </form>
@@ -125,7 +125,7 @@
                     <aside id="af-sidebar" class="af-sidebar">
                         <div class="af-sidebar-head">
                             <span class="af-sidebar-title">Filters</span>
-                            <button id="btn-collapse-sidebar" class="af-sidebar-close-btn" type="button" title="Close filters sidebar" aria-label="Close filters sidebar">
+                            <button id="btn-collapse-sidebar" class="af-sidebar-close-btn" type="button" title="Close filters sidebar" aria-label="Close filters sidebar" aria-expanded="true">
                                 <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 3.5L5 8l4.5 4.5"/><path d="M13 3.5L8.5 8l4.5 4.5"/></svg>
                             </button>
                         </div>
@@ -321,7 +321,7 @@
                                     <span>Arabic styles</span>
                                 </summary>
                                 <div class="af-acc-body">
-                                    <div id="flt-ar-styles" class="af-tag-cloud"></div>
+                                    <div id="flt-ar-styles" class="af-ar-tile-grid"></div>
                                 </div>
                             </details>
 
@@ -394,14 +394,14 @@
                         <div class="af-controls-row1">
                             <div class="af-ctrl-group">
                                 <span class="af-ctrl-lbl">View</span>
-                                <button id="btn-mode-list" class="af-sq-btn" type="button" title="List view">
+                                <button id="btn-mode-list" class="af-sq-btn" type="button" title="List view" aria-label="List view">
                                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 4h11M2.5 8h11M2.5 12h11"/></svg>
                                 </button>
-                                <button id="btn-mode-grid" class="af-sq-btn active" type="button" title="Grid view">
+                                <button id="btn-mode-grid" class="af-sq-btn active" type="button" title="Grid view" aria-label="Grid view">
                                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="2" y="2" width="4.8" height="4.8" rx="1"/><rect x="9.2" y="2" width="4.8" height="4.8" rx="1"/><rect x="2" y="9.2" width="4.8" height="4.8" rx="1"/><rect x="9.2" y="9.2" width="4.8" height="4.8" rx="1"/></svg>
                                 </button>
                                 <span class="af-v-sep"></span>
-                                <label class="af-switch">
+                                <label id="lbl-show-images" class="af-switch">
                                     <input id="chk-show-images" type="checkbox" checked />
                                     <span class="af-switch-ui"></span>
                                     <span>Show images</span>
@@ -409,22 +409,30 @@
                             </div>
                             <div class="af-ctrl-group">
                                 <span class="af-ctrl-lbl">Sort</span>
-                                <select id="af-sort" class="af-sort-dd">
+                                <select id="af-sort" class="af-sort-dd" aria-label="Sort font families">
                                     <option value="featured">Featured</option>
-                                    <option value="trending">Trending</option>
-                                    <option value="styles">Most fonts</option>
                                     <option value="name">Name</option>
+                                    <option value="newest">Newest</option>
                                 </select>
                             </div>
                         </div>
 
                         <div class="af-controls-row2">
                             <span class="af-ctrl-lbl">Sample text</span>
-                            <input id="af-sample-input" class="af-sample-input" type="text" value="The quick brown fox jumps over the lazy dog" placeholder="Type custom sample text…" spellcheck="false" />
+                            <div id="af-sample-combo" class="af-sample-combo">
+                                <div class="af-sample-combo-box">
+                                    <input id="af-sample-input" class="af-sample-input" type="text" value="The quick brown fox jumps over the lazy dog" placeholder="Default text" spellcheck="false" autocomplete="off" aria-label="Sample text" aria-controls="af-sample-menu" aria-expanded="false" />
+                                    <span id="af-sample-preset-badge" class="af-sample-preset-badge" title="Active sample preset">English</span>
+                                    <button id="af-sample-toggle" class="af-sample-chev" type="button" aria-label="Choose sample text preset" aria-expanded="false" title="Sample text presets">
+                                        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6l4 4 4-4"/></svg>
+                                    </button>
+                                </div>
+                                <div id="af-sample-menu" class="af-sample-menu hidden" role="listbox" aria-label="Sample text presets"></div>
+                            </div>
                             <div class="af-size-ctrl">
                                 <span class="af-ctrl-lbl">Font size</span>
-                                <input id="af-size-slider" type="range" min="14" max="96" value="32" />
-                                <span id="af-size-val" class="af-size-num">32</span>
+                                <input id="af-size-slider" type="range" min="14" max="120" step="1" value="36" aria-label="Font size" />
+                                <span id="af-size-val" class="af-size-num">36</span>
                             </div>
                         </div>
 
@@ -477,9 +485,9 @@
                     <div id="af-drop-zone" class="af-drop-zone">
                         <input id="af-ident-file" type="file" accept="image/*" class="hidden" />
                         <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-                        <p class="af-dz-title">Drop an image here or click to upload</p>
-                        <p class="af-dz-sub">PNG, JPG, WebP — processed 100% locally on your PC</p>
-                        <button id="af-ident-pick-btn" class="af-pill-solid" type="button">Upload image</button>
+                        <p class="af-dz-title">Turn your images into typographic inspiration</p>
+                        <p class="af-dz-sub">Drop an image here or browse files (PNG, JPG, GIF, WebP) — processed 100% locally on your PC</p>
+                        <button id="af-ident-pick-btn" class="af-pill-solid" type="button">Browse files</button>
                     </div>
                     <div id="af-ident-preview-wrap" class="af-ident-preview-wrap hidden">
                         <img id="af-ident-img" alt="Preview" />
@@ -543,8 +551,8 @@
                         <input id="pk-sample-input" type="text" class="af-sample-input" value="The quick brown fox jumps over the lazy dog" placeholder="Sample text…" />
                         <label class="af-size-inline">
                             <span>Text Size</span>
-                            <input id="pk-size-slider" type="range" min="16" max="72" value="32" />
-                            <span id="pk-size-val">32</span>
+                            <input id="pk-size-slider" type="range" min="14" max="120" step="1" value="36" />
+                            <span id="pk-size-val">36</span>
                         </label>
                         <span id="pk-count-lbl" class="af-results-count"></span>
                     </div>
@@ -586,8 +594,8 @@
                         <input id="fn-sample-input" type="text" class="af-sample-input" value="The quick brown fox jumps over the lazy dog" placeholder="Sample text…" />
                         <label class="af-size-inline">
                             <span>Text Size</span>
-                            <input id="fn-size-slider" type="range" min="16" max="72" value="30" />
-                            <span id="fn-size-val">30</span>
+                            <input id="fn-size-slider" type="range" min="14" max="120" step="1" value="36" />
+                            <span id="fn-size-val">36</span>
                         </label>
                         <select id="fn-sort-dd" class="af-sort-dd">
                             <option value="featured">Featured</option>
@@ -630,7 +638,7 @@
                         </div>
                     </div>
 
-                    <nav id="af-fam-tabs" class="af-fam-tabs" role="tablist">
+                    <nav id="af-fam-tabs" class="af-fam-tabs" role="tablist" aria-label="Font family sections">
                         <button class="af-fam-tab active" data-sec="sec-fonts" type="button">Fonts</button>
                         <button class="af-fam-tab" data-sec="sec-posters" type="button">Posters</button>
                         <button class="af-fam-tab" data-sec="sec-recs" type="button">Recommendations</button>

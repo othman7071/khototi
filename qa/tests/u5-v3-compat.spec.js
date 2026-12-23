@@ -139,7 +139,7 @@ test.describe("U5 — v3 Catalog Backend Compatibility Suite", () => {
             await expect(page.locator("#page-family")).toBeVisible();
             await page.waitForTimeout(450);
             const stylesTxt = (await page.locator("#af-fam-styles-count").textContent()) || "";
-            expect(stylesTxt).toMatch(/\b18\s+fonts\b/i);
+            expect(stylesTxt).toMatch(/\b20\s+fonts\b/i);
             expect(await page.locator("#af-weights-list .af-weight-row").count()).toBeGreaterThan(1);
         } finally {
             await session.close();
