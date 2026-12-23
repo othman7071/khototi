@@ -45,6 +45,7 @@
         features: new Set(),
         arStyles: new Set(),
         arTech: new Set(),
+        subStyles: new Set(),
         tags: new Set(),
         foundry: "",
         packId: "",
@@ -137,6 +138,33 @@
     ];
     const ARABIC_TECH_BY_ID = new Map(ARABIC_TECH_FLAGS.map((f) => [f.id, f]));
 
+    const CANONICAL_TAGS = [
+        "Body & Editorial",
+        "Logo & Branding",
+        "Headline & Poster",
+        "UI & Minimal",
+        "Luxury & Elegant",
+        "Formal & Traditional",
+        "Playful & Kids",
+        "Rounded & Soft",
+        "Retro & Vintage",
+        "Tech & Futuristic",
+        "Handcrafted & Organic",
+        "Condensed & Compact",
+        "Art Deco",
+        "Brush & Marker",
+        "Signature & Wedding",
+        "Comic & Bubble",
+        "Graffiti & Street",
+        "Grunge & Distressed",
+        "Horror & Dark",
+        "Inline & Shaded",
+        "Sports & College",
+        "Western & Slab",
+        "Decorative & Fantasy",
+        "Typewriter & Code",
+    ];
+
     const CATEGORY_ALIAS_MAP = {
         "sans": "Sans Serif",
         "sans-serif": "Sans Serif",
@@ -200,6 +228,140 @@
         "عناوين": "display-arabic",
         "عناوين وزخرفي": "display-arabic",
     };
+
+    // Phase U5 — 60+ Monotype Keyword Search Synonyms (maps query terms to canonical facets)
+    const SEARCH_SYNONYM_MAP = {
+        // Sans Serif / Neo-Grotesque / Minimal / Tech
+        "grotesk": { categories: ["Sans Serif"], subStyles: ["Neo-Grotesque"] },
+        "grotesque": { categories: ["Sans Serif"], subStyles: ["Neo-Grotesque"] },
+        "neo-grotesk": { categories: ["Sans Serif"], subStyles: ["Neo-Grotesque"] },
+        "swiss": { categories: ["Sans Serif"], tags: ["UI & Minimal"] },
+        "helvetica": { categories: ["Sans Serif"], subStyles: ["Neo-Grotesque"] },
+        "clean": { tags: ["UI & Minimal"], categories: ["Sans Serif"] },
+        "minimal": { tags: ["UI & Minimal"] },
+        "minimalist": { tags: ["UI & Minimal"] },
+        "ui": { tags: ["UI & Minimal"], categories: ["Sans Serif"] },
+        "interface": { tags: ["UI & Minimal"], categories: ["Sans Serif"] },
+        "futuristic": { tags: ["Tech & Futuristic"] },
+        "sci-fi": { tags: ["Tech & Futuristic"] },
+        "scifi": { tags: ["Tech & Futuristic"] },
+        "cyberpunk": { tags: ["Tech & Futuristic"] },
+        "tech": { tags: ["Tech & Futuristic"] },
+        "digital": { tags: ["Tech & Futuristic"], subStyles: ["Pixel"] },
+        // Serif / Editorial / Luxury
+        "garalde": { categories: ["Serif"], tags: ["Body & Editorial"] },
+        "old-style": { categories: ["Serif"], tags: ["Formal & Traditional"] },
+        "oldstyle": { categories: ["Serif"], tags: ["Formal & Traditional"] },
+        "didone": { categories: ["Serif"], subStyles: ["Didone"], tags: ["Luxury & Elegant"] },
+        "bodoni": { categories: ["Serif"], subStyles: ["Didone"] },
+        "transitional": { categories: ["Serif"], tags: ["Body & Editorial"] },
+        "editorial": { tags: ["Body & Editorial"], categories: ["Serif"] },
+        "magazine": { tags: ["Body & Editorial", "Luxury & Elegant"] },
+        "book": { tags: ["Body & Editorial"], categories: ["Serif"] },
+        "newspaper": { tags: ["Body & Editorial", "Formal & Traditional"] },
+        "classic": { tags: ["Formal & Traditional"] },
+        "traditional": { tags: ["Formal & Traditional"] },
+        "classy": { tags: ["Luxury & Elegant"] },
+        "sophisticated": { tags: ["Luxury & Elegant"] },
+        "fashion": { tags: ["Luxury & Elegant"] },
+        "elegant": { tags: ["Luxury & Elegant"] },
+        "luxury": { tags: ["Luxury & Elegant"] },
+        // Slab Serif / Western / Poster
+        "egyptian": { categories: ["Slab Serif"] },
+        "clarendon": { categories: ["Slab Serif"] },
+        "rockwell": { categories: ["Slab Serif"], tags: ["Western & Slab"] },
+        "slab": { categories: ["Slab Serif"], tags: ["Western & Slab"] },
+        "block": { categories: ["Slab Serif"], tags: ["Headline & Poster"] },
+        "western": { tags: ["Western & Slab"] },
+        "cowboy": { tags: ["Western & Slab"] },
+        "poster": { tags: ["Headline & Poster"] },
+        "headline": { tags: ["Headline & Poster"] },
+        // Script / Calligraphy / Wedding / Handwritten
+        "calligraphy": { categories: ["Script"], subStyles: ["Calligraphic"] },
+        "cursive": { categories: ["Script"] },
+        "wedding": { tags: ["Signature & Wedding"] },
+        "bridal": { tags: ["Signature & Wedding"] },
+        "invitation": { tags: ["Signature & Wedding"] },
+        "signature": { tags: ["Signature & Wedding"] },
+        "brush": { tags: ["Brush & Marker"], categories: ["Handwritten"] },
+        "marker": { tags: ["Brush & Marker"], categories: ["Handwritten"] },
+        "handwriting": { categories: ["Handwritten"], tags: ["Handcrafted & Organic"] },
+        "organic": { tags: ["Handcrafted & Organic"] },
+        "craft": { tags: ["Handcrafted & Organic"] },
+        // Monospace / Typewriter / Coding
+        "typewriter": { tags: ["Typewriter & Code"], categories: ["Monospace"] },
+        "coding": { tags: ["Typewriter & Code"], categories: ["Monospace"] },
+        "code": { tags: ["Typewriter & Code"], categories: ["Monospace"] },
+        "fixed-width": { categories: ["Monospace"] },
+        "terminal": { categories: ["Monospace"], tags: ["Typewriter & Code"] },
+        "console": { categories: ["Monospace"], tags: ["Typewriter & Code"] },
+        // Blackletter / Gothic / Medieval
+        "fraktur": { categories: ["Blackletter"] },
+        "old english": { categories: ["Blackletter"] },
+        "gothic": { categories: ["Blackletter"], tags: ["Horror & Dark"] },
+        "medieval": { categories: ["Blackletter"], tags: ["Decorative & Fantasy"] },
+        // Display / Playful / Comic / Horror / Retro / Grunge / Inline / Deco / Sports
+        "cartoon": { tags: ["Comic & Bubble"] },
+        "bubble": { tags: ["Comic & Bubble"] },
+        "comic": { tags: ["Comic & Bubble"] },
+        "kids": { tags: ["Playful & Kids"] },
+        "children": { tags: ["Playful & Kids"] },
+        "playful": { tags: ["Playful & Kids"] },
+        "scary": { tags: ["Horror & Dark"] },
+        "spooky": { tags: ["Horror & Dark"] },
+        "horror": { tags: ["Horror & Dark"] },
+        "halloween": { tags: ["Horror & Dark"] },
+        "grunge": { tags: ["Grunge & Distressed"] },
+        "distressed": { tags: ["Grunge & Distressed"] },
+        "vintage": { tags: ["Retro & Vintage"] },
+        "retro": { tags: ["Retro & Vintage"] },
+        "graffiti": { tags: ["Graffiti & Street"] },
+        "street": { tags: ["Graffiti & Street"] },
+        "neon": { tags: ["Inline & Shaded"] },
+        "glow": { tags: ["Inline & Shaded"] },
+        "outline": { tags: ["Inline & Shaded"] },
+        "inline": { tags: ["Inline & Shaded"] },
+        "shaded": { tags: ["Inline & Shaded"] },
+        "art deco": { tags: ["Art Deco"] },
+        "gatsby": { tags: ["Art Deco"] },
+        "sports": { tags: ["Sports & College"] },
+        "college": { tags: ["Sports & College"] },
+        "varsity": { tags: ["Sports & College"] },
+        "rounded": { tags: ["Rounded & Soft"], subStyles: ["Rounded"] },
+        "soft": { tags: ["Rounded & Soft"] },
+        "stencil": { subStyles: ["Stencil"] },
+        "pixel": { subStyles: ["Pixel"] },
+        "arcade": { subStyles: ["Pixel"], tags: ["Tech & Futuristic"] },
+        // Symbol & Icon
+        "dingbat": { categories: ["Symbol & Icon"] },
+        "pictogram": { categories: ["Symbol & Icon"] },
+        "icon": { categories: ["Symbol & Icon"] },
+        "ornament": { categories: ["Symbol & Icon"] },
+        "symbol": { categories: ["Symbol & Icon"] },
+        // Arabic Styles & Script Synonyms
+        "kufic": { arabicStyles: ["kufi"] },
+        "ruqaa": { arabicStyles: ["ruqah"] },
+        "ruq'ah": { arabicStyles: ["ruqah"] },
+        "naskh": { arabicStyles: ["naskh"] },
+        "thuluth": { arabicStyles: ["thuluth"] },
+        "diwani": { arabicStyles: ["diwani"] },
+        "nastaliq": { arabicStyles: ["nastaliq"] },
+        "maghribi": { arabicStyles: ["maghribi"] },
+        "persian": { arTech: ["persian"] },
+        "farsi": { arTech: ["persian"] },
+        "urdu": { arTech: ["urdu"] },
+        "kurdish": { arTech: ["kurdish"] },
+    };
+
+    function matchesSearchSynonym(f, syn) {
+        if (!syn) return false;
+        if (syn.categories && syn.categories.some((c) => f.catSet?.has(c))) return true;
+        if (syn.tags && syn.tags.some((t) => f.tagSet?.has(t))) return true;
+        if (syn.subStyles && f.subStyle && syn.subStyles.includes(f.subStyle)) return true;
+        if (syn.arabicStyles && f.supports_arabic && syn.arabicStyles.some((a) => f.arSet?.has(a))) return true;
+        if (syn.arTech && f.supports_arabic && syn.arTech.some((a) => f.arTechSet?.has(a))) return true;
+        return false;
+    }
 
     function normalizeCategories(rawList) {
         if (!Array.isArray(rawList) || rawList.length === 0) return [];
@@ -1129,6 +1291,10 @@
     // ==================== ROUTE 2: BROWSE ALL ====================
     function getFilteredFamilies() {
         const q = normalizeSearchText(state.search);
+        const qSyn = q ? SEARCH_SYNONYM_MAP[q] : null;
+        const queryRequestsIcons = Boolean(
+            qSyn && Array.isArray(qSyn.categories) && qSyn.categories.includes("Symbol & Icon")
+        );
         const packsList = state.discover?.popularity?.packs || state.discover?.packs || [];
         const pack = state.packId ? packsList.find((p) => p.id === state.packId) : null;
         const packSet = pack ? new Set(pack.fontIds || []) : null;
@@ -1138,7 +1304,7 @@
             const isIcon = isIconFont(f);
             if (state.iconsOnly) {
                 if (!isIcon) return false;
-            } else if (isIcon) {
+            } else if (isIcon && !queryRequestsIcons) {
                 return false;
             }
             if (state.favoritesOnly && !isFavorited(f)) return false;
@@ -1213,14 +1379,17 @@
                     if (!f.arTechSet?.has(tf)) return false;
                 }
             }
+            if (state.subStyles.size > 0) {
+                if (!f.subStyle || !state.subStyles.has(f.subStyle)) return false;
+            }
             if (state.tags.size > 0) {
                 for (const tg of state.tags) {
                     if (!f.tagSet?.has(tg)) return false;
                 }
             }
             if (q) {
-                const hay = f._search || normalizeSearchText(`${f.family} ${f.foundry || ""} ${(f.tags || []).join(" ")}`);
-                if (!hay.includes(q)) return false;
+                const hay = f._search || normalizeSearchText(`${f.family} ${f.foundry || ""} ${(f.tags || []).join(" ")} ${f.subStyle || ""}`);
+                if (!hay.includes(q) && !matchesSearchSynonym(f, qSyn)) return false;
             }
             return true;
         });
@@ -1268,6 +1437,7 @@
             const meta = ARABIC_TECH_BY_ID.get(tf);
             chips.push({ label: meta ? meta.label : tf, fn: () => { state.arTech.delete(tf); syncFilterButtons(); } });
         }
+        for (const ss of state.subStyles) chips.push({ label: `Sub-style: ${ss}`, fn: () => { state.subStyles.delete(ss); syncFilterButtons(); } });
         for (const c of state.classes) chips.push({ label: c, fn: () => { state.classes.delete(c); syncFilterButtons(); } });
         for (const f of state.features) chips.push({ label: f, fn: () => { state.features.delete(f); syncFilterButtons(); } });
         for (const t of state.tags) chips.push({ label: t, fn: () => { state.tags.delete(t); syncFilterButtons(); } });
@@ -1294,6 +1464,7 @@
         document.querySelectorAll("#flt-tags .af-tag-pill").forEach((b) => b.classList.toggle("active", state.tags.has(b.dataset.val)));
         document.querySelectorAll("#flt-ar-styles .af-tag-pill").forEach((b) => b.classList.toggle("active", state.arStyles.has(b.dataset.val)));
         document.querySelectorAll("#flt-ar-tech .af-tag-pill").forEach((b) => b.classList.toggle("active", state.arTech.has(b.dataset.val)));
+        document.querySelectorAll("#flt-substyles .af-tag-pill").forEach((b) => b.classList.toggle("active", state.subStyles.has(b.dataset.val)));
         document.querySelectorAll("[data-prop] button").forEach((b) => {
             const prop = b.parentElement?.dataset?.prop;
             if (prop) b.classList.toggle("active", state[prop] === b.dataset.val);
@@ -1311,6 +1482,7 @@
         state.features.clear();
         state.arStyles.clear();
         state.arTech.clear();
+        state.subStyles.clear();
         state.tags.clear();
         state.weight = "";
         state.width = "";
@@ -2428,9 +2600,30 @@
         state.currentFamily = fam;
         if (fam.isSnapshotCatalog && !fam._detailsLoaded && window.fontVault?.v8GetFontDetails) {
             const cid = fam.canonicalId || String(fam.id).replace(/^v8_/, "");
+            const prevContrast = fam.contrast;
+            const prevArStyles = fam.arStyles;
+            const prevArTech = fam.arTech;
+            const prevSets = {
+                catSet: fam.catSet,
+                arSet: fam.arSet,
+                arTechSet: fam.arTechSet,
+                tagSet: fam.tagSet,
+                featSet: fam.featSet,
+            };
             window.fontVault.v8GetFontDetails(cid).then((dRes) => {
                 if (!dRes?.ok || !dRes.family) return;
                 Object.assign(fam, dRes.family, { _detailsLoaded: true });
+                fam.contrastLabel = typeof dRes.family.contrast === "string" ? dRes.family.contrast : "";
+                fam.contrast = typeof dRes.family.contrastNum === "number"
+                    ? dRes.family.contrastNum
+                    : (typeof prevContrast === "number" ? prevContrast : 0);
+                fam.arStyles = prevArStyles || normalizeArabicStyles(dRes.family.arabicStyles, fam.supports_arabic);
+                fam.arTech = prevArTech || dRes.family.arabicTechFlags || [];
+                fam.catSet = prevSets.catSet || new Set(normalizeCategories(dRes.family.categories || []));
+                fam.arSet = prevSets.arSet || new Set(fam.arStyles);
+                fam.arTechSet = prevSets.arTechSet || new Set(fam.arTech);
+                fam.tagSet = prevSets.tagSet || new Set(dRes.family.tags || []);
+                fam.featSet = prevSets.featSet || new Set((dRes.family.features || []).map((x) => String(x).toLowerCase()));
                 if (state.currentFamily?.id === fam.id) openFamilyPage(fam);
             }).catch(() => {});
         }
@@ -2948,7 +3141,7 @@
             popScore: r.p || 0,
             trendingScore: r.tr || 0,
             previewWoff2Url: ref(r.pv),
-            _search: normalizeSearchText(`${r.f || ""} ${normFoundry} ${r.fn || ""} ${tags.join(" ")}`),
+            _search: normalizeSearchText(`${r.f || ""} ${normFoundry} ${r.fn || ""} ${tags.join(" ")} ${r.ss || ""}`),
         };
     }
 
@@ -2956,6 +3149,7 @@
         const foundryMeta = new Map();
         const arCounts = new Map();
         const arTechCounts = new Map();
+        const subStyleCounts = new Map();
         const tagCounts = new Map();
         for (const f of state.families) {
             const rawFn = f.isSnapshotCatalog ? (f.foundry || "") : normalizeFoundryDisplay(f.foundry || "");
@@ -2973,6 +3167,7 @@
                 (f.arStyles || []).forEach((s) => arCounts.set(s, (arCounts.get(s) || 0) + 1));
                 (f.arTech || []).forEach((tf) => arTechCounts.set(tf, (arTechCounts.get(tf) || 0) + 1));
             }
+            if (f.subStyle) subStyleCounts.set(f.subStyle, (subStyleCounts.get(f.subStyle) || 0) + 1);
             (f.tags || []).forEach((t) => tagCounts.set(t, (tagCounts.get(t) || 0) + 1));
         }
 
@@ -3109,20 +3304,60 @@
         const tagHost = $("flt-tags");
         if (tagHost) {
             tagHost.innerHTML = "";
-            [...tagCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 22).forEach(([name]) => {
+            CANONICAL_TAGS.map((name) => [name, tagCounts.get(name) || 0])
+                .sort((a, b) => b[1] - a[1])
+                .forEach(([name, count]) => {
+                    const b = document.createElement("button");
+                    b.type = "button";
+                    b.className = "af-tag-pill has-count" + (count === 0 ? " is-empty" : "") + (state.tags.has(name) ? " active" : "");
+                    b.dataset.val = name;
+                    b.dataset.count = String(count);
+                    b.title = `${name} (${count.toLocaleString()} ${count === 1 ? "font" : "fonts"})`;
+                    const lbl = document.createElement("span");
+                    lbl.className = "af-pill-lbl";
+                    lbl.textContent = name;
+                    const cnt = document.createElement("span");
+                    cnt.className = "af-pill-cnt";
+                    cnt.textContent = count > 0 ? count.toLocaleString() : "0";
+                    b.appendChild(lbl);
+                    b.appendChild(cnt);
+                    b.onclick = () => {
+                        if (state.tags.has(name)) state.tags.delete(name);
+                        else state.tags.add(name);
+                        b.classList.toggle("active", state.tags.has(name));
+                        state.page = 1;
+                        renderBrowsePage();
+                    };
+                    tagHost.appendChild(b);
+                });
+        }
+        const subStyleHost = $("flt-substyles");
+        if (subStyleHost) {
+            subStyleHost.innerHTML = "";
+            const sortedSubs = [...subStyleCounts.entries()].sort((a, b) => b[1] - a[1]);
+            sortedSubs.forEach(([name, count]) => {
                 const b = document.createElement("button");
                 b.type = "button";
-                b.className = "af-tag-pill";
+                b.className = "af-tag-pill has-count" + (state.subStyles.has(name) ? " active" : "");
                 b.dataset.val = name;
-                b.textContent = name;
+                b.dataset.count = String(count);
+                b.title = `${name} (${count.toLocaleString()} ${count === 1 ? "font" : "fonts"})`;
+                const lbl = document.createElement("span");
+                lbl.className = "af-pill-lbl";
+                lbl.textContent = name;
+                const cnt = document.createElement("span");
+                cnt.className = "af-pill-cnt";
+                cnt.textContent = count.toLocaleString();
+                b.appendChild(lbl);
+                b.appendChild(cnt);
                 b.onclick = () => {
-                    if (state.tags.has(name)) state.tags.delete(name);
-                    else state.tags.add(name);
-                    b.classList.toggle("active", state.tags.has(name));
+                    if (state.subStyles.has(name)) state.subStyles.delete(name);
+                    else state.subStyles.add(name);
+                    b.classList.toggle("active", state.subStyles.has(name));
                     state.page = 1;
                     renderBrowsePage();
                 };
-                tagHost.appendChild(b);
+                subStyleHost.appendChild(b);
             });
         }
         syncFilterButtons();

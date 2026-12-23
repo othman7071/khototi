@@ -1,5 +1,7 @@
 # Offline 70k Font Metadata & Filtering Overhaul Guide
 
+> **High-Accuracy v3 Upgrade (Option 3):** For replacing `Qwen2.5-VL-3B` + the 57k CNN with `DINOv2` + `SigLIP2` + Ollama `qwen2.5vl:7b` + 5-min Arabic Anchor Picker (~90–96% target accuracy), see [UPGRADE_V3_PLAN.md](UPGRADE_V3_PLAN.md). This file remains the single schema & taxonomy reference (Sections 5–6).
+
 > **Single Source of Truth:** Replace sparse, inconsistent font-header metadata with accurate, calibrated, 100% offline-generated typographic and visual metadata across all **70,023** fonts (with first-class support for all **1,619** Arabic fonts) — **zero downloads, zero paid APIs**. Every phase agent should read this file completely before making edits.
 
 ---
@@ -156,21 +158,33 @@ Every font gets 1 primary category (and optionally 1 secondary only when clearly
 
 **Optional `subStyle` (single string or `null`):** `Geometric`, `Humanist`, `Neo-Grotesque`, `Transitional`, `Didone`, `Calligraphic`, `Pixel`, `Stencil`, `Rounded`
 
-### 5.4 Controlled Mood & Use-Case Tags (12 Tags, Max 3 per Font)
+### 5.4 Controlled Mood & Use-Case Tags (24 Tags, Max 4 per Font)
 
-Exact strings only:
+Exact strings only (expanded from the core 12 to cover visually distinct Monotype tag gaps without noisy synonym duplication):
 1. `Body & Editorial`
 2. `Logo & Branding`
 3. `Headline & Poster`
 4. `UI & Minimal`
 5. `Luxury & Elegant`
-6. `Playful & Kids`
-7. `Tech & Futuristic`
-8. `Retro & Vintage`
-9. `Rounded & Soft`
-10. `Formal & Traditional`
+6. `Formal & Traditional`
+7. `Playful & Kids`
+8. `Rounded & Soft`
+9. `Retro & Vintage`
+10. `Tech & Futuristic`
 11. `Handcrafted & Organic`
 12. `Condensed & Compact`
+13. `Art Deco`
+14. `Brush & Marker`
+15. `Signature & Wedding`
+16. `Comic & Bubble`
+17. `Graffiti & Street`
+18. `Grunge & Distressed`
+19. `Horror & Dark`
+20. `Inline & Shaded`
+21. `Sports & College`
+22. `Western & Slab`
+23. `Decorative & Fantasy`
+24. `Typewriter & Code`
 
 ### 5.5 Continuous Geometric Metrics & Calibrated `1 / 2 / 3` Buckets
 
@@ -286,50 +300,27 @@ To keep startup fast and snapshot size compact, extend existing font objects in 
 
 ## 7. Exact VLM Prompt & Output Contract (Phase M2 — `Qwen2.5-VL-3B-Instruct`)
 
-### System Prompt
-```text
-You are a professional Arabic and Latin typography classifier.
-Inspect the rendered font specimen image carefully and classify ONLY using the exact allowed values below.
-Respond with a single valid JSON object and NO markdown, NO explanation, and NO extra text.
+`catalog-builder/src/classify_vlm_v2.py` uses **two split system prompts** (`SYSTEM_PROMPT_ARABIC` and `SYSTEM_PROMPT_LATIN`) so mixed batches never leak empty `"arabicStyles": []` into Arabic predictions, and groups the 24 allowed tags into 4 visual buckets to avoid catch-all tag collapse (`"Decorative & Fantasy"` / `"Western & Slab"`).
 
-Allowed categories (pick 1, or 2 only if clearly hybrid):
-["Sans Serif","Serif","Slab Serif","Display","Script","Handwritten","Monospace","Blackletter","Symbol & Icon"]
-
-Allowed subStyle (pick 1 or null):
-["Geometric","Humanist","Neo-Grotesque","Transitional","Didone","Calligraphic","Pixel","Stencil","Rounded"]
-
-Allowed arabicStyles (ONLY if Arabic script is shown in the specimen; pick 1 or 2; otherwise []):
-- "naskh": traditional balanced book/editorial Arabic hand
-- "modern-sans": clean modern geometric/UI Arabic sans (e.g., Cairo, Tajawal, IBM Plex Arabic)
-- "kufi": geometric, squared, architectural Arabic with strong horizontal baseline
-- "ruqah": compact slightly sloped everyday Arabic handwriting with short verticals
-- "thuluth": tall formal monumental classical Arabic calligraphy with deep curves
-- "diwani": ornate, tightly intertwined flowing ceremonial calligraphy
-- "nastaliq": diagonally cascading/sloping Persian/Urdu calligraphy
-- "maghribi": North African/Andalusian hand with sweeping rounded sub-baseline bowls
-- "freehand": casual brush/marker/ink handwritten Arabic
-- "display-arabic": heavy advertising, decorative, stencil, pixel, or experimental Arabic display
-
-Allowed tags (pick 1 to 3 exact strings):
-["Body & Editorial","Logo & Branding","Headline & Poster","UI & Minimal","Luxury & Elegant","Playful & Kids","Tech & Futuristic","Retro & Vintage","Rounded & Soft","Formal & Traditional","Handcrafted & Organic","Condensed & Compact"]
-
-Output JSON schema:
-{"categories":[""],"subStyle":null,"arabicStyles":[],"tags":[""],"confidence":0.0}
-```
+- **Arabic prompt (`isArabic === true`):** Explicitly requires 1–2 exact `arabicStyles` slugs (schema example shows `"arabicStyles":["modern-sans"]`, NEVER `[]`), includes concrete visual cues distinguishing `modern-sans` vs `naskh` vs `kufi` vs `display-arabic` vs `freehand`, and forbids tagging normal Arabic text as `"Decorative & Fantasy"`.
+- **Latin prompt (`isArabic === false`):** Omits `arabicStyles` entirely (Python forces `arabicStyles: []`) and focuses on `categories`, `subStyle`, and grouped 24 tags.
+- **Mixed batches:** `infer_batch` automatically splits any boundary batch containing both Arabic and Latin items so each sub-batch receives its matching system prompt.
 
 ### User Prompt Template
 ```text
 Font name: "{family}"
-Script hint: {scriptHint} (Arabic + Latin / Arabic only / Latin only)
+Script hint: {scriptHint}
 Geometry hints: visualWeight={visualWeight}, contrastRatio={contrastRatio}, widthRatio={widthRatio}
 Classify the typeface shown in this specimen image. Return JSON only.
 ```
 
-### Validation Rules (in `classify_vlm_v2.py`)
+### Validation, Normalization & Health Watchdog (in `classify_vlm_v2.py`)
 1. Strip any accidental ` ```json ` fences and parse with `json.loads`.
-2. Filter every list strictly against the allowed sets; reject and retry once with temperature `0.0` if `categories` is empty or (when `isArabic === true`) `arabicStyles` is empty.
+2. Normalize case/spacing/aliases for `categories`, `subStyle`, `arabicStyles` (`"Modern Sans"` → `"modern-sans"`, `"Display"` → `"display-arabic"`, `"Kufic"` → `"kufi"`, `"Ruqaa"` → `"ruqah"`, `"Handwritten"` → `"freehand"`, etc.), and `tags`.
 3. Force `arabicStyles = []` whenever `isArabic === false`, regardless of model output.
-4. Clamp `tags` to max `3` items and `confidence` to `[0.0, 1.0]`.
+4. For Arabic fonts returning empty `arabicStyles`, retry once with a targeted `force_arabic=True` prompt; if still empty, apply a category/name fallback with lowered confidence (`<= 0.45`) so **0%** of Arabic fonts are saved with empty `arabicStyles`.
+5. Clamp `tags` to max `4` items and `confidence` to `[0.0, 1.0]`.
+6. Every 100 fonts (and on pause/completion), print `[vlm-v2][HEALTH]` showing `arEmpty`, `arabicStyles` distribution, top 6 tags with percentage share, and `[WARN] tag collapse` if any single tag exceeds `65%`.
 
 ---
 
@@ -393,7 +384,7 @@ Every phase has an explicit **input → output → verification gate** so a fres
   - Stratified 85/15 train/validation split implemented in pure `numpy`/`torch`.
   - Train multi-head PyTorch MLP (dropout, weight decay, class-weighted BCE/CE loss) predicting:
     - Canonical Latin category (9 classes) + optional `subStyle`
-    - Mood/use-case tags (12 multi-label classes, max 3 per font)
+    - Mood/use-case tags (24 multi-label classes, max 4 per font)
     - Arabic style fallback only for any Arabic font missing a direct Layer 2 VLM label
   - Tune explicit **confidence thresholds** on the validation split so precision stays high (leave low-confidence tags blank rather than polluting filters).
   - Precedence rule: never overwrite a Layer 1 deterministic fact or Layer 2 direct VLM Arabic label with a Layer 3 prediction.
@@ -406,7 +397,7 @@ Every phase has an explicit **input → output → verification gate** so a fres
   1. Back up current `vault_snapshots/catalog_master.json.gz`, `foundry_db.json.gz`, and `manifest.json` before overwriting.
   2. Update `snapshotWriter.js` to consume `font_metadata_v2.json` and emit the v2 fields defined in Section 6.4 (preserving compact snapshot size and atomic `manifest.json` publish).
   3. Run snapshot rebuild and `catalog-builder/src/verify_snapshots.js` (SHA-256 + schema integrity checks).
-  4. Confirm `snapshotSync.js`, `app-adobe.js`, and `index.html` project and filter every new field cleanly (10 Arabic styles, 7 Arabic tech flags, 9 canonical categories, 12 mood tags, calibrated `xHeight`/`contrast`/`width`/`visualWeight`, broken/symbol filtering).
+  4. Confirm `snapshotSync.js`, `app-adobe.js`, and `index.html` project and filter every new field cleanly (10 Arabic styles, 7 Arabic tech flags, 9 canonical categories, 24 mood tags, calibrated `xHeight`/`contrast`/`width`/`visualWeight`, broken/symbol filtering).
   5. Write `docs/metadata/review_m4_audit.md` containing a complete zero-dead-filter audit:
      - Exact count returned by every filter option (total & Arabic-only)
      - Confirm zero Latin fonts under `arabicStyles`

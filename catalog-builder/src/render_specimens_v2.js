@@ -18,6 +18,20 @@ const WORKER_APP_DIR = path.join(__dirname, "specimen_worker_app");
 const SEVEN_ZIP_EXE = "C:\\Program Files\\7-Zip\\7z.exe";
 const VAULT_DB_PATH = path.join(process.env.APPDATA || "", "AdobeFontVault", "vault_db.json");
 const ARCHIVES_ROOT = process.env.KHOTOTI_ARCHIVES_DIR || "E:\\Othman\\khototi_archives";
+const PAUSE_FILE = path.join(ROOT_DIR, "catalog-builder", "cache", "PAUSE_M2");
+
+let stopRequested = false;
+process.on("SIGINT", () => {
+    if (stopRequested) {
+        process.exit(130);
+    }
+    stopRequested = true;
+    console.log("\n[render-specimens] Pause requested — finishing current chunk and saving...");
+});
+process.on("SIGTERM", () => {
+    stopRequested = true;
+    console.log("\n[render-specimens] Stop requested — finishing current chunk and saving...");
+});
 
 function getArg(name, fallback = "") {
     const prefix = `--${name}=`;
@@ -218,10 +232,9 @@ async function main() {
     const vaultMap = buildVaultFaceMap();
 
     const selected = selectTargetFonts(cat.fonts || [], metricsV2, isPilot);
-    const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "spec_v2_"));
 
     const manifest = [];
-    const jobs = [];
+    const pendingItems = [];
     for (const f of selected) {
         const cid = f.canonicalId;
         const m = metricsV2[cid] || {};
@@ -246,81 +259,131 @@ async function main() {
 
         if (fs.existsSync(outPath) && fs.statSync(outPath).size > 512) continue;
 
-        const mat = materializeFontFile({ cid, family: f.family, resolvedFrom: m.resolvedFrom }, vaultMap, tmpRoot);
-        if (!mat.fontPath) continue;
-        jobs.push({
-            idx: jobs.length,
+        pendingItems.push({
             cid,
             family: f.family,
             scriptHint,
-            fontPath: mat.fontPath,
+            resolvedFrom: m.resolvedFrom || "",
             outPath,
         });
     }
 
-    console.log(`[render-specimens] Mode=${isPilot ? "PILOT" : "FULL"} | selected=${selected.length} | toRender=${jobs.length} | workers=${workersCount}`);
-
-    if (jobs.length > 0) {
-        let nextPtr = 0;
-        const batchSize = isPilot ? 10 : 40;
-        let done = 0;
-        const server = http.createServer((req, res) => {
-            if (req.method === "GET" && req.url === "/next-batch") {
-                const start = nextPtr;
-                const end = Math.min(jobs.length, start + batchSize);
-                nextPtr = end;
-                res.setHeader("Content-Type", "application/json");
-                if (start >= jobs.length) {
-                    res.end(JSON.stringify({ done: true }));
-                } else {
-                    res.end(JSON.stringify({ done: false, items: jobs.slice(start, end) }));
-                }
-                return;
-            }
-            const chunks = [];
-            req.on("data", (c) => chunks.push(c));
-            req.on("end", () => {
-                try {
-                    const data = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
-                    if (req.url === "/submit-batch") {
-                        for (const r of data.results || []) {
-                            done++;
-                            if (!r.ok) console.warn(`[render-specimens] fail ${r.cid}: ${r.error}`);
-                        }
-                    } else if (req.url === "/error") {
-                        console.error("[SPEC_ERR]", data.error);
-                    }
-                } catch {}
-                res.end('{"ok":true}');
-            });
-        });
-
-        await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-        const serverUrl = `http://127.0.0.1:${server.address().port}`;
-
-        const procs = [];
-        const actualWorkers = Math.min(workersCount, Math.max(1, Math.ceil(jobs.length / 10)));
-        for (let w = 0; w < actualWorkers; w++) {
-            const child = spawn(process.execPath, [ELECTRON_CLI, WORKER_APP_DIR], {
-                env: { ...process.env, SPECIMEN_SERVER_URL: serverUrl },
-                stdio: ["ignore", "pipe", "pipe"],
-            });
-            child.stderr.on("data", (d) => {
-                const s = d.toString();
-                if (/SPEC_WORKER|Error|SyntaxError/i.test(s)) process.stderr.write(s);
-            });
-            procs.push(new Promise((resolve) => child.on("close", resolve)));
-        }
-        await Promise.all(procs);
-        server.close();
-        console.log(`[render-specimens] Rendered ${done} jobs.`);
-    }
-
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
-    const readyCount = manifest.filter((r) => fs.existsSync(r.absSpecimenPath) && fs.statSync(r.absSpecimenPath).size > 512).length;
+    // Write full manifest immediately so classify_vlm_v2.py can read it even after a partial render
     fs.mkdirSync(path.dirname(manifestOut), { recursive: true });
     fs.writeFileSync(manifestOut, JSON.stringify(manifest, null, 2), "utf8");
+
+    const alreadyReady = manifest.length - pendingItems.length;
+    console.log(
+        `[render-specimens] Mode=${isPilot ? "PILOT" : "FULL"} | selected=${selected.length} | alreadyReady=${alreadyReady} | pending=${pendingItems.length} | workers=${workersCount}`
+    );
+
+    let paused = false;
+    let totalDone = 0;
+    const CHUNK_SIZE = 120;
+
+    if (pendingItems.length > 0) {
+        const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "spec_v2_"));
+        try {
+            for (let offset = 0; offset < pendingItems.length; offset += CHUNK_SIZE) {
+                if (stopRequested || fs.existsSync(PAUSE_FILE)) {
+                    paused = true;
+                    break;
+                }
+
+                const slice = pendingItems.slice(offset, offset + CHUNK_SIZE);
+                const chunkTmp = fs.mkdtempSync(path.join(tmpRoot, "chk_"));
+                const jobs = [];
+                try {
+                    for (const item of slice) {
+                        const mat = materializeFontFile(
+                            { cid: item.cid, family: item.family, resolvedFrom: item.resolvedFrom },
+                            vaultMap,
+                            chunkTmp
+                        );
+                        if (!mat.fontPath) continue;
+                        jobs.push({
+                            idx: jobs.length,
+                            cid: item.cid,
+                            family: item.family,
+                            scriptHint: item.scriptHint,
+                            fontPath: mat.fontPath,
+                            outPath: item.outPath,
+                        });
+                    }
+
+                    if (jobs.length > 0) {
+                        let nextPtr = 0;
+                        const batchSize = isPilot ? 10 : 30;
+                        let chunkDone = 0;
+                        const server = http.createServer((req, res) => {
+                            if (req.method === "GET" && req.url === "/next-batch") {
+                                const start = nextPtr;
+                                const end = Math.min(jobs.length, start + batchSize);
+                                nextPtr = end;
+                                res.setHeader("Content-Type", "application/json");
+                                if (start >= jobs.length) {
+                                    res.end(JSON.stringify({ done: true }));
+                                } else {
+                                    res.end(JSON.stringify({ done: false, items: jobs.slice(start, end) }));
+                                }
+                                return;
+                            }
+                            const chunks = [];
+                            req.on("data", (c) => chunks.push(c));
+                            req.on("end", () => {
+                                try {
+                                    const data = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+                                    if (req.url === "/submit-batch") {
+                                        for (const r of data.results || []) {
+                                            chunkDone++;
+                                            totalDone++;
+                                            if (!r.ok) console.warn(`[render-specimens] fail ${r.cid}: ${r.error}`);
+                                        }
+                                    } else if (req.url === "/error") {
+                                        console.error("[SPEC_ERR]", data.error);
+                                    }
+                                } catch {}
+                                res.end('{"ok":true}');
+                            });
+                        });
+
+                        await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+                        const serverUrl = `http://127.0.0.1:${server.address().port}`;
+
+                        const procs = [];
+                        const actualWorkers = Math.min(workersCount, Math.max(1, Math.ceil(jobs.length / 10)));
+                        for (let w = 0; w < actualWorkers; w++) {
+                            const child = spawn(process.execPath, [ELECTRON_CLI, WORKER_APP_DIR], {
+                                env: { ...process.env, SPECIMEN_SERVER_URL: serverUrl },
+                                stdio: ["ignore", "pipe", "pipe"],
+                            });
+                            child.stderr.on("data", (d) => {
+                                const s = d.toString();
+                                if (/SPEC_WORKER|Error|SyntaxError/i.test(s)) process.stderr.write(s);
+                            });
+                            procs.push(new Promise((resolve) => child.on("close", resolve)));
+                        }
+                        await Promise.all(procs);
+                        server.close();
+                        console.log(
+                            `[render-specimens] chunk done: ${alreadyReady + totalDone}/${manifest.length} (+${chunkDone} in chunk)`
+                        );
+                    }
+                } finally {
+                    fs.rmSync(chunkTmp, { recursive: true, force: true });
+                }
+            }
+        } finally {
+            fs.rmSync(tmpRoot, { recursive: true, force: true });
+        }
+    }
+
+    const readyCount = manifest.filter((r) => fs.existsSync(r.absSpecimenPath) && fs.statSync(r.absSpecimenPath).size > 512).length;
     console.log(`[render-specimens] Manifest written: ${manifestOut} (ready=${readyCount}/${manifest.length})`);
+    if (paused) {
+        console.log(`[render-specimens] PAUSED cleanly at ${readyCount}/${manifest.length}. Run again to resume.`);
+        process.exit(2);
+    }
 }
 
 main().catch((err) => {
