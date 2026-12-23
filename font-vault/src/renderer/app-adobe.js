@@ -78,7 +78,6 @@
         registeredFonts: new Map(),
         fontStyleNodes: new Map(),
         posterCacheById: new Map(),
-        posterFallbacksById: new Map(),
         appVersion: "",
         settings: {},
         latestUpdate: null,
@@ -821,87 +820,7 @@
         return { url: fallbackUrl, weightSlot: "r", fontWeight: "", fontVariationSettings: "", isVar: Boolean(localVarFace || (fam.isVariable && !isDownloaded)) };
     }
 
-    const DEAD_OR_BLOCKED_THUMB_RE = /fontsinuse\.com|typewolf\.com|typographica\.org|ilovetypography\.com|fontsquirrel\.com|dafontfile\.org|elements-preview-images-0\.imgix\.net|blogger\.googleusercontent\.com|sun9-\d+\.userapi\.com|creativefabrica\.com\/wp-content\/uploads\//i;
-    const BEHANCE_WEBP_MOD_RE = /^(https:\/\/mir-s3-cdn-cf\.behance\.net\/project_modules\/)(?:max_3840_webp|1400_webp)\/([^/?#]+)\.(jpe?g|png)(?:\?.*)?$/i;
-
-    function getPosterFallbacksForFam(famOrId) {
-        if (!famOrId) return {};
-        if (typeof famOrId === "string") {
-            return state.posterFallbacksById.get(famOrId) || {};
-        }
-        return (
-            state.posterFallbacksById.get(famOrId.id) ||
-            (famOrId.canonicalId ? state.posterFallbacksById.get(famOrId.canonicalId) : null) ||
-            {}
-        );
-    }
-
-    function getPosterUrlChain(url, fallbacks = {}) {
-        const raw = String(url || "").trim();
-        if (!raw) return [];
-        const chain = [];
-        const pushUnique = (u) => {
-            if (!u || typeof u !== "string") return;
-            if (/fontsinuse\.com|typewolf\.com/i.test(u)) return;
-            if (!chain.includes(u)) chain.push(u);
-        };
-        const behMatch = raw.match(BEHANCE_WEBP_MOD_RE);
-        if (behMatch) {
-            const base = behMatch[1];
-            const hash = behMatch[2];
-            const ext = behMatch[3].toLowerCase() === "png" ? "png" : "jpg";
-            pushUnique(raw);
-            pushUnique(`${base}1400/${hash}.${ext}`);
-            pushUnique(`${base}fs/${hash}.${ext}`);
-            if (ext === "png") {
-                pushUnique(`${base}1400/${hash}.jpg`);
-                pushUnique(`${base}fs/${hash}.jpg`);
-            }
-        } else {
-            pushUnique(raw);
-        }
-        const fb = fallbacks && typeof fallbacks === "object" ? fallbacks[raw] : null;
-        if (Array.isArray(fb)) fb.forEach(pushUnique);
-        else if (typeof fb === "string" && fb) pushUnique(fb);
-        return chain;
-    }
-
-    function loadImgWithFallbackChain(img, url, fallbacks, { onSuccess, onExhausted, minWidth = 120, isStale } = {}) {
-        const chain = getPosterUrlChain(url, fallbacks).map(toFileUrl);
-        if (chain.length === 0) {
-            if (onExhausted) onExhausted();
-            return;
-        }
-        img.referrerPolicy = "no-referrer";
-        let idx = 0;
-        const stale = () => (typeof isStale === "function" ? isStale() : false);
-        const tryNext = () => {
-            if (stale()) return;
-            idx++;
-            if (idx < chain.length) {
-                img.src = chain[idx];
-            } else if (onExhausted) {
-                onExhausted();
-            }
-        };
-        img.onload = () => {
-            if (stale()) return;
-            if (minWidth > 0 && img.naturalWidth > 0 && img.naturalWidth < minWidth) {
-                tryNext();
-                return;
-            }
-            if (minWidth > 0 && img.naturalWidth === 0) {
-                tryNext();
-                return;
-            }
-            if (onSuccess) onSuccess();
-        };
-        img.onerror = () => {
-            if (stale()) return;
-            tryNext();
-        };
-        img.src = chain[0];
-    }
+    const DEAD_OR_BLOCKED_THUMB_RE = /fontsquirrel\.com|dafontfile\.org|elements-preview-images-0\.imgix\.net|blogger\.googleusercontent\.com|sun9-\d+\.userapi\.com|creativefabrica\.com\/wp-content\/uploads\//i;
 
     function getAllowedThumbs(fam) {
         if (!fam) return [];
@@ -1035,7 +954,7 @@
         queued: new Set(),
         queue: [],
         inFlight: 0,
-        maxInFlight: 3,
+        maxInFlight: 6,
         observer: null,
     };
 
@@ -1051,7 +970,7 @@
                     if (fid) enqueuePosterFetch(fid, false);
                 }
             },
-            { rootMargin: "300px 200px", threshold: 0.01 }
+            { rootMargin: "900px 900px", threshold: 0.01 }
         );
         return posterQueue.observer;
     }
@@ -1062,8 +981,7 @@
         if (obs) obs.observe(el);
     }
 
-    function applyPostersToVisibleCards(fid, urls, fallbacks = {}) {
-        const fbMap = fallbacks && typeof fallbacks === "object" ? fallbacks : getPosterFallbacksForFam(fid);
+    function applyPostersToVisibleCards(fid, urls) {
         const esc = CSS.escape(fid);
         document.querySelectorAll(`[data-fid="${esc}"]`).forEach((card) => {
             // MyFonts-style horizontal poster strip ABOVE specimen in List mode
@@ -1077,15 +995,13 @@
                 strip.innerHTML = "";
                 urls.slice(0, 5).forEach((u) => {
                     const im = document.createElement("img");
+                    im.src = toFileUrl(u);
                     im.loading = "lazy";
                     im.decoding = "async";
                     im.style.visibility = "hidden";
+                    im.onload = () => { im.style.visibility = "visible"; };
+                    im.onerror = () => im.remove();
                     strip.appendChild(im);
-                    loadImgWithFallbackChain(im, u, fbMap, {
-                        minWidth: 120,
-                        onSuccess: () => { im.style.visibility = "visible"; },
-                        onExhausted: () => im.remove(),
-                    });
                 });
                 return;
             }
@@ -1095,50 +1011,35 @@
             if (!state.showImages && stage.classList.contains("af-fc-stage")) return;
             const prevImg = stage.querySelector("img");
             if (prevImg) prevImg.remove();
-            const spec = stage.querySelector(".af-fc-specimen, .af-shelf-spec");
+            const spec = stage.querySelector(".af-fc-specimen");
             const img = document.createElement("img");
             img.loading = "lazy";
             img.decoding = "async";
-            img.referrerPolicy = "no-referrer";
             img.style.background = "var(--bg)";
-            img.style.visibility = "hidden";
             // Slide 0..N-1 are posters; last slide (index === urls.length) is the live text specimen
             let slide = 0;
-            let loadToken = 0;
             const totalSlides = urls.length + 1;
-            const showSpecimen = () => {
-                img.style.display = "none";
-                img.style.visibility = "hidden";
-                stage.classList.remove("has-img");
-                if (spec) spec.style.display = "";
-            };
-            const updateSlide = (autoAdvanceOnFail = false) => {
-                const tok = ++loadToken;
+            const updateSlide = () => {
                 if (slide < urls.length) {
                     img.style.display = "block";
-                    img.style.visibility = "hidden";
-                    stage.classList.add("has-img");
+                    img.src = toFileUrl(urls[slide]);
                     if (spec) spec.style.display = "none";
-                    loadImgWithFallbackChain(img, urls[slide], fbMap, {
-                        minWidth: 120,
-                        isStale: () => tok !== loadToken,
-                        onSuccess: () => { img.style.visibility = "visible"; },
-                        onExhausted: () => {
-                            if (autoAdvanceOnFail && slide + 1 < urls.length) {
-                                slide++;
-                                updateSlide(true);
-                            } else {
-                                slide = urls.length;
-                                showSpecimen();
-                            }
-                        },
-                    });
                 } else {
-                    showSpecimen();
+                    img.style.display = "none";
+                    if (spec) spec.style.display = "";
                 }
             };
+            img.onerror = () => {
+                slide++;
+                if (slide < urls.length) img.src = toFileUrl(urls[slide]);
+                else {
+                    img.style.display = "none";
+                    if (spec) spec.style.display = "";
+                }
+            };
+            updateSlide();
             stage.insertBefore(img, stage.firstChild);
-            updateSlide(true);
+            stage.classList.add("has-img");
 
             if (stage.classList.contains("af-fc-stage")) {
                 stage.querySelectorAll(".af-fc-arrow").forEach((b) => b.remove());
@@ -1149,7 +1050,7 @@
                 prev.onclick = (ev) => {
                     ev.stopPropagation();
                     slide = (slide - 1 + totalSlides) % totalSlides;
-                    updateSlide(false);
+                    updateSlide();
                 };
                 const next = document.createElement("button");
                 next.type = "button";
@@ -1158,7 +1059,7 @@
                 next.onclick = (ev) => {
                     ev.stopPropagation();
                     slide = (slide + 1) % totalSlides;
-                    updateSlide(false);
+                    updateSlide();
                 };
                 stage.appendChild(prev);
                 stage.appendChild(next);
@@ -1188,23 +1089,15 @@
                     slug: fam.slug || fam.canonicalId || "",
                     foundry: fam.foundry || "",
                     foundryUrl: fam.foundryUrl || "",
-                    script: fam.script || (fam.supports_arabic ? "AR" : ""),
+                    script: fam.script || "",
+                    fontsInUseUrl: fam.fontsInUseUrl || "",
                 })
                 .then((res) => {
-                    if (res?.ok) {
-                        const fb = res.fallbacks && typeof res.fallbacks === "object" ? res.fallbacks : {};
-                        if (Object.keys(fb).length > 0) {
-                            state.posterFallbacksById.set(fid, fb);
-                            if (fam.canonicalId) state.posterFallbacksById.set(fam.canonicalId, fb);
-                        }
-                        if (Array.isArray(res.urls) && res.urls.length > 0) {
-                            state.posterCacheById.set(fid, res.urls);
-                            if (fam.canonicalId) state.posterCacheById.set(fam.canonicalId, res.urls);
-                            fam.posterUrls = res.urls;
-                            applyPostersToVisibleCards(fid, res.urls, fb);
-                        } else if (state.currentFamily && (state.currentFamily.id === fid || state.currentFamily.canonicalId === fid)) {
-                            renderFamilyPosters(state.currentFamily);
-                        }
+                    if (res?.ok && Array.isArray(res.urls) && res.urls.length > 0) {
+                        state.posterCacheById.set(fid, res.urls);
+                        if (fam.canonicalId) state.posterCacheById.set(fam.canonicalId, res.urls);
+                        fam.posterUrls = res.urls;
+                        applyPostersToVisibleCards(fid, res.urls);
                     }
                 })
                 .catch(() => {})
@@ -1299,7 +1192,6 @@
         const pvSpec = getPreviewSpecForWeight(fam, state.weight);
         const specimen = getSpecimenTextAndDir(fam, state.sampleText);
         const thumbs = state.showImages ? getAllowedThumbs(fam) : [];
-        const fbMap = getPosterFallbacksForFam(fam);
         const isList = state.viewMode === "list";
 
         // MyFonts-style horizontal poster strip ABOVE specimen in List mode
@@ -1308,15 +1200,13 @@
             strip.className = "af-list-thumbs-strip";
             thumbs.slice(0, 5).forEach((u) => {
                 const im = document.createElement("img");
+                im.src = toFileUrl(u);
                 im.loading = "lazy";
                 im.decoding = "async";
                 im.style.visibility = "hidden";
+                im.onload = () => { im.style.visibility = "visible"; };
+                im.onerror = () => im.remove();
                 strip.appendChild(im);
-                loadImgWithFallbackChain(im, u, fbMap, {
-                    minWidth: 120,
-                    onSuccess: () => { im.style.visibility = "visible"; },
-                    onExhausted: () => im.remove(),
-                });
             });
             card.appendChild(strip);
         }
@@ -1348,45 +1238,31 @@
             const img = document.createElement("img");
             img.loading = "lazy";
             img.decoding = "async";
-            img.referrerPolicy = "no-referrer";
             img.style.background = "var(--bg)";
             img.style.visibility = "hidden";
+            img.onload = () => { img.style.visibility = "visible"; };
             let slide = 0;
-            let loadToken = 0;
             const totalSlides = thumbs.length + 1;
-            const showSpecimen = () => {
-                img.style.display = "none";
-                img.style.visibility = "hidden";
-                stage.classList.remove("has-img");
-                spec.style.display = "";
-            };
-            const updateSlide = (autoAdvanceOnFail = false) => {
-                const tok = ++loadToken;
+            const updateSlide = () => {
                 if (slide < thumbs.length) {
                     img.style.display = "block";
-                    img.style.visibility = "hidden";
-                    stage.classList.add("has-img");
+                    img.src = toFileUrl(thumbs[slide]);
                     spec.style.display = "none";
-                    loadImgWithFallbackChain(img, thumbs[slide], fbMap, {
-                        minWidth: 120,
-                        isStale: () => tok !== loadToken,
-                        onSuccess: () => { img.style.visibility = "visible"; },
-                        onExhausted: () => {
-                            if (autoAdvanceOnFail && slide + 1 < thumbs.length) {
-                                slide++;
-                                updateSlide(true);
-                            } else {
-                                slide = thumbs.length;
-                                showSpecimen();
-                            }
-                        },
-                    });
                 } else {
-                    showSpecimen();
+                    img.style.display = "none";
+                    spec.style.display = "";
                 }
             };
+            img.onerror = () => {
+                slide++;
+                if (slide < thumbs.length) img.src = toFileUrl(thumbs[slide]);
+                else {
+                    img.style.display = "none";
+                    spec.style.display = "";
+                }
+            };
+            updateSlide();
             stage.insertBefore(img, spec);
-            updateSlide(true);
 
             const prev = document.createElement("button");
             prev.type = "button";
@@ -1395,7 +1271,7 @@
             prev.onclick = (ev) => {
                 ev.stopPropagation();
                 slide = (slide - 1 + totalSlides) % totalSlides;
-                updateSlide(false);
+                updateSlide();
             };
             const next = document.createElement("button");
             next.type = "button";
@@ -1404,7 +1280,7 @@
             next.onclick = (ev) => {
                 ev.stopPropagation();
                 slide = (slide + 1) % totalSlides;
-                updateSlide(false);
+                updateSlide();
             };
             stage.appendChild(prev);
             stage.appendChild(next);
@@ -1606,15 +1482,10 @@
                 const thumbs = getAllowedThumbs(f);
                 if (thumbs.length > 0) {
                     const img = document.createElement("img");
+                    img.src = toFileUrl(thumbs[0]);
                     img.loading = "lazy";
-                    img.decoding = "async";
-                    img.style.visibility = "hidden";
+                    img.onerror = () => img.remove();
                     stage.insertBefore(img, sp);
-                    loadImgWithFallbackChain(img, thumbs[0], getPosterFallbacksForFam(f), {
-                        minWidth: 120,
-                        onSuccess: () => { img.style.visibility = "visible"; },
-                        onExhausted: () => img.remove(),
-                    });
                 } else {
                     enqueuePosterFetch(f.id, true);
                 }
@@ -2920,7 +2791,6 @@
         if (!lb || !imgEl || posterLbState.items.length === 0) return;
 
         const cur = posterLbState.items[posterLbState.idx];
-        imgEl.referrerPolicy = "no-referrer";
         imgEl.src = cur.src;
         if (titleEl) titleEl.textContent = posterLbState.title || "";
         if (countEl) countEl.textContent = `${posterLbState.idx + 1} / ${posterLbState.items.length}`;
@@ -2978,21 +2848,17 @@
         const sec = $("sec-posters");
         if (!grid || !sec) return;
         const thumbs = getAllowedThumbs(fam);
-        const fbMap = getPosterFallbacksForFam(fam);
         grid.innerHTML = "";
         if (thumbs.length === 0) {
-            const msg = posterQueue.checked.has(fam.id)
-                ? "No verified promo posters available yet — live preview shown above."
-                : "Fetching verified showcase posters…";
-            grid.innerHTML = `<div class="af-muted" style="font-size:13px;">${msg}</div>`;
+            grid.innerHTML = `<div class="af-muted" style="font-size:13px;">Fetching verified showcase posters…</div>`;
             return;
         }
         thumbs.forEach((u) => {
             const img = document.createElement("img");
+            img.src = toFileUrl(u);
             img.dataset.rawUrl = u;
             img.title = "Click to view full image";
-            img.referrerPolicy = "no-referrer";
-            img.style.visibility = "hidden";
+            img.onerror = () => img.remove();
             img.addEventListener("click", () => {
                 const liveImgs = [...grid.querySelectorAll("img")];
                 const liveItems = liveImgs.map((el) => ({ src: el.currentSrc || el.src, rawUrl: el.dataset.rawUrl || el.src }));
@@ -3000,16 +2866,6 @@
                 openPosterLightbox(liveItems, idx, fam.family);
             });
             grid.appendChild(img);
-            loadImgWithFallbackChain(img, u, fbMap, {
-                minWidth: 120,
-                onSuccess: () => { img.style.visibility = "visible"; },
-                onExhausted: () => {
-                    img.remove();
-                    if (grid.querySelectorAll("img").length === 0) {
-                        grid.innerHTML = `<div class="af-muted" style="font-size:13px;">No verified promo posters available yet — live preview shown above.</div>`;
-                    }
-                },
-            });
         });
     }
 
