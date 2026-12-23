@@ -75,6 +75,7 @@ const {
 const { inspectFontGlyphs, renderSpecimenSvg } = require("./fontParser");
 const { getFoundryProfile, getFoundryLogoFast, getFontEditorialBio } = require("./foundryService");
 const { fetchVerifiedPostersForFont } = require("./posterEnricher");
+const posterImageCache = require("./posterImageCache");
 const {
     loadSnapshotData,
     getSnapshotBootPayload,
@@ -1132,9 +1133,25 @@ ipcMain.handle("v8:fetch-font-posters", async (_ev, payload) => {
     const cid = payload?.canonicalId || payload?.id || "";
     const prebaked = getPrebakedPosters(cid);
     if (prebaked && prebaked.urls.length > 0) {
-        return { ok: true, urls: prebaked.urls, source: prebaked.source || "prebaked_r2", cached: true };
+        posterImageCache.saveUrls(cid, prebaked.urls, prebaked.source || "prebaked_r2");
+        const resolved = posterImageCache.resolveCachedFileUrls(prebaked.urls);
+        posterImageCache.warmImagesInBackground(prebaked.urls, 3);
+        return { ok: true, urls: resolved, source: prebaked.source || "prebaked_r2", cached: true };
     }
-    return await fetchVerifiedPostersForFont(payload || {});
+    const saved = posterImageCache.getCachedUrls(cid);
+    if (saved && saved.urls.length > 0) {
+        const resolved = posterImageCache.resolveCachedFileUrls(saved.urls);
+        posterImageCache.warmImagesInBackground(saved.urls, 3);
+        return { ok: true, urls: resolved, source: saved.source || "saved_local", cached: true };
+    }
+    const live = await fetchVerifiedPostersForFont(payload || {});
+    if (live?.ok && Array.isArray(live.urls) && live.urls.length > 0) {
+        posterImageCache.saveUrls(cid, live.urls, live.source || "promo_color");
+        const resolved = posterImageCache.resolveCachedFileUrls(live.urls);
+        posterImageCache.warmImagesInBackground(live.urls, 3);
+        return { ...live, urls: resolved };
+    }
+    return live;
 });
 
 ipcMain.handle("v8:get-similar-fonts", async (_ev, { familyId, limit = 12 }) => {
