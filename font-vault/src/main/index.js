@@ -88,6 +88,7 @@ const {
     downloadMirrorForFont,
     syncSnapshotsFromRemote,
     getFontMirrors,
+    getPrebakedPosters,
     isDownloadedSnapshotFont,
 } = require("./snapshotSync");
 const {
@@ -1128,6 +1129,11 @@ ipcMain.handle("v8:match-font-embedding", async (_ev, payload) => {
 });
 
 ipcMain.handle("v8:fetch-font-posters", async (_ev, payload) => {
+    const cid = payload?.canonicalId || payload?.id || "";
+    const prebaked = getPrebakedPosters(cid);
+    if (prebaked && prebaked.urls.length > 0) {
+        return { ok: true, urls: prebaked.urls, source: prebaked.source || "prebaked_r2", cached: true };
+    }
     return await fetchVerifiedPostersForFont(payload || {});
 });
 

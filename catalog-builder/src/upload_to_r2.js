@@ -153,6 +153,7 @@ function collectUploadPlan(snapshotDir, prefix) {
         "popularity_and_packs.json.gz",
         "foundry_db.json.gz",
         "font_embeddings_ids.json.gz",
+        "posters_index.json.gz",
     ]) {
         const p = path.join(snapshotDir, gzName);
         if (!fs.existsSync(p)) continue;

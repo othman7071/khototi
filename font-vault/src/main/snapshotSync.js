@@ -319,6 +319,8 @@ function loadSnapshotData(forceReload = false, _didRecoverCorruptCache = false) 
     }
     const popRaw = readJsonOrGzip(path.join(sourceDir, "popularity_and_packs.json.gz"));
     const foundryRaw = readJsonOrGzip(path.join(sourceDir, "foundry_db.json.gz"));
+    const postersRaw = readJsonOrGzip(path.join(sourceDir, "posters_index.json.gz"));
+    const postersIndex = postersRaw && typeof postersRaw.posters === "object" && postersRaw.posters ? postersRaw.posters : {};
 
     const thumbFilesCache = buildFileSet(dirs.thumbsCacheDir);
     const thumbFilesLocal = dirs.localDevDir ? buildFileSet(path.join(dirs.localDevDir, "thumbs")) : new Set();
@@ -372,6 +374,7 @@ function loadSnapshotData(forceReload = false, _didRecoverCorruptCache = false) 
         manifest,
         popularity: popRaw || { shelves: {}, packs: [] },
         foundryDb: foundryRaw || { totalFoundries: 0, foundries: [] },
+        postersIndex,
         canonicalById,
         resolvePreviewUrl,
     };
@@ -1170,6 +1173,7 @@ async function syncSnapshotsFromRemote() {
             "catalog_master.json.gz": "catalogMaster",
             "popularity_and_packs.json.gz": "popularityAndPacks",
             "foundry_db.json.gz": "foundryDb",
+            "posters_index.json.gz": "postersIndex",
         };
         const getManifestSha = (m, relName) => {
             if (!m) return "";
@@ -1178,6 +1182,9 @@ async function syncSnapshotsFromRemote() {
         };
 
         const requiredFiles = ["catalog_master.json.gz", "popularity_and_packs.json.gz", "foundry_db.json.gz"];
+        if (remoteManifest.files?.postersIndex || remoteManifest.checksums?.["posters_index.json.gz"]) {
+            requiredFiles.push("posters_index.json.gz");
+        }
         const downloaded = [];
         for (const relName of requiredFiles) {
             const expectedSha = getManifestSha(remoteManifest, relName);
@@ -1224,6 +1231,15 @@ async function syncSnapshotsFromRemote() {
             error: err?.message || String(err),
         };
     }
+}
+
+function getPrebakedPosters(canonicalIdRaw) {
+    const canonicalId = String(canonicalIdRaw || "").replace(/^v8_/, "").trim();
+    if (!canonicalId) return null;
+    const snap = loadSnapshotData(false);
+    const entry = snap?.postersIndex?.[canonicalId];
+    if (!entry || !Array.isArray(entry.urls) || entry.urls.length === 0) return null;
+    return { urls: entry.urls, source: entry.src || "prebaked_r2" };
 }
 
 function getFontMirrors(canonicalIdRaw) {
@@ -1445,6 +1461,7 @@ module.exports = {
     downloadMirrorForFont,
     syncSnapshotsFromRemote,
     getFontMirrors,
+    getPrebakedPosters,
     isDownloadedSnapshotFont,
     normalizeCategories,
     normalizeArabicStyles,
