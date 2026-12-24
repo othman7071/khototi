@@ -830,6 +830,8 @@
             const s = String(u);
             if (/^https?:\/\//i.test(s)) {
                 if (!DEAD_OR_BLOCKED_THUMB_RE.test(s)) out.push(s);
+            } else if (/^file:\/\//i.test(s) && /\/poster_images_cache\//i.test(s)) {
+                out.push(s);
             } else if (isTelegramFont(fam) && !/web_thumbnails|vault_snapshots|generated_thumbnails/i.test(s)) {
                 out.push(s);
             }
@@ -1204,7 +1206,7 @@
     }
 
     // ==================== CARD BUILDERS ====================
-    function buildFontCard(fam, { compact = false } = {}) {
+    function buildFontCard(fam, { compact = false, inVault = false } = {}) {
         const card = document.createElement("div");
         card.className = "af-font-card";
         card.dataset.fid = fam.id;
@@ -1350,8 +1352,10 @@
         const actBtn = document.createElement("button");
         actBtn.type = "button";
         const active = isActivated(fam);
+        const isVaultOrLocal = Boolean(inVault || fam.localVaultId || fam.downloaded || !fam.isSnapshotCatalog);
+        if (inVault) actBtn.dataset.inVault = "1";
         actBtn.className = "af-pill-outline" + (active ? " is-active" : "");
-        actBtn.textContent = active ? "Active ✓" : (fam.localVaultId || fam.downloaded ? "Add family" : "Download");
+        actBtn.textContent = active ? "Active ✓" : (inVault ? "Activate" : (isVaultOrLocal ? "Add family" : "Download"));
         actBtn.onclick = async (ev) => {
             ev.stopPropagation();
             await toggleActivateFamily(fam, actBtn);
@@ -1384,7 +1388,7 @@
             if (res?.ok) {
                 if (res.activationMap) state.activationMap = res.activationMap;
                 btn.classList.remove("is-active");
-                btn.textContent = "Add family";
+                btn.textContent = btn.dataset.inVault === "1" ? "Activate" : "Add family";
                 updateHeaderActiveBadge();
                 toast(`Deactivated ${fam.family}`);
             }
@@ -2486,7 +2490,7 @@
         if (sum) sum.textContent = `${list.length} local font families · ${Object.keys(state.activationMap).length} active in Adobe`;
         grid.innerHTML = "";
         const frag = document.createDocumentFragment();
-        for (const f of list.slice(0, 300)) frag.appendChild(buildFontCard(f));
+        for (const f of list.slice(0, 300)) frag.appendChild(buildFontCard(f, { inVault: true }));
         grid.appendChild(frag);
     }
 
@@ -3793,6 +3797,69 @@
         $("vault-btn-import-folder")?.addEventListener("click", () => runLocalImport("folder"));
         $("vault-btn-sync")?.addEventListener("click", () => runWatchedSync());
 
+        // Drag & drop import on the Vault window (folders, archives, font files, Telegram exports)
+        const vaultPageEl = $("page-about");
+        if (vaultPageEl) {
+            let vaultDragDepth = 0;
+            const clearDropHighlight = () => {
+                vaultDragDepth = 0;
+                vaultPageEl.classList.remove("af-vault-drop-active");
+            };
+            document.addEventListener("dragover", (e) => {
+                if (state.route === "about") e.preventDefault();
+            });
+            document.addEventListener("drop", (e) => {
+                if (state.route === "about" && !vaultPageEl.contains(e.target)) {
+                    e.preventDefault();
+                    clearDropHighlight();
+                }
+            });
+            vaultPageEl.addEventListener("dragenter", (e) => {
+                e.preventDefault();
+                vaultDragDepth++;
+                vaultPageEl.classList.add("af-vault-drop-active");
+            });
+            vaultPageEl.addEventListener("dragover", (e) => {
+                e.preventDefault();
+                if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+            });
+            vaultPageEl.addEventListener("dragleave", (e) => {
+                e.preventDefault();
+                vaultDragDepth = Math.max(0, vaultDragDepth - 1);
+                if (vaultDragDepth === 0) clearDropHighlight();
+            });
+            vaultPageEl.addEventListener("drop", async (e) => {
+                e.preventDefault();
+                clearDropHighlight();
+                const files = Array.from(e.dataTransfer?.files || []);
+                const pathsList = files
+                    .map((f) => window.fontVault?.getPathForFile?.(f) || f.path || "")
+                    .filter(Boolean);
+                if (pathsList.length === 0) {
+                    toast("Could not read dropped file or folder paths");
+                    return;
+                }
+                try {
+                    toast(`Importing ${pathsList.length} dropped item${pathsList.length === 1 ? "" : "s"}…`);
+                    const res = await window.fontVault?.importLocalPaths?.(pathsList);
+                    if (res?.ok && !res.canceled) {
+                        const imp = Number(res.importedFamilies || 0);
+                        const skip = Number(res.skippedFiles || 0);
+                        if (imp > 0) {
+                            toast(`Imported ${imp} font ${imp === 1 ? "family" : "families"}${skip > 0 ? ` (${skip} skipped)` : ""}`);
+                        } else if (skip > 0) {
+                            toast(`No fonts imported (${skip} unsupported or corrupt ${skip === 1 ? "file" : "files"} skipped)`);
+                        } else {
+                            toast("No new fonts found in dropped items");
+                        }
+                        await refreshLocalVaultState();
+                    }
+                } catch (err) {
+                    toast(err?.message || "Drag-and-drop import failed");
+                }
+            });
+        }
+
         // Search
         const topSearch = $("af-top-search");
         const topClear = $("af-top-search-clear");
@@ -4253,9 +4320,10 @@
         }
 
         async function refreshSettingsModal() {
+            syncSettingsControlsFromState(null, null);
             const [stRes, snapRes, wfRes, tgRes] = await Promise.all([
                 window.fontVault?.getState?.().catch(() => null),
-                window.fontVault?.v8GetSnapshotState?.().catch(() => null),
+                window.fontVault?.v8GetSnapshotState?.({ light: true }).catch(() => null),
                 window.fontVault?.listWatchedFolders?.().catch(() => null),
                 window.fontVault?.tgGetStatus?.().catch(() => null),
             ]);
@@ -4828,13 +4896,15 @@
 
         // Background R2 delta-sync check so installed apps pick up new snapshots automatically
         if (dRes?.ok && window.fontVault.v8SyncSnapshots) {
-            window.fontVault.v8SyncSnapshots().then(async (syncRes) => {
-                if (syncRes?.ok && syncRes?.updated) {
-                    const freshDiscover = await window.fontVault.v8GetDiscoverPayload();
-                    if (freshDiscover?.ok) state.discover = freshDiscover;
-                    await loadFullCatalogIndex();
-                }
-            }).catch(() => {});
+            setTimeout(() => {
+                window.fontVault.v8SyncSnapshots().then(async (syncRes) => {
+                    if (syncRes?.ok && syncRes?.catalogUpdated) {
+                        const freshDiscover = await window.fontVault.v8GetDiscoverPayload();
+                        if (freshDiscover?.ok) state.discover = freshDiscover;
+                        await loadFullCatalogIndex();
+                    }
+                }).catch(() => {});
+            }, 2500);
         }
     }
 

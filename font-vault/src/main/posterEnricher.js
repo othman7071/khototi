@@ -32,12 +32,13 @@ const { app } = require("electron");
 const USER_AGENT =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-const CACHE_VERSION = 4;
+const CACHE_VERSION = 7;
 const GOAL_COUNT = 5;
 const HIT_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const YANDEX_REVALIDATE_MS = 24 * 60 * 60 * 1000; // 24 hours: retry Bing for Yandex-cached fonts
 const MISS_TTL_MS = 15 * 60 * 1000; // 15 minutes (prevents 7-day miss poisoning on soft-blocks)
 const MAX_CONCURRENT = 6;
-const MIN_GAP_MS = 40;
+const MIN_GAP_MS = 50;
 
 // Tier-1 Official Font Stores, Foundries & Type Presentation Galleries
 // (FontsInUse and Typewolf are EXCLUDED because they show photos/sites *using* fonts, not font posters)
@@ -47,6 +48,7 @@ const TIER1_PROMO_HOSTS = [
     "fontspring.com",
     "creativemarket.com",
     "behance.net",
+    "dribbble.com",
     "29lt.com",
     "type-together.com",
     "boutrosfonts.com",
@@ -61,6 +63,7 @@ const TIER1_PROMO_HOSTS = [
     "dinamo.ch",
     "atipofoundry.com",
     "paratype.com",
+    "paratype.ru",
     "latinotype.com",
     "daltonmaag.com",
     "typography.com",
@@ -96,10 +99,30 @@ const TIER1_PROMO_HOSTS = [
     "rantaustudio.com",
 ];
 
+// Tier-1B High-Craft Editorial Type Specimen & Curated Free-Font Showcase Hosts
+// (Strictly curated promo posters/specimens; scraper/auto-generated-background blogs are excluded)
+const TIER1_SHOWCASE_HOSTS = [
+    "fonts.adobe.com",
+    "blog.adobe.com",
+    "fontsquirrel.com",
+    "fontesk.com",
+    "befonts.com",
+    "pimpmytype.com",
+    "typogram.co",
+    "fontsarena.com",
+    "beautifulwebtype.com",
+    "unblast.com",
+];
+
+const OFFICIAL_TRUSTED_SHOWCASE_HOSTS = new Set(["fonts.adobe.com", "blog.adobe.com", "fontsquirrel.com"]);
+
 // Tier-2 Craft Font Marketplaces — require foundry match (or Arabic signal for Arabic fonts)
 const TIER2_CRAFT_HOSTS = ["creativefabrica.com", "fontbundles.net", "fontspace.com"];
 
-const DEDICATED_FONT_STORES = new Set(TIER1_PROMO_HOSTS.filter((h) => h !== "behance.net"));
+const DEDICATED_FONT_STORES = new Set([
+    ...TIER1_PROMO_HOSTS.filter((h) => h !== "behance.net" && h !== "dribbble.com"),
+    ...TIER1_SHOWCASE_HOSTS,
+]);
 
 const EXCLUDED_FOUNDRY_HOSTS = new Set([
     "fontsinuse.com",
@@ -126,36 +149,114 @@ const GENERIC_FOUNDRY_NAMES = new Set([
     "free",
 ]);
 
-// Extra style words that indicate a *different* sibling font when not present in payload.family
-const SIBLING_MODIFIERS = [
-    "signature",
-    "script",
-    "calligraphy",
-    "brush",
-    "handwritten",
-    "handwriting",
-    "duo",
-    "tattoo",
-    "gothic",
-    "blackletter",
-    "pixel",
-    "graffiti",
-    "stencil",
-    "retro",
-    "vintage",
-    "slab",
-    "mono",
-    "monospace",
-    "condensed",
-    "rounded",
-    "outline",
-    "shadow",
-    "3d",
-    "horror",
-    "comic",
-    "cartoon",
-    "wedding",
-];
+// Words allowed immediately BEFORE or AFTER the target font family name in a page title/URL.
+// Any other adjacent word (e.g. "Bitter Kiss", "Cinema Outfit", "Noto Sans Javanese", "Pixapp Inter")
+// indicates a different font family and is rejected.
+const ALLOWED_PREFIX_WORDS = new Set([
+    "free",
+    "download",
+    "font",
+    "fonts",
+    "typeface",
+    "specimen",
+    "the",
+    "by",
+    "from",
+    "for",
+    "introducing",
+    "meet",
+    "new",
+    "google",
+    "adobe",
+    "ff",
+    "itc",
+    "linotype",
+    "monotype",
+    "mt",
+    "pt",
+    "st",
+    "vf",
+    "typography",
+    "type",
+    "with",
+    "using",
+    "featuring",
+    "of",
+    "about",
+    "family",
+    "reviewing",
+    "review",
+]);
+
+const ALLOWED_SUFFIX_WORDS = new Set([
+    "font",
+    "fonts",
+    "fontfamily",
+    "typeface",
+    "type",
+    "specimen",
+    "family",
+    "free",
+    "download",
+    "webfont",
+    "desktop",
+    "pro",
+    "variable",
+    "vf",
+    "by",
+    "from",
+    "for",
+    "in",
+    "on",
+    "and",
+    "with",
+    "behance",
+    "myfonts",
+    "fontspring",
+    "youworkforthem",
+    "creativemarket",
+    "poster",
+    "posters",
+    "showcase",
+    "presentation",
+    "design",
+    "foundry",
+    "google",
+    "adobe",
+    "new",
+    "full",
+    "complete",
+    "set",
+    "pack",
+    "collection",
+    "style",
+    "styles",
+    "weights",
+    "regular",
+    "bold",
+    "italic",
+    "light",
+    "medium",
+    "black",
+    "thin",
+    "heavy",
+    "images",
+    "web",
+    "a",
+    "an",
+    "is",
+    "goes",
+    "0",
+    "glyph",
+    "character",
+    "overview",
+    "review",
+    "fontesk",
+    "befonts",
+    "unblast",
+    "fontsarena",
+    "typographica",
+]);
 
 // Reject Behance projects that are client/branding/packaging projects *using* a font rather than presenting the font
 const NON_FONT_PROJECT_RE =
@@ -221,6 +322,17 @@ function tokenizeWords(str) {
         .filter(Boolean);
 }
 
+function decodeHtmlEntities(s) {
+    return String(s || "")
+        .replace(/&quot;/g, '"')
+        .replace(/&#34;/g, '"')
+        .replace(/&#39;/g, "'")
+        .replace(/&apos;/g, "'")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&amp;/g, "&");
+}
+
 function decodeHtmlUrl(u) {
     return String(u || "")
         .replace(/\\u002F/gi, "/")
@@ -232,7 +344,7 @@ function decodeHtmlUrl(u) {
 }
 
 function isBadImageUrl(u) {
-    return /360x344|top_hat|duck|logo|avatar|icon|badge|placeholder|opengraph|google-fonts|fontshub|fondfont|favicon|sprite|nameplate|profile_pic|user_avatar|banner_ad|\/avatars\/|\/static\/samples\/|\/use-media-items\/|fontsinuse\.com|typewolf\.com|cardshot|pps\.services\.adobe\.com|\/api\/profile\/|see\.fontimg\.com|fontbrain\.com|tint\.fontspring\.com|fontsquirrel\.com|dafontfile\.org|elements-preview-images-0\.imgix\.net|blogger\.googleusercontent\.com|sun9-\d+\.userapi\.com|creativefabrica\.com\/wp-content\/uploads\//i.test(
+    return /360x344|top_hat|duck|logo|avatar|icon|badge|placeholder|opengraph|newsletter|google-fonts|fontshub|fondfont|favicon|sprite|nameplate|profile_pic|user_avatar|banner_ad|\/avatars\/|\/static\/samples\/|\/use-media-items\/|fontsinuse\.com|typewolf\.com|cardshot|pps\.services\.adobe\.com|\/api\/profile\/|see\.fontimg\.com|fontbrain\.com|tint\.fontspring\.com|fontsquirrel\.com(?!\/poster_imgs\/)|dafontfile\.org|elements-preview-images-0\.imgix\.net|blogger\.googleusercontent\.com|sun9-\d+\.userapi\.com|creativefabrica\.com\/wp-content\/uploads\//i.test(
         u
     );
 }
@@ -315,9 +427,10 @@ async function politeFetch(url, timeoutMs = 8000) {
  * AND does not attach a conflicting sibling-font modifier (e.g. "Signature", "Script")
  * that isn't part of the target font family name.
  */
-function hasStrictFontTitleMatch(title, pageUrl, famTokens, famSet) {
+function hasStrictFontTitleMatch(title, pageUrl, famTokens, famSet, foundryTokens = []) {
     const titleTokens = tokenizeWords(title);
     const urlTokens = tokenizeWords(pageUrl);
+    const foundrySet = new Set(foundryTokens);
 
     const findPhraseIdx = (tokens) => {
         if (famTokens.length === 0 || tokens.length < famTokens.length) return -1;
@@ -334,23 +447,25 @@ function hasStrictFontTitleMatch(title, pageUrl, famTokens, famSet) {
         return -1;
     };
 
+    const isAllowedPrefix = (w) => !w || famSet.has(w) || foundrySet.has(w) || ALLOWED_PREFIX_WORDS.has(w);
+    const isAllowedSuffix = (w) => !w || famSet.has(w) || foundrySet.has(w) || ALLOWED_SUFFIX_WORDS.has(w);
+
     const tIdx = findPhraseIdx(titleTokens);
     const uIdx = findPhraseIdx(urlTokens);
     if (tIdx === -1 && uIdx === -1) return { matched: false, exactTitleLead: false };
 
     if (tIdx !== -1) {
-        const nextWord = titleTokens[tIdx + famTokens.length] || "";
         const prevWord = tIdx > 0 ? titleTokens[tIdx - 1] : "";
-        if (
-            (nextWord && SIBLING_MODIFIERS.includes(nextWord) && !famSet.has(nextWord)) ||
-            (prevWord && SIBLING_MODIFIERS.includes(prevWord) && !famSet.has(prevWord))
-        ) {
+        const nextWord = titleTokens[tIdx + famTokens.length] || "";
+        if (!isAllowedPrefix(prevWord) || !isAllowedSuffix(nextWord)) {
             return { matched: false, exactTitleLead: false };
         }
-    }
-    if (uIdx !== -1 && tIdx === -1) {
+    } else if (uIdx !== -1) {
+        const prevU = uIdx > 0 ? urlTokens[uIdx - 1] : "";
         const nextU = urlTokens[uIdx + famTokens.length] || "";
-        if (nextU && SIBLING_MODIFIERS.includes(nextU) && !famSet.has(nextU)) {
+        const urlOkPrev = !prevU || /^\d+$/.test(prevU) || isAllowedPrefix(prevU);
+        const urlOkNext = !nextU || /^\d+$/.test(nextU) || isAllowedSuffix(nextU);
+        if (!urlOkPrev || !urlOkNext) {
             return { matched: false, exactTitleLead: false };
         }
     }
@@ -358,16 +473,27 @@ function hasStrictFontTitleMatch(title, pageUrl, famTokens, famSet) {
     return { matched: true, exactTitleLead: tIdx === 0 };
 }
 
-function isFontPresentationPage(title, pageUrl, host, foundryHost) {
+function isFontPresentationPage(title, pageUrl, host, foundryHost, famTokens = []) {
     const titleLow = String(title || "").toLowerCase();
     const combined = `${titleLow} ${String(pageUrl || "").toLowerCase()}`;
 
-    if (hostMatches(host, "behance.net")) {
-        // Behance MUST be a dedicated font / typeface / specimen project — never branding/packaging/web using the font
+    if (hostMatches(host, "behance.net") || hostMatches(host, "dribbble.com")) {
+        if (/behance\.net\/search\b/i.test(String(pageUrl || ""))) return false;
+        // Behance/Dribbble MUST be a dedicated font / typeface / specimen project — never branding/packaging/web using the font
         if (NON_FONT_PROJECT_RE.test(titleLow)) return false;
-        return /\b(font|fonts|fontfamily|typeface|type\s+specimen|specimen|type\s+family|type\s+system|type\s+design|foundry|typography\s+poster)\b|خط/i.test(
-            titleLow
-        );
+        if (
+            /\b(font|fonts|fontfamily|typeface|type\s+specimen|specimen|type\s+family|type\s+system|type\s+design|foundry|typography\s+poster)\b|خط/i.test(
+                titleLow
+            )
+        ) {
+            return true;
+        }
+        // Allow bare exact-title Behance gallery like "Open Sans :: Behance" for multi-word font names
+        if (hostMatches(host, "behance.net") && famTokens.length >= 2) {
+            const cleaned = tokenizeWords(titleLow.replace(/::\s*behance$/i, ""));
+            if (cleaned.length === famTokens.length && cleaned.every((t, i) => t === famTokens[i])) return true;
+        }
+        return false;
     }
 
     if (DEDICATED_FONT_STORES.has(host)) return true;
@@ -398,33 +524,44 @@ function scorePromoCandidate(imgUrl, pageUrl, title, w, h, payload, famTokens, f
     const hasArabicSignal = /\barabic\b|عربي|عربى|خط/i.test(combinedLow);
 
     let hostTierScore = 0;
+    let tier = "craft";
     if (foundryHost && hostMatches(host, foundryHost)) {
-        hostTierScore = 38;
+        hostTierScore = 40;
+        tier = "foundry";
+    } else if (hostMatches(host, "myfonts.com")) {
+        hostTierScore = 36;
+        tier = "myfonts";
     } else if (TIER1_PROMO_HOSTS.some((d) => hostMatches(host, d))) {
         hostTierScore = 26;
+        tier = "official";
+    } else if (TIER1_SHOWCASE_HOSTS.some((d) => hostMatches(host, d))) {
+        const isOfficialShowcase = [...OFFICIAL_TRUSTED_SHOWCASE_HOSTS].some((d) => hostMatches(host, d));
+        hostTierScore = isOfficialShowcase ? 26 : 20;
+        tier = isOfficialShowcase ? "official" : "curated";
     } else if (TIER2_CRAFT_HOSTS.some((d) => hostMatches(host, d))) {
         // Craft marketplaces require foundry match (or Arabic signal for AR fonts) to avoid generic-name collisions
         if (!foundryMatched && !(isArabicFont && hasArabicSignal)) return null;
         hostTierScore = 15;
+        tier = "craft";
     } else {
         return null;
     }
 
-    if (!isFontPresentationPage(title, pageUrl, host, foundryHost)) return null;
+    if (!isFontPresentationPage(title, pageUrl, host, foundryHost, famTokens)) return null;
 
-    const matchInfo = hasStrictFontTitleMatch(title, pageUrl, famTokens, famSet);
+    const matchInfo = hasStrictFontTitleMatch(title, pageUrl, famTokens, famSet, foundryTokens);
     if (!matchInfo.matched) return null;
 
     let score = hostTierScore + (matchInfo.exactTitleLead ? 12 : 0);
     if (foundryMatched) score += 22;
     if (isArabicFont && hasArabicSignal) score += 16;
-    if (/myfonts\.com|youworkforthem\.com|fontspring\.com|creativemarket\.com/i.test(host)) score += 10;
+    if (/myfonts\.com|youworkforthem\.com|fontspring\.com|creativemarket\.com|fonts\.adobe\.com/i.test(host)) score += 10;
     if (/behance\.net/i.test(host) && /specimen|font\s*family|typeface/i.test(title)) score += 8;
     if (/\/images\/pim\//i.test(imgUrl)) score += 10; // Direct MyFonts official promo slide
     if (/width=1200|max_3840|\/1400\/|\/fs\//i.test(imgUrl)) score += 4;
     if (/\.(webp|jpg|jpeg|png)(\?|$)/i.test(imgUrl)) score += 3;
 
-    return { url: imgUrl, score, host };
+    return { url: imgUrl, score, host, tier };
 }
 
 async function queryFontPromoIndex(query, payload, famTokens, famSet, foundryTokens, foundryHost, colorOnly = true) {
@@ -457,9 +594,10 @@ async function queryFontPromoIndex(query, payload, famTokens, famSet, foundryTok
     return candidates;
 }
 
-async function queryYandexPromoIndex(query, payload, famTokens, famSet, foundryTokens, foundryHost) {
+async function queryYandexPromoIndex(query, payload, famTokens, famSet, foundryTokens, foundryHost, colorOnly = true) {
     if (yandexDisabledForSession) return [];
-    const url = `https://yandex.com/images/search?text=${encodeURIComponent(query)}`;
+    const colorParam = colorOnly ? "&icolor=color" : "";
+    const url = `https://yandex.com/images/search?text=${encodeURIComponent(query)}${colorParam}`;
     const res = await politeFetch(url, 8000);
     if (res.rateLimited) {
         yandexDisabledForSession = true;
@@ -470,8 +608,8 @@ async function queryYandexPromoIndex(query, payload, famTokens, famSet, foundryT
     const candidates = [];
     for (const m of res.text.matchAll(/data-state="([^"]+)"/g)) {
         try {
-            const decoded = decodeHtmlUrl(m[1]).replace(/&#34;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">");
-            const obj = JSON.parse(decoded);
+            // Decode HTML attribute entities only; preserve JSON backslash escapes for JSON.parse
+            const obj = JSON.parse(decodeHtmlEntities(m[1]));
             const entities = obj?.initialState?.serpList?.items?.entities;
             if (!entities || typeof entities !== "object") continue;
             for (const ent of Object.values(entities)) {
@@ -504,9 +642,19 @@ async function queryYandexPromoIndex(query, payload, famTokens, famSet, foundryT
 }
 
 function dedupeCandidates(ranked, limit = GOAL_COUNT) {
+    // Tier priority: foundry > myfonts (dedicated tier) > official > curated > craft
+    let pool = ranked;
+    for (const t of ["foundry", "myfonts", "official", "curated"]) {
+        const subset = ranked.filter((c) => c.tier === t);
+        if (subset.length > 0) {
+            pool = subset;
+            break;
+        }
+    }
+
     const out = [];
     const seenStems = new Set();
-    for (const c of ranked) {
+    for (const c of pool) {
         const stem = imageStemKey(c.url) || c.url.toLowerCase();
         if (seenStems.has(stem)) continue;
         seenStems.add(stem);
@@ -516,8 +664,9 @@ function dedupeCandidates(ranked, limit = GOAL_COUNT) {
     return out;
 }
 
-async function fetchFontPromoPosters(payload, limit = GOAL_COUNT) {
-    if (searchIndexDisabledForSession && yandexDisabledForSession) return { urls: [], source: "none" };
+async function fetchFontPromoPosters(payload, limit = GOAL_COUNT, opts = {}) {
+    const bingOnly = Boolean(opts && opts.bingOnly);
+    if (searchIndexDisabledForSession && (bingOnly || yandexDisabledForSession)) return { urls: [], source: "none" };
     const family = String(payload.family || "").trim();
     const famTokens = tokenizeWords(family);
     if (famTokens.length === 0 || normalizeKey(family).length < 3) return { urls: [], source: "none" };
@@ -567,9 +716,53 @@ async function fetchFontPromoPosters(payload, limit = GOAL_COUNT) {
     }
 
     // Yandex fallback when Bing is blocked or returned zero trusted posters (same host/title rules)
-    if (!yandexDisabledForSession) {
-        const qYandex = isArabic ? `"${family}" font family behance` : `"${family}" type specimen`;
-        const yRanked = await queryYandexPromoIndex(qYandex, payload, famTokens, famSet, foundryTokens, foundryHost);
+    if (!bingOnly && !yandexDisabledForSession) {
+        let yRanked = [];
+
+        // 1. Primary pass: search WITH foundry name (and foundryHost) first when foundry is known
+        if (hasRealFoundry) {
+            const foundryPass = [
+                `"${family}" ${rawFoundry} site:myfonts.com`,
+                `"${family}" ${rawFoundry} site:fonts.adobe.com`,
+                `"${family}" ${rawFoundry} font`,
+            ];
+            if (foundryHost) foundryPass.unshift(`"${family}" site:${foundryHost}`);
+            if (isArabic) foundryPass.push(`"${family}" ${rawFoundry} arabic font`);
+
+            const fResults = await Promise.all(
+                foundryPass.map((yq) => queryYandexPromoIndex(yq, payload, famTokens, famSet, foundryTokens, foundryHost, true))
+            );
+            yRanked.push(...fResults.flat());
+        } else if (foundryHost) {
+            const hRes = await queryYandexPromoIndex(`"${family}" site:${foundryHost}`, payload, famTokens, famSet, foundryTokens, foundryHost, true);
+            yRanked.push(...hRes);
+        }
+
+        // 2. Last resort: search WITHOUT foundry name only if foundry-scoped queries returned 0 thumbnails
+        if (dedupeCandidates(yRanked, limit).length === 0 && !yandexDisabledForSession) {
+            const noFoundryPass = [
+                `"${family}" site:myfonts.com`,
+                `"${family}" site:fonts.adobe.com`,
+                `"${family}" font behance`,
+                `"${family}" typeface`,
+            ];
+            if (isArabic) noFoundryPass.push(`"${family}" arabic font`);
+
+            const nfResults = await Promise.all(
+                noFoundryPass.map((yq) => queryYandexPromoIndex(yq, payload, famTokens, famSet, foundryTokens, foundryHost, true))
+            );
+            yRanked.push(...nfResults.flat());
+        }
+
+        if (dedupeCandidates(yRanked, limit).length === 0 && !yandexDisabledForSession) {
+            const more = await queryYandexPromoIndex(`"${family}" font`, payload, famTokens, famSet, foundryTokens, foundryHost, true);
+            yRanked.push(...more);
+        }
+        if (dedupeCandidates(yRanked, limit).length === 0 && !yandexDisabledForSession) {
+            const bw = await queryYandexPromoIndex(`"${family}" font`, payload, famTokens, famSet, foundryTokens, foundryHost, false);
+            yRanked.push(...bw);
+        }
+        yRanked.sort((a, b) => b.score - a.score);
         const yUrls = dedupeCandidates(yRanked, limit);
         if (yUrls.length > 0) {
             return { urls: yUrls, source: "yandex_fallback" };
@@ -587,8 +780,14 @@ async function fetchVerifiedPostersForFont(payload = {}) {
     const existing = cache.entries[key];
     const now = Date.now();
     if (existing && typeof existing.checkedAt === "number") {
+        const isYandexDueForBing =
+            existing.urls &&
+            existing.urls.length > 0 &&
+            existing.source === "yandex_fallback" &&
+            !searchIndexDisabledForSession &&
+            now - existing.checkedAt >= YANDEX_REVALIDATE_MS;
         const ttl = existing.urls && existing.urls.length > 0 ? HIT_TTL_MS : MISS_TTL_MS;
-        if (now - existing.checkedAt < ttl) {
+        if (!isYandexDueForBing && now - existing.checkedAt < ttl) {
             return { ok: true, urls: existing.urls || [], source: existing.source || "cache", cached: true };
         }
     }
@@ -598,6 +797,21 @@ async function fetchVerifiedPostersForFont(payload = {}) {
     const task = (async () => {
         await acquireSlot();
         try {
+            // If upgrading a stale Yandex hit, try Bing only first and keep Yandex URLs if Bing yields nothing
+            if (existing?.urls?.length > 0 && existing.source === "yandex_fallback") {
+                const bingRes = await fetchFontPromoPosters(payload, GOAL_COUNT, { bingOnly: true });
+                if (bingRes.urls.length > 0) {
+                    cache.entries[key] = { urls: bingRes.urls, source: bingRes.source, checkedAt: Date.now() };
+                    scheduleSaveCache();
+                    return { ok: true, urls: bingRes.urls, source: bingRes.source, cached: false, searchIndexRateLimited: searchIndexDisabledForSession };
+                }
+                if (!searchIndexDisabledForSession) {
+                    cache.entries[key].checkedAt = Date.now();
+                    scheduleSaveCache();
+                }
+                return { ok: true, urls: existing.urls, source: existing.source, cached: true, searchIndexRateLimited: searchIndexDisabledForSession };
+            }
+
             const { urls, source } = await fetchFontPromoPosters(payload, GOAL_COUNT);
 
             // Never poison cache with empty misses when a provider was rate-limited
@@ -623,4 +837,41 @@ async function fetchVerifiedPostersForFont(payload = {}) {
     return task;
 }
 
-module.exports = { fetchVerifiedPostersForFont };
+function isBingDisabled() {
+    return searchIndexDisabledForSession;
+}
+
+async function tryUpgradeFromBing(payload = {}) {
+    const key = String(payload.canonicalId || payload.id || "").trim();
+    if (!key || !payload.family || searchIndexDisabledForSession) {
+        return { ok: false, urls: [], source: "none", rateLimited: searchIndexDisabledForSession };
+    }
+    const flightKey = `bing:${key}`;
+    if (inFlight.has(flightKey)) return inFlight.get(flightKey);
+
+    const task = (async () => {
+        await acquireSlot();
+        try {
+            const { urls, source } = await fetchFontPromoPosters(payload, GOAL_COUNT, { bingOnly: true });
+            if (urls.length > 0) {
+                const cache = ensureCacheLoaded();
+                cache.entries[key] = { urls, source, checkedAt: Date.now() };
+                scheduleSaveCache();
+            }
+            return { ok: urls.length > 0, urls, source, rateLimited: searchIndexDisabledForSession };
+        } finally {
+            releaseSlot();
+            inFlight.delete(flightKey);
+        }
+    })();
+
+    inFlight.set(flightKey, task);
+    return task;
+}
+
+module.exports = {
+    fetchVerifiedPostersForFont,
+    tryUpgradeFromBing,
+    isBingDisabled,
+    YANDEX_REVALIDATE_MS,
+};

@@ -115,7 +115,7 @@ contextBridge.exposeInMainWorld("fontVault", {
     backfillFoundries: () => invoke("vault:backfill-foundries"),
 
     // Khototi v8.0 Snapshot Sync & Multi-Mirror Engine
-    v8GetSnapshotState: () => invoke("v8:get-snapshot-state"),
+    v8GetSnapshotState: (opts) => invoke("v8:get-snapshot-state", opts),
     v8GetDiscoverPayload: () => invoke("v8:get-discover-payload"),
     v8GetCatalogIndex: () => invoke("v8:get-catalog-index"),
     v8GetFontDetails: (familyId) => invoke("v8:get-font-details", familyId),

@@ -828,7 +828,8 @@ function getFontDetails(canonicalIdRaw) {
     };
 }
 
-function getSnapshotBootPayload() {
+function getSnapshotBootPayload(opts = {}) {
+    const light = Boolean(opts && opts.light);
     const snap = loadSnapshotData(false);
     if (!snap) {
         return {
@@ -838,6 +839,14 @@ function getSnapshotBootPayload() {
             popularity: { shelves: {}, packs: [] },
             foundries: [],
             catalogFonts: [],
+        };
+    }
+    if (light) {
+        return {
+            ok: true,
+            mode: snap.baseUrl ? "r2" : snap.mode,
+            snapshotBaseUrl: snap.baseUrl,
+            manifest: snap.manifest,
         };
     }
 
@@ -1208,9 +1217,41 @@ async function syncSnapshotsFromRemote() {
             downloaded.push(relName);
         }
 
+        if (downloaded.length === 0 && memoryCache) {
+            return {
+                ok: true,
+                mode: "r2",
+                updated: false,
+                catalogUpdated: false,
+                downloadedFiles: [],
+                manifest: remoteManifest,
+                popularity: memoryCache.popularity || { shelves: {}, packs: [] },
+                featuredFonts: getDiscoverBootPayload().featuredFonts,
+            };
+        }
+
         const tmpManifest = `${localManifestPath}.tmp`;
         fs.writeFileSync(tmpManifest, JSON.stringify(remoteManifest, null, 2), "utf8");
         fs.renameSync(tmpManifest, localManifestPath);
+
+        const catalogUpdated = downloaded.some((f) => f !== "posters_index.json.gz");
+        if (!catalogUpdated && memoryCache) {
+            const postersRaw = readJsonOrGzip(path.join(cacheDir, "posters_index.json.gz"));
+            memoryCache.postersIndex =
+                postersRaw && typeof postersRaw.posters === "object" && postersRaw.posters ? postersRaw.posters : {};
+            const payload = getDiscoverBootPayload();
+            return {
+                ok: true,
+                mode: "r2",
+                updated: downloaded.length > 0,
+                catalogUpdated: false,
+                downloadedFiles: downloaded,
+                manifest: remoteManifest,
+                popularity: payload.popularity,
+                featuredFonts: payload.featuredFonts,
+            };
+        }
+
         invalidateSnapshotCache();
         cachedSlimJsonPayload = null;
         const payload = getDiscoverBootPayload();
@@ -1218,6 +1259,7 @@ async function syncSnapshotsFromRemote() {
             ok: true,
             mode: "r2",
             updated: downloaded.length > 0,
+            catalogUpdated,
             downloadedFiles: downloaded,
             manifest: remoteManifest,
             popularity: payload.popularity,

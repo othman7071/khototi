@@ -1368,30 +1368,68 @@ async function importLocalSources(inputPaths, onProgress = null, opts = {}) {
                     tempDirs.push(tempDir);
                     try {
                         const extracted = await extractFontArchiveWithMedia(archItem.archivePath, tempDir);
-                        let mergedMeta = archItem.meta;
-                        if (extracted.images && extracted.images.length > 0) {
-                            const archiveCopied = extracted.images
-                                .slice(0, 8)
-                                .map((imgP, imgIdx) => copyPosterToVault(imgP, `${archItem.archivePath}|${imgIdx}`))
-                                .filter(Boolean);
-                            if (archiveCopied.length > 0) {
-                                const combined = Array.from(new Set([...(archItem.meta.thumbnails || []), ...archiveCopied]));
-                                mergedMeta = {
-                                    ...archItem.meta,
-                                    thumbnails: combined,
-                                    posterPath: combined[0] || archItem.meta.posterPath || "",
-                                };
+                        // Check if the extracted archive contains a Telegram chat export folder tree
+                        let tgFromArchive = loadTelegramExportFromDir(tempDir);
+                        if (!tgFromArchive) {
+                            try {
+                                for (const sub of fs.readdirSync(tempDir, { withFileTypes: true })) {
+                                    if (!sub.isDirectory()) continue;
+                                    const subExp = loadTelegramExportFromDir(path.join(tempDir, sub.name));
+                                    if (subExp && Array.isArray(subExp.entries) && subExp.entries.length > 0) {
+                                        tgFromArchive = subExp;
+                                        break;
+                                    }
+                                }
+                            } catch {}
+                        }
+                        if (tgFromArchive && Array.isArray(tgFromArchive.entries) && tgFromArchive.entries.length > 0) {
+                            for (const tgEntry of tgFromArchive.entries) {
+                                const tgExt = path.extname(tgEntry.filePath || tgEntry.fileName || "").toLowerCase();
+                                if (!FONT_ONLY.has(tgExt) || !tgEntry.filePath || !fs.existsSync(tgEntry.filePath)) continue;
+                                extractedFontTasks.push({
+                                    srcPath: tgEntry.filePath,
+                                    caption: tgEntry.caption || archItem.meta.caption || "",
+                                    meta: {
+                                        ...archItem.meta,
+                                        caption: tgEntry.caption || archItem.meta.caption || "",
+                                        posterPath: tgEntry.posterPath || archItem.meta.posterPath || "",
+                                        thumbnails:
+                                            Array.isArray(tgEntry.thumbnails) && tgEntry.thumbnails.length > 0
+                                                ? tgEntry.thumbnails
+                                                : archItem.meta.thumbnails || [],
+                                        channel: tgEntry.channelName || tgFromArchive.channelName || archItem.meta.channel || "",
+                                        messageId: tgEntry.messageId || archItem.meta.messageId || null,
+                                        messageDate: tgEntry.isoDate || archItem.meta.messageDate || null,
+                                        source: tgFromArchive.kind || archItem.meta.source || "telegram",
+                                    },
+                                });
                             }
-                        }
-                        for (const fPath of extracted.fonts) {
-                            extractedFontTasks.push({
-                                srcPath: fPath,
-                                caption: mergedMeta.caption || "",
-                                meta: mergedMeta,
-                            });
-                        }
-                        if (!extracted.fonts || extracted.fonts.length === 0) {
-                            skippedFiles++;
+                        } else {
+                            let mergedMeta = archItem.meta;
+                            if (extracted.images && extracted.images.length > 0) {
+                                const archiveCopied = extracted.images
+                                    .slice(0, 8)
+                                    .map((imgP, imgIdx) => copyPosterToVault(imgP, `${archItem.archivePath}|${imgIdx}`))
+                                    .filter(Boolean);
+                                if (archiveCopied.length > 0) {
+                                    const combined = Array.from(new Set([...(archItem.meta.thumbnails || []), ...archiveCopied]));
+                                    mergedMeta = {
+                                        ...archItem.meta,
+                                        thumbnails: combined,
+                                        posterPath: combined[0] || archItem.meta.posterPath || "",
+                                    };
+                                }
+                            }
+                            for (const fPath of extracted.fonts) {
+                                extractedFontTasks.push({
+                                    srcPath: fPath,
+                                    caption: mergedMeta.caption || "",
+                                    meta: mergedMeta,
+                                });
+                            }
+                            if (!extracted.fonts || extracted.fonts.length === 0) {
+                                skippedFiles++;
+                            }
                         }
                         const archName = path.basename(archItem.archivePath);
                         const st = fs.statSync(archItem.archivePath);
@@ -3278,6 +3316,35 @@ function deduplicateLibraryPhotos() {
     };
 }
 
+async function deduplicateLibraryPhotosAsync({ batchSize = 8, delayMs = 30 } = {}) {
+    const { deduplicateFamilyThumbnails } = require("./photoDeduplicator");
+    const db = loadVaultDb();
+    const packDedup = deduplicatePackPosters(db);
+    let touchedFamilies = 0;
+    let removedCount = 0;
+    const families = db.families || [];
+    for (let i = 0; i < families.length; i += batchSize) {
+        const end = Math.min(i + batchSize, families.length);
+        for (let j = i; j < end; j++) {
+            const res = deduplicateFamilyThumbnails(families[j]);
+            if (res.changed) touchedFamilies++;
+            if (res.removedPaths.length > 0) removedCount += res.removedPaths.length;
+        }
+        if (end < families.length) {
+            await new Promise((r) => setTimeout(r, delayMs));
+        }
+    }
+    db.photosDeduplicatedAt = new Date().toISOString();
+    saveVaultDb(db);
+    return {
+        ok: true,
+        touchedFamilies,
+        removedCount,
+        deletedOrphanFiles: 0,
+        packDedupCount: packDedup,
+    };
+}
+
 module.exports = {
     loadConfig,
     saveConfig,
@@ -3323,6 +3390,7 @@ module.exports = {
     deduplicateVaultFonts,
     deduplicateLibrary,
     deduplicateLibraryPhotos,
+    deduplicateLibraryPhotosAsync,
     discoverCandidateExportDirs,
     buildTelegramExportIndex,
     matchSingleFamilyLocalPhotos,

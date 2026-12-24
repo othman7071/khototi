@@ -23,7 +23,7 @@ const USER_AGENT =
 const MAX_CACHE_BYTES = 150 * 1024 * 1024; // 150 MB hard cap
 const MAX_SINGLE_FILE_BYTES = 5 * 1024 * 1024; // 5 MB max per poster
 const MIN_VALID_IMAGE_BYTES = 2048; // skip 1x1 pixels / empty responses
-const MAX_CONCURRENT_DOWNLOADS = 2;
+const MAX_CONCURRENT_DOWNLOADS = 8;
 
 const BEHANCE_PLACEHOLDER_FINGERPRINTS = [
     { bytes: 6243, sha256: "b93335f60b26a80be66daf25144033e4b09b1abeee9812c56dbdcb2cb334952c" },
@@ -117,22 +117,72 @@ function getCachedUrls(canonicalIdRaw) {
     if (!id) return null;
     const rec = store.byFont[id];
     if (!rec || !Array.isArray(rec.urls) || rec.urls.length === 0) return null;
-    return { urls: rec.urls, source: rec.source || "saved_local" };
+    return {
+        urls: rec.urls,
+        source: rec.source || "saved_local",
+        updatedAt: Number(rec.updatedAt || rec.savedAt || 0),
+    };
+}
+
+function touchUpdatedAt(canonicalIdRaw) {
+    ensureInit();
+    const id = normalizeId(canonicalIdRaw);
+    if (!id || !store.byFont[id]) return;
+    store.byFont[id].updatedAt = Date.now();
+    scheduleSave();
+}
+
+function isUrlReferencedByOtherFont(url, skipId) {
+    for (const [fid, rec] of Object.entries(store.byFont)) {
+        if (fid === skipId) continue;
+        if (Array.isArray(rec?.urls) && rec.urls.includes(url)) return true;
+    }
+    return false;
+}
+
+function deleteCachedImageForUrl(url) {
+    const meta = store.byUrl[url];
+    if (!meta) return;
+    if (imgDir && meta.file) {
+        try {
+            const abs = path.join(imgDir, meta.file);
+            if (fs.existsSync(abs)) fs.unlinkSync(abs);
+        } catch {}
+    }
+    delete store.byUrl[url];
 }
 
 function saveUrls(canonicalIdRaw, urls, source = "promo_color") {
     ensureInit();
     const id = normalizeId(canonicalIdRaw);
-    if (!id || !Array.isArray(urls)) return;
+    if (!id || !Array.isArray(urls)) return { added: [], removed: [] };
     const clean = urls.filter((u) => typeof u === "string" && /^https?:\/\//i.test(u));
-    if (clean.length === 0) return;
+    if (clean.length === 0) return { added: [], removed: [] };
+
+    const nextUrls = [...new Set(clean)].slice(0, 5);
+    const nextSet = new Set(nextUrls);
+    const prevRec = store.byFont[id];
+    const prevUrls = Array.isArray(prevRec?.urls) ? prevRec.urls : [];
+    const prevSet = new Set(prevUrls);
+
+    const added = nextUrls.filter((u) => !prevSet.has(u));
+    const removed = prevUrls.filter((u) => !nextSet.has(u));
+
     store.byFont[id] = {
-        urls: [...new Set(clean)].slice(0, 5),
+        urls: nextUrls,
         source: String(source || "promo_color"),
-        savedAt: store.byFont[id]?.savedAt || Date.now(),
+        savedAt: prevRec?.savedAt || Date.now(),
         updatedAt: Date.now(),
     };
+
+    for (const oldUrl of removed) {
+        if (!isUrlReferencedByOtherFont(oldUrl, id)) {
+            deleteCachedImageForUrl(oldUrl);
+        }
+    }
+
     scheduleSave();
+    return { added, removed };
 }
 
 function resolveCachedFileUrls(urls) {
@@ -343,6 +393,7 @@ async function filterOutBehancePlaceholders(urls, canonicalIdRaw = "") {
 module.exports = {
     getCachedUrls,
     saveUrls,
+    touchUpdatedAt,
     resolveCachedFileUrls,
     warmImagesInBackground,
     filterOutBehancePlaceholders,

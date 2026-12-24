@@ -134,19 +134,50 @@ function hostMatches(h, d) {
     return Boolean(h) && (h === d || h.endsWith("." + d));
 }
 
+const ALLOWED_PREFIX_WORDS = new Set([
+    "free","download","font","fonts","typeface","specimen","the","by","from","for","introducing","meet","new","google","adobe",
+    "ff","itc","linotype","monotype","mt","pt","st","vf","typography","type","with","using","featuring","of","about","family"
+]);
+const ALLOWED_SUFFIX_WORDS = new Set([
+    "font","fonts","fontfamily","typeface","type","specimen","family","free","download","webfont","desktop","pro","variable","vf",
+    "by","from","for","in","on","and","with","behance","myfonts","fontspring","youworkforthem","creativemarket","poster","posters",
+    "showcase","presentation","design","foundry","google","adobe","new","full","complete","set","pack","collection","style","styles",
+    "weights","regular","bold","italic","light","medium","black","thin","heavy","images","web"
+]);
 function hasStrictTitleMatch(title, pageUrl, famTokens) {
     if (!famTokens.length) return false;
-    const check = (tokens) => {
+    const famSet = new Set(famTokens);
+    const findIdx = (tokens) => {
+        if (tokens.length < famTokens.length) return -1;
         for (let i = 0; i <= tokens.length - famTokens.length; i++) {
             let ok = true;
             for (let j = 0; j < famTokens.length; j++) {
                 if (tokens[i + j] !== famTokens[j]) { ok = false; break; }
             }
-            if (ok) return true;
+            if (ok) return i;
         }
-        return false;
+        return -1;
     };
-    return check(tokenizeWords(title)) || check(tokenizeWords(pageUrl));
+    const tTokens = tokenizeWords(title);
+    const tIdx = findIdx(tTokens);
+    if (tIdx !== -1) {
+        const prev = tIdx > 0 ? tTokens[tIdx - 1] : "";
+        const next = tTokens[tIdx + famTokens.length] || "";
+        if ((prev && !famSet.has(prev) && !ALLOWED_PREFIX_WORDS.has(prev)) || (next && !famSet.has(next) && !ALLOWED_SUFFIX_WORDS.has(next))) {
+            return false;
+        }
+        return true;
+    }
+    const uTokens = tokenizeWords(pageUrl);
+    const uIdx = findIdx(uTokens);
+    if (uIdx !== -1) {
+        const prev = uIdx > 0 ? uTokens[uIdx - 1] : "";
+        const next = uTokens[uIdx + famTokens.length] || "";
+        const okPrev = !prev || /^\d+$/.test(prev) || famSet.has(prev) || ALLOWED_PREFIX_WORDS.has(prev);
+        const okNext = !next || /^\d+$/.test(next) || famSet.has(next) || ALLOWED_SUFFIX_WORDS.has(next);
+        return okPrev && okNext;
+    }
+    return false;
 }
 
 function extractSpecimenImagesData(html) {
@@ -242,6 +273,7 @@ async function scoreAndVerify(rawItems, famTokens) {
         const host = extractHost(pageUrl);
         if (!TIER1_HOSTS.some((d) => hostMatches(host, d))) continue;
         if (hostMatches(host, "behance.net")) {
+            if (/behance\.net\/search\b/i.test(pageUrl)) continue;
             if (NON_FONT_PROJECT_RE.test(title)) continue;
             if (!/\b(font|fonts|typeface|specimen|type\s+family|type\s+design|foundry)\b|خط/i.test(title)) continue;
         }
@@ -292,39 +324,55 @@ async function fetchBing(t) {
     }
 }
 
+async function queryYandexHtml(q) {
+    const r = await fetch(
+        `https://yandex.com/images/search?text=${encodeURIComponent(q)}`,
+        { headers: { "User-Agent": USER_AGENT, Accept: "text/html,*/*", "Accept-Language": "en-US,en;q=0.9" }, signal: AbortSignal.timeout(8000) }
+    );
+    if (r.status === 429 || r.status === 403) {
+        status.yandexCooldownUntil = Date.now() + 5 * 60 * 1000;
+        return null;
+    }
+    const html = await r.text();
+    const rawItems = [];
+    for (const m of html.matchAll(/data-state="([^"]+)"/g)) {
+        try {
+            const obj = JSON.parse(decodeEntities(m[1]));
+            const entities = obj?.initialState?.serpList?.items?.entities;
+            if (!entities || typeof entities !== "object") continue;
+            for (const ent of Object.values(entities)) {
+                const vd = ent?.viewerData || {};
+                rawItems.push({
+                    imgUrl: ent?.origUrl || vd.img_href || vd.preview?.[0]?.url || "",
+                    pageUrl: ent?.snippet?.url || vd.snippet?.url || "",
+                    title: ent?.snippet?.title || ent?.alt || vd.snippet?.title || "",
+                    w: ent?.origWidth || ent?.width || 0,
+                    h: ent?.origHeight || ent?.height || 0,
+                });
+            }
+        } catch {}
+    }
+    return rawItems;
+}
+
 async function fetchYandex(t) {
     if (Date.now() < status.yandexCooldownUntil) return { urls: [] };
-    const q = t.ar ? `"${t.f}" font family behance` : `"${t.f}" type specimen`;
+    const ySites = ["behance.net", "myfonts.com", "creativemarket.com", "fontspring.com", "youworkforthem.com"];
+    if (t.ar) ySites.push("29lt.com", "boutrosfonts.com");
+    const qScoped = `"${t.f}" font (${ySites.map((s) => `site:${s}`).join(" | ")})`;
     try {
-        const r = await fetch(
-            `https://yandex.com/images/search?text=${encodeURIComponent(q)}`,
-            { headers: { "User-Agent": USER_AGENT, Accept: "text/html,*/*", "Accept-Language": "en-US,en;q=0.9" }, signal: AbortSignal.timeout(8000) }
-        );
-        if (r.status === 429 || r.status === 403) {
-            status.yandexCooldownUntil = Date.now() + 5 * 60 * 1000;
-            return { urls: [] };
+        const famTokens = tokenizeWords(t.f);
+        const scopedItems = await queryYandexHtml(qScoped);
+        if (scopedItems === null) return { urls: [] };
+        let urls = scopedItems.length > 0 ? await scoreAndVerify(scopedItems, famTokens) : [];
+        if (urls.length === 0 && Date.now() >= status.yandexCooldownUntil) {
+            const qPlain = t.ar ? `"${t.f}" font family` : `"${t.f}" type specimen`;
+            const plainItems = await queryYandexHtml(qPlain);
+            if (plainItems && plainItems.length > 0) {
+                urls = await scoreAndVerify(plainItems, famTokens);
+            }
         }
-        const html = await r.text();
-        const rawItems = [];
-        for (const m of html.matchAll(/data-state="([^"]+)"/g)) {
-            try {
-                const obj = JSON.parse(decodeEntities(m[1]));
-                const entities = obj?.initialState?.serpList?.items?.entities;
-                if (!entities || typeof entities !== "object") continue;
-                for (const ent of Object.values(entities)) {
-                    const vd = ent?.viewerData || {};
-                    rawItems.push({
-                        imgUrl: ent?.origUrl || vd.img_href || vd.preview?.[0]?.url || "",
-                        pageUrl: ent?.snippet?.url || vd.snippet?.url || "",
-                        title: ent?.snippet?.title || ent?.alt || vd.snippet?.title || "",
-                        w: ent?.origWidth || ent?.width || 0,
-                        h: ent?.origHeight || ent?.height || 0,
-                    });
-                }
-            } catch {}
-        }
-        if (rawItems.length === 0) return { urls: [], rawEmpty: true };
-        const urls = await scoreAndVerify(rawItems, tokenizeWords(t.f));
+        if (scopedItems.length === 0 && urls.length === 0) return { urls: [], rawEmpty: true };
         return urls.length ? { urls, src: "yandex_fallback" } : { urls: [] };
     } catch {
         return { urls: [] };

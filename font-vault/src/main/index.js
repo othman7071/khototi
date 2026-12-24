@@ -74,7 +74,12 @@ const {
 } = require("./vaultStore");
 const { inspectFontGlyphs, renderSpecimenSvg } = require("./fontParser");
 const { getFoundryProfile, getFoundryLogoFast, getFontEditorialBio } = require("./foundryService");
-const { fetchVerifiedPostersForFont } = require("./posterEnricher");
+const {
+    fetchVerifiedPostersForFont,
+    tryUpgradeFromBing,
+    isBingDisabled,
+    YANDEX_REVALIDATE_MS,
+} = require("./posterEnricher");
 const posterImageCache = require("./posterImageCache");
 const {
     loadSnapshotData,
@@ -449,16 +454,7 @@ app.whenReady().then(async () => {
                         emitToRenderer("vault-updated-batch", { systemScan: sysRes });
                     }
                 }
-                if (!db.photosDeduplicatedAt) {
-                    setTimeout(() => {
-                        try {
-                            const photoRes = deduplicateLibraryPhotos();
-                            if (photoRes && photoRes.removedCount > 0) {
-                                emitToRenderer("vault-updated-batch", { photoDedup: photoRes });
-                            }
-                        } catch {}
-                    }, 1800);
-                }
+                // Photo deduplication already runs on Telegram/local import and watched-folder photo sync; skip on startup.
             } catch {}
             // Start live fs.watch + run fast incremental delta check on linked watch folders
             restartFolderWatchers();
@@ -493,15 +489,7 @@ app.whenReady().then(async () => {
         stepFoundries();
     }, 2200);
 
-    // Quietly keep Foundry & Multi-Language Catalog fresh in the background (with cooldown/staleness guards)
-    setTimeout(() => {
-        if (isAdobeAudit) return;
-        try {
-            if (needsBackgroundFoundryCatalogSync()) {
-                runQuietFoundryCatalogSync().catch(() => {});
-            }
-        } catch {}
-    }, 3800);
+    // (Removed dead runQuietFoundryCatalogSync reference)
 
     // Quietly check GitHub Releases for app updates on startup if enabled
     setTimeout(async () => {
@@ -1102,8 +1090,8 @@ ipcMain.handle("vault:backfill-foundries", async () => {
 });
 
 // Khototi v8.0 Snapshot Sync & Multi-Mirror Engine
-ipcMain.handle("v8:get-snapshot-state", async () => {
-    return getSnapshotBootPayload();
+ipcMain.handle("v8:get-snapshot-state", async (_ev, opts) => {
+    return getSnapshotBootPayload(opts || {});
 });
 
 ipcMain.handle("v8:get-discover-payload", async () => {
@@ -1142,20 +1130,36 @@ ipcMain.handle("v8:match-font-embedding", async (_ev, payload) => {
 
 ipcMain.handle("v8:fetch-font-posters", async (_ev, payload) => {
     const cid = payload?.canonicalId || payload?.id || "";
-    const prebaked = getPrebakedPosters(cid);
-    if (prebaked && prebaked.urls.length > 0) {
-        const clean = await posterImageCache.filterOutBehancePlaceholders(prebaked.urls, cid);
-        if (clean.length > 0) {
-            posterImageCache.saveUrls(cid, clean, prebaked.source || "prebaked_r2");
-            const resolved = posterImageCache.resolveCachedFileUrls(clean);
-            posterImageCache.warmImagesInBackground(clean, 3);
-            return { ok: true, urls: resolved, source: prebaked.source || "prebaked_r2", cached: true };
-        }
-    }
+    // Disabled temporarily while Railway poster-fetcher worker URLs are being cleaned up
+    // const prebaked = getPrebakedPosters(cid);
+    // if (prebaked && prebaked.urls.length > 0) { ... }
     const saved = posterImageCache.getCachedUrls(cid);
     if (saved && saved.urls.length > 0) {
         const clean = await posterImageCache.filterOutBehancePlaceholders(saved.urls, cid);
         if (clean.length > 0) {
+            if (
+                saved.source === "yandex_fallback" &&
+                !isBingDisabled() &&
+                Date.now() - (saved.updatedAt || 0) >= YANDEX_REVALIDATE_MS
+            ) {
+                tryUpgradeFromBing(payload || {})
+                    .then(async (bingRes) => {
+                        if (bingRes?.ok && Array.isArray(bingRes.urls) && bingRes.urls.length > 0) {
+                            const bingClean = await posterImageCache.filterOutBehancePlaceholders(bingRes.urls, cid);
+                            if (bingClean.length > 0) {
+                                const { added } = posterImageCache.saveUrls(cid, bingClean, bingRes.source || "promo_color");
+                                if (added.length > 0) {
+                                    posterImageCache.warmImagesInBackground(added, 3);
+                                }
+                                return;
+                            }
+                        }
+                        if (!isBingDisabled()) {
+                            posterImageCache.touchUpdatedAt(cid);
+                        }
+                    })
+                    .catch(() => {});
+            }
             const resolved = posterImageCache.resolveCachedFileUrls(clean);
             posterImageCache.warmImagesInBackground(clean, 3);
             return { ok: true, urls: resolved, source: saved.source || "saved_local", cached: true };

@@ -505,13 +505,18 @@ function findLocalPostersForFont(fontFilePath, rootFolder, folderCache = null, h
                 candidateImages.push(...directImgs);
             }
 
-            // 2. Collect images inside standard showcase subfolders (`pics/`, `images/`, `previews/`, `posters/`, ...)
+            // 2. Collect images inside showcase subfolders (`pics/`, `images/`, etc.), or any non-hidden subfolder if none found
             if (!multiPack) {
                 try {
-                    const subEntries = fs.readdirSync(cur, { withFileTypes: true });
+                    const subEntries = fs.readdirSync(cur, { withFileTypes: true }).filter((s) => s.isDirectory() && !s.name.startsWith("."));
                     for (const sub of subEntries) {
-                        if (!sub.isDirectory()) continue;
                         if (SHOWCASE_SUBDIR_NAMES.has(sub.name.toLowerCase())) {
+                            candidateImages.push(...collectValidImagesInDir(path.join(cur, sub.name)));
+                        }
+                    }
+                    if (candidateImages.length === 0) {
+                        for (const sub of subEntries) {
+                            if (SHOWCASE_SUBDIR_NAMES.has(sub.name.toLowerCase())) continue;
                             candidateImages.push(...collectValidImagesInDir(path.join(cur, sub.name)));
                         }
                     }
