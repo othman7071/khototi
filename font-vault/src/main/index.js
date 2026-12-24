@@ -112,7 +112,7 @@ const {
 } = require("./adobeBridge");
 const { TelegramService, parseProxyLink, fetchSoliSpiritProxies } = require("./telegramService");
 const { createSocks5HttpBridge } = require("./socksHttpBridge");
-const { checkForUpdates, downloadAndInstallUpdate } = require("./updaterService");
+const { checkForUpdates, downloadAndInstallUpdate, cleanupOldUpdateArtifacts } = require("./updaterService");
 const pkg = require("../../package.json");
 const {
     syncWatchedFolder,
@@ -494,6 +494,7 @@ app.whenReady().then(async () => {
     // Quietly check GitHub Releases for app updates on startup if enabled
     setTimeout(async () => {
         if (isAdobeAudit || isTestProfile) return;
+        setTimeout(() => { cleanupOldUpdateArtifacts().catch(() => {}); }, 8000);
         try {
             const cfg = loadConfig();
             if (cfg.settings?.autoCheckUpdates === false) return;
