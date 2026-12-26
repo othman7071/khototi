@@ -1455,8 +1455,10 @@
         host.innerHTML = "";
         const shelves = state.discover?.popularity?.shelves || state.discover?.shelves || {};
         const defs = [
-            { key: "popularOverall", title: "Trending now", sub: "Most popular Arabic & Latin typefaces" },
+            { key: "trendingGlobal", title: "Trending now", sub: "Trending and recently released typefaces" },
+            { key: "popularOverall", title: "Most popular", sub: "Globally recognized icons and web workhorses" },
             { key: "trendingArabic", title: "Trending Arabic", sub: "Contemporary Arabic calligraphy and editorial families" },
+            { key: "popularArabic", title: "Top Arabic", sub: "Highest-ranked Arabic typefaces across the catalog" },
             { key: "displayHeadlines", title: "Display headlines", sub: "High-impact letterforms for titles and posters" },
             { key: "sansSerif", title: "Sans serif essentials", sub: "Clean geometric and grotesque workhorses" },
             { key: "variableFonts", title: "Variable fonts", sub: "Flexible weight and width axes for modern layouts" },
@@ -1480,7 +1482,10 @@
             moreBtn.textContent = "View more";
             moreBtn.onclick = () => {
                 clearAllFilters();
-                if (def.key === "trendingArabic") state.language = "AR";
+                if (def.key === "trendingArabic" || def.key === "popularArabic") {
+                    state.language = "AR";
+                    if ($("flt-language")) $("flt-language").value = "AR";
+                }
                 if (def.key === "variableFonts") state.techVar = true;
                 if (def.key === "sansSerif") state.classes.add("Sans Serif");
                 if (def.key === "displayHeadlines") state.classes.add("Display");
@@ -1542,6 +1547,23 @@
         const packsList = state.discover?.popularity?.packs || state.discover?.packs || [];
         const pack = state.packId ? packsList.find((p) => p.id === state.packId) : null;
         const packSet = pack ? new Set(pack.fontIds || []) : null;
+        const excludeArabicInDefault = Boolean(
+            state.language === "ALL" &&
+            !q &&
+            state.arStyles.size === 0 &&
+            state.arTech.size === 0 &&
+            !pack &&
+            !state.foundry &&
+            !state.favoritesOnly &&
+            !state.activeOnly
+        );
+        const useArabicScores = Boolean(
+            state.language === "AR" ||
+            state.language === "AR/EN" ||
+            state.arStyles.size > 0 ||
+            state.arTech.size > 0 ||
+            (pack && pack.script === "arabic")
+        );
 
         const out = state.families.filter((f) => {
             if (isJunkFamilyName(f.family)) return false;
@@ -1554,6 +1576,8 @@
             if (state.favoritesOnly && !isFavorited(f)) return false;
             if (state.activeOnly && !isActivated(f)) return false;
             if (packSet && !packSet.has(f.canonicalId) && !packSet.has(f.slug)) return false;
+
+            if (excludeArabicInDefault && (f.supports_arabic || (Array.isArray(f.arStyles) && f.arStyles.length > 0))) return false;
 
             if (state.language === "AR" && !f.supports_arabic) return false;
             if (state.language === "AR/EN" && f.script !== "AR/EN") return false;
@@ -1643,14 +1667,42 @@
             const ya = Number(a.releaseYear || a.addedAt || a.year || 0);
             const yb = Number(b.releaseYear || b.addedAt || b.year || 0);
             if (yb !== ya) return yb - ya;
-            const ta = Number(a.trendingScore || 0);
-            const tb = Number(b.trendingScore || 0);
+            const ta = useArabicScores ? (a.arabicTrendingScore || a.trendingScore || 0) : (a.trendingScore || 0);
+            const tb = useArabicScores ? (b.arabicTrendingScore || b.trendingScore || 0) : (b.trendingScore || 0);
             if (tb !== ta) return tb - ta;
-            return (b.popScore || 0) - (a.popScore || 0);
+            const fa = useArabicScores ? (a.arabicFeaturedScore || a.arabicScore || a.featuredScore || a.popScore || 0) : (a.featuredScore || a.popScore || 0);
+            const fb = useArabicScores ? (b.arabicFeaturedScore || b.arabicScore || b.featuredScore || b.popScore || 0) : (b.featuredScore || b.popScore || 0);
+            return fb - fa;
         });
         else if (state.sort === "styles") out.sort((a, b) => (b.stylesCount || 1) - (a.stylesCount || 1));
-        else if (state.sort === "trending") out.sort((a, b) => (b.trendingScore || 0) - (a.trendingScore || 0));
-        else out.sort((a, b) => (b.popScore || 0) - (a.popScore || 0));
+        else if (state.sort === "trending") out.sort((a, b) => {
+            const ta = useArabicScores ? (a.arabicTrendingScore || a.trendingScore || 0) : (a.trendingScore || 0);
+            const tb = useArabicScores ? (b.arabicTrendingScore || b.trendingScore || 0) : (b.trendingScore || 0);
+            if (tb !== ta) return tb - ta;
+            const fa = useArabicScores ? (a.arabicFeaturedScore || a.arabicScore || a.featuredScore || a.popScore || 0) : (a.featuredScore || a.popScore || 0);
+            const fb = useArabicScores ? (b.arabicFeaturedScore || b.arabicScore || b.featuredScore || b.popScore || 0) : (b.featuredScore || b.popScore || 0);
+            return fb - fa;
+        });
+        else if (state.sort === "popular") out.sort((a, b) => {
+            const pa = useArabicScores ? (a.arabicScore || a.popScore || 0) : (a.popScore || 0);
+            const pb = useArabicScores ? (b.arabicScore || b.popScore || 0) : (b.popScore || 0);
+            if (pb !== pa) return pb - pa;
+            const ta = useArabicScores ? (a.arabicTrendingScore || a.trendingScore || 0) : (a.trendingScore || 0);
+            const tb = useArabicScores ? (b.arabicTrendingScore || b.trendingScore || 0) : (b.trendingScore || 0);
+            return tb - ta;
+        });
+        else out.sort((a, b) => {
+            const fa = useArabicScores ? (a.arabicFeaturedScore || a.arabicScore || a.featuredScore || a.popScore || 0) : (a.featuredScore || a.popScore || 0);
+            const fb = useArabicScores ? (b.arabicFeaturedScore || b.arabicScore || b.featuredScore || b.popScore || 0) : (b.featuredScore || b.popScore || 0);
+            if (fb !== fa) return fb - fa;
+            const ta = useArabicScores ? (a.arabicTrendingScore || a.trendingScore || 0) : (a.trendingScore || 0);
+            const tb = useArabicScores ? (b.arabicTrendingScore || b.trendingScore || 0) : (b.trendingScore || 0);
+            if (tb !== ta) return tb - ta;
+            const pa = useArabicScores ? (a.arabicScore || a.popScore || 0) : (a.popScore || 0);
+            const pb = useArabicScores ? (b.arabicScore || b.popScore || 0) : (b.popScore || 0);
+            if (pb !== pa) return pb - pa;
+            return (b.stylesCount || 1) - (a.stylesCount || 1);
+        });
 
         return out;
     }
@@ -3458,6 +3510,11 @@
             tagSet: new Set(tags),
             popScore: r.p || 0,
             trendingScore: r.tr || 0,
+            featuredScore: Number(r.fs ?? r.p ?? 0) || 0,
+            arabicScore: Number(r.as ?? 0) || 0,
+            arabicTrendingScore: Number(r.at ?? 0) || 0,
+            arabicFeaturedScore: Number(r.af ?? 0) || 0,
+            releaseYear: Number(r.yr ?? 0) || 0,
             previewWoff2Url: ref(r.pv),
             previewLightUrl: ref(r.pvL),
             previewBoldUrl: ref(r.pvB),
@@ -4747,6 +4804,11 @@
                 lf.xHeight = getXHeightBucket(lf);
                 lf.popScore = lf.popularity?.score || (isTelegramFont(lf) ? 75 : 65);
                 lf.trendingScore = lf.popularity?.trendingScore || 50;
+                lf.featuredScore = Number(lf.popularity?.featuredScore ?? lf.popScore ?? 0) || 0;
+                lf.arabicScore = Number(lf.popularity?.arabicScore ?? 0) || 0;
+                lf.arabicTrendingScore = Number(lf.popularity?.arabicTrendingScore ?? 0) || 0;
+                lf.arabicFeaturedScore = Number(lf.popularity?.arabicFeaturedScore ?? 0) || 0;
+                lf.releaseYear = Number(lf.popularity?.releaseYear || lf.releaseYear || 0) || 0;
                 const k = String(lf.family || "").trim().toLowerCase();
                 const match = byName.get(k);
                 if (match) {
@@ -4852,6 +4914,11 @@
                     f.xHeight = getXHeightBucket(f);
                     f.popScore = f.popularity?.score || 0;
                     f.trendingScore = f.popularity?.trendingScore || 0;
+                    f.featuredScore = Number(f.popularity?.featuredScore ?? f.popularity?.score ?? f.popScore ?? 0) || 0;
+                    f.arabicScore = Number(f.popularity?.arabicScore ?? 0) || 0;
+                    f.arabicTrendingScore = Number(f.popularity?.arabicTrendingScore ?? 0) || 0;
+                    f.arabicFeaturedScore = Number(f.popularity?.arabicFeaturedScore ?? 0) || 0;
+                    f.releaseYear = Number(f.popularity?.releaseYear || f.releaseYear || 0) || 0;
                     state.v8ById.set(f.id, f);
                     state.v8ById.set(f.canonicalId, f);
                 });

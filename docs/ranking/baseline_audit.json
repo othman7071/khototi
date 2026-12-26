@@ -1,0 +1,1832 @@
+{
+  "generatedAt": "2026-12-26T12:13:00.955Z",
+  "counts": {
+    "total": 70023,
+    "nonArabic": 68403,
+    "arabic": 1620
+  },
+  "zeroScore": {
+    "all": {
+      "count": 66996,
+      "total": 70023,
+      "pct": 95.68
+    },
+    "nonArabic": {
+      "count": 65447,
+      "total": 68403,
+      "pct": 95.68
+    },
+    "arabic": {
+      "count": 1549,
+      "total": 1620,
+      "pct": 95.62
+    }
+  },
+  "top50Global": [
+    {
+      "rank": 1,
+      "canonicalId": "montserrat",
+      "family": "Montserrat",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 100,
+      "trendingScore": 31,
+      "stylesCount": 20,
+      "isVariable": true,
+      "mirrorsCount": 6,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub",
+        "dafontfile"
+      ]
+    },
+    {
+      "rank": 2,
+      "canonicalId": "poppins",
+      "family": "Poppins",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 100,
+      "trendingScore": 25,
+      "stylesCount": 24,
+      "isVariable": true,
+      "mirrorsCount": 6,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub",
+        "vk_topic"
+      ]
+    },
+    {
+      "rank": 3,
+      "canonicalId": "roboto",
+      "family": "Roboto",
+      "foundry": "Christian Robertson",
+      "isArabic": false,
+      "score": 100,
+      "trendingScore": 37,
+      "stylesCount": 18,
+      "isVariable": true,
+      "mirrorsCount": 6,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub",
+        "dafontfile",
+        "vk_topic"
+      ]
+    },
+    {
+      "rank": 4,
+      "canonicalId": "nunito",
+      "family": "Nunito",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 100,
+      "trendingScore": 37,
+      "stylesCount": 20,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 5,
+      "canonicalId": "raleway",
+      "family": "Raleway",
+      "foundry": "Matt McInerney",
+      "isArabic": false,
+      "score": 100,
+      "trendingScore": 22,
+      "stylesCount": 22,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub",
+        "dafontfile"
+      ]
+    },
+    {
+      "rank": 6,
+      "canonicalId": "inter",
+      "family": "Inter",
+      "foundry": "Rasmus Andersson",
+      "isArabic": false,
+      "score": 100,
+      "trendingScore": 25,
+      "stylesCount": 18,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 7,
+      "canonicalId": "noto-sans",
+      "family": "Noto Sans",
+      "foundry": "Google Fonts",
+      "isArabic": false,
+      "score": 100,
+      "trendingScore": 41,
+      "stylesCount": 72,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 8,
+      "canonicalId": "nunito-sans",
+      "family": "Nunito Sans",
+      "foundry": "Vernon Adams",
+      "isArabic": false,
+      "score": 100,
+      "trendingScore": 18,
+      "stylesCount": 18,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 9,
+      "canonicalId": "plus-jakarta-sans",
+      "family": "Plus Jakarta Sans",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 100,
+      "trendingScore": 37,
+      "stylesCount": 16,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 10,
+      "canonicalId": "jetbrains-mono",
+      "family": "JetBrains Mono",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 99,
+      "trendingScore": 24,
+      "stylesCount": 18,
+      "isVariable": true,
+      "mirrorsCount": 6,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontsquirrel",
+        "fondfont",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 11,
+      "canonicalId": "public-sans",
+      "family": "Public Sans",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 99,
+      "trendingScore": 39,
+      "stylesCount": 20,
+      "isVariable": true,
+      "mirrorsCount": 6,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub",
+        "vk_topic"
+      ]
+    },
+    {
+      "rank": 12,
+      "canonicalId": "archivo",
+      "family": "Archivo",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 99,
+      "trendingScore": 41,
+      "stylesCount": 20,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 13,
+      "canonicalId": "asap",
+      "family": "Asap",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 99,
+      "trendingScore": 36,
+      "stylesCount": 18,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 14,
+      "canonicalId": "bitter",
+      "family": "Bitter",
+      "foundry": "Sol Matas",
+      "isArabic": false,
+      "score": 99,
+      "trendingScore": 40,
+      "stylesCount": 18,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub",
+        "vk_topic"
+      ]
+    },
+    {
+      "rank": 15,
+      "canonicalId": "fira-sans",
+      "family": "Fira Sans",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 99,
+      "trendingScore": 26,
+      "stylesCount": 26,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 16,
+      "canonicalId": "merriweather-sans",
+      "family": "Merriweather Sans",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 99,
+      "trendingScore": 46,
+      "stylesCount": 14,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 17,
+      "canonicalId": "rubik",
+      "family": "Rubik",
+      "foundry": "Hubert and Fischer",
+      "isArabic": true,
+      "score": 99,
+      "trendingScore": 24,
+      "stylesCount": 14,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub",
+        "fondfont"
+      ]
+    },
+    {
+      "rank": 18,
+      "canonicalId": "work-sans",
+      "family": "Work Sans",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 99,
+      "trendingScore": 38,
+      "stylesCount": 20,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 19,
+      "canonicalId": "be-vietnam-pro",
+      "family": "Be Vietnam Pro",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 99,
+      "trendingScore": 43,
+      "stylesCount": 20,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 20,
+      "canonicalId": "fraunces",
+      "family": "Fraunces",
+      "foundry": "Undercase Type",
+      "isArabic": false,
+      "score": 99,
+      "trendingScore": 34,
+      "stylesCount": 18,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 21,
+      "canonicalId": "libre-franklin",
+      "family": "Libre Franklin",
+      "foundry": "Impallari Type",
+      "isArabic": false,
+      "score": 99,
+      "trendingScore": 38,
+      "stylesCount": 18,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 22,
+      "canonicalId": "merriweather",
+      "family": "Merriweather",
+      "foundry": "Sorkin Type",
+      "isArabic": false,
+      "score": 99,
+      "trendingScore": 37,
+      "stylesCount": 14,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 23,
+      "canonicalId": "open-sans",
+      "family": "Open Sans",
+      "foundry": "Steve Matteson",
+      "isArabic": false,
+      "score": 99,
+      "trendingScore": 14,
+      "stylesCount": 12,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 24,
+      "canonicalId": "playfair-display",
+      "family": "Playfair Display",
+      "foundry": "Claus Eggers Sørensen",
+      "isArabic": false,
+      "score": 99,
+      "trendingScore": 26,
+      "stylesCount": 12,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 25,
+      "canonicalId": "saira",
+      "family": "Saira",
+      "foundry": "",
+      "isArabic": false,
+      "score": 99,
+      "trendingScore": 31,
+      "stylesCount": 18,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 26,
+      "canonicalId": "sora",
+      "family": "Sora",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 99,
+      "trendingScore": 31,
+      "stylesCount": 18,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 27,
+      "canonicalId": "exo-2",
+      "family": "Exo 2",
+      "foundry": "Natanael Gama",
+      "isArabic": false,
+      "score": 98,
+      "trendingScore": 33,
+      "stylesCount": 18,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub",
+        "fondfont"
+      ]
+    },
+    {
+      "rank": 28,
+      "canonicalId": "lora",
+      "family": "Lora",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 98,
+      "trendingScore": 24,
+      "stylesCount": 10,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 29,
+      "canonicalId": "outfit",
+      "family": "Outfit",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 98,
+      "trendingScore": 44,
+      "stylesCount": 10,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 30,
+      "canonicalId": "overpass",
+      "family": "Overpass",
+      "foundry": "Delve Withrington",
+      "isArabic": false,
+      "score": 98,
+      "trendingScore": 16,
+      "stylesCount": 18,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub",
+        "vk_topic"
+      ]
+    },
+    {
+      "rank": 31,
+      "canonicalId": "eb-garamond",
+      "family": "EB Garamond",
+      "foundry": "",
+      "isArabic": false,
+      "score": 98,
+      "trendingScore": 39,
+      "stylesCount": 10,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 32,
+      "canonicalId": "josefin-sans",
+      "family": "Josefin Sans",
+      "foundry": "",
+      "isArabic": false,
+      "score": 98,
+      "trendingScore": 20,
+      "stylesCount": 14,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 33,
+      "canonicalId": "karla",
+      "family": "Karla",
+      "foundry": "Jonny Pinhorn",
+      "isArabic": false,
+      "score": 98,
+      "trendingScore": 18,
+      "stylesCount": 14,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 34,
+      "canonicalId": "noto-serif",
+      "family": "Noto Serif",
+      "foundry": "Google Fonts",
+      "isArabic": false,
+      "score": 98,
+      "trendingScore": 20,
+      "stylesCount": 18,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 35,
+      "canonicalId": "red-hat-display",
+      "family": "Red Hat Display",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 98,
+      "trendingScore": 32,
+      "stylesCount": 20,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 36,
+      "canonicalId": "roboto-slab",
+      "family": "Roboto Slab",
+      "foundry": "Christian Robertson",
+      "isArabic": false,
+      "score": 98,
+      "trendingScore": 43,
+      "stylesCount": 9,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 37,
+      "canonicalId": "manrope",
+      "family": "Manrope",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 97,
+      "trendingScore": 31,
+      "stylesCount": 8,
+      "isVariable": true,
+      "mirrorsCount": 6,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub",
+        "fondfont"
+      ]
+    },
+    {
+      "rank": 38,
+      "canonicalId": "arimo",
+      "family": "Arimo",
+      "foundry": "Steve Matteson",
+      "isArabic": false,
+      "score": 97,
+      "trendingScore": 38,
+      "stylesCount": 10,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub",
+        "dafontfile"
+      ]
+    },
+    {
+      "rank": 39,
+      "canonicalId": "oswald",
+      "family": "Oswald",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 97,
+      "trendingScore": 21,
+      "stylesCount": 7,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 40,
+      "canonicalId": "exo",
+      "family": "Exo",
+      "foundry": "Natanael Gama",
+      "isArabic": false,
+      "score": 97,
+      "trendingScore": 38,
+      "stylesCount": 18,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 41,
+      "canonicalId": "heebo",
+      "family": "Heebo",
+      "foundry": "The Heebo Project Authors",
+      "isArabic": false,
+      "score": 97,
+      "trendingScore": 32,
+      "stylesCount": 9,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 42,
+      "canonicalId": "inconsolata",
+      "family": "Inconsolata",
+      "foundry": "Raph Levien",
+      "isArabic": false,
+      "score": 97,
+      "trendingScore": 47,
+      "stylesCount": 8,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 43,
+      "canonicalId": "source-code-pro",
+      "family": "Source Code Pro",
+      "foundry": "Adobe",
+      "isArabic": false,
+      "score": 97,
+      "trendingScore": 0,
+      "stylesCount": 19,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 44,
+      "canonicalId": "cinzel",
+      "family": "Cinzel",
+      "foundry": "Natanael Gama",
+      "isArabic": false,
+      "score": 96,
+      "trendingScore": 40,
+      "stylesCount": 6,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub",
+        "dafontfile"
+      ]
+    },
+    {
+      "rank": 45,
+      "canonicalId": "encode-sans",
+      "family": "Encode Sans",
+      "foundry": "Impallari Type",
+      "isArabic": false,
+      "score": 96,
+      "trendingScore": 39,
+      "stylesCount": 9,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub",
+        "fondfont"
+      ]
+    },
+    {
+      "rank": 46,
+      "canonicalId": "epilogue",
+      "family": "Epilogue",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 96,
+      "trendingScore": 42,
+      "stylesCount": 20,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontshub",
+        "vk_topic"
+      ]
+    },
+    {
+      "rank": 47,
+      "canonicalId": "orbitron",
+      "family": "Orbitron",
+      "foundry": "Matt McInerney",
+      "isArabic": false,
+      "score": 96,
+      "trendingScore": 40,
+      "stylesCount": 7,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub",
+        "dafontfile"
+      ]
+    },
+    {
+      "rank": 48,
+      "canonicalId": "quicksand",
+      "family": "Quicksand",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 96,
+      "trendingScore": 44,
+      "stylesCount": 6,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 49,
+      "canonicalId": "space-grotesk",
+      "family": "Space Grotesk",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "score": 96,
+      "trendingScore": 35,
+      "stylesCount": 6,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontshare",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 50,
+      "canonicalId": "archivo-narrow",
+      "family": "Archivo Narrow",
+      "foundry": "",
+      "isArabic": false,
+      "score": 96,
+      "trendingScore": 42,
+      "stylesCount": 8,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    }
+  ],
+  "top30Arabic": [
+    {
+      "rank": 1,
+      "canonicalId": "rubik",
+      "family": "Rubik",
+      "foundry": "Hubert and Fischer",
+      "isArabic": true,
+      "score": 99,
+      "trendingScore": 24,
+      "stylesCount": 14,
+      "isVariable": true,
+      "mirrorsCount": 5,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub",
+        "fondfont"
+      ]
+    },
+    {
+      "rank": 2,
+      "canonicalId": "el-messiri",
+      "family": "El Messiri",
+      "foundry": "Mohamed Gaber",
+      "isArabic": true,
+      "score": 92,
+      "trendingScore": 42,
+      "stylesCount": 5,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 3,
+      "canonicalId": "changa",
+      "family": "Changa",
+      "foundry": "Eduardo Tunni",
+      "isArabic": true,
+      "score": 91,
+      "trendingScore": 19,
+      "stylesCount": 8,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 4,
+      "canonicalId": "google-sans",
+      "family": "Google Sans",
+      "foundry": "Google Fonts",
+      "isArabic": true,
+      "score": 91,
+      "trendingScore": 29,
+      "stylesCount": 8,
+      "isVariable": true,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 5,
+      "canonicalId": "alexandria",
+      "family": "Alexandria",
+      "foundry": "Mohamed Gaber",
+      "isArabic": true,
+      "score": 90,
+      "trendingScore": 48,
+      "stylesCount": 9,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub",
+        "vk_topic"
+      ]
+    },
+    {
+      "rank": 6,
+      "canonicalId": "cairo",
+      "family": "Cairo",
+      "foundry": "Mohamed Gaber",
+      "isArabic": true,
+      "score": 90,
+      "trendingScore": 23,
+      "stylesCount": 9,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub",
+        "vk_topic"
+      ]
+    },
+    {
+      "rank": 7,
+      "canonicalId": "markazi-text",
+      "family": "Markazi Text",
+      "foundry": "Borna Izadpanah",
+      "isArabic": true,
+      "score": 90,
+      "trendingScore": 46,
+      "stylesCount": 4,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 8,
+      "canonicalId": "noto-sans-arabic",
+      "family": "Noto Sans Arabic",
+      "foundry": "Google Fonts",
+      "isArabic": true,
+      "score": 89,
+      "trendingScore": 24,
+      "stylesCount": 9,
+      "isVariable": true,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 9,
+      "canonicalId": "mada",
+      "family": "Mada",
+      "foundry": "Khaled Hosny",
+      "isArabic": true,
+      "score": 88,
+      "trendingScore": 38,
+      "stylesCount": 8,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub",
+        "vk_topic"
+      ]
+    },
+    {
+      "rank": 10,
+      "canonicalId": "noto-kufi-arabic",
+      "family": "Noto Kufi Arabic",
+      "foundry": "Google Fonts",
+      "isArabic": true,
+      "score": 88,
+      "trendingScore": 35,
+      "stylesCount": 9,
+      "isVariable": true,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 11,
+      "canonicalId": "fustat",
+      "family": "Fustat",
+      "foundry": "Mohamed Gaber",
+      "isArabic": true,
+      "score": 87,
+      "trendingScore": 34,
+      "stylesCount": 7,
+      "isVariable": true,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 12,
+      "canonicalId": "readex-pro",
+      "family": "Readex Pro",
+      "foundry": "Thomas Jockin",
+      "isArabic": true,
+      "score": 86,
+      "trendingScore": 40,
+      "stylesCount": 6,
+      "isVariable": true,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 13,
+      "canonicalId": "vazirmatn",
+      "family": "Vazirmatn",
+      "foundry": "Saber Rastikerdar",
+      "isArabic": true,
+      "score": 86,
+      "trendingScore": 20,
+      "stylesCount": 10,
+      "isVariable": true,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 14,
+      "canonicalId": "noto-naskh-arabic",
+      "family": "Noto Naskh Arabic",
+      "foundry": "Google Fonts",
+      "isArabic": true,
+      "score": 85,
+      "trendingScore": 42,
+      "stylesCount": 4,
+      "isVariable": true,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 15,
+      "canonicalId": "noto-nastaliq-urdu",
+      "family": "Noto Nastaliq Urdu",
+      "foundry": "Google Fonts",
+      "isArabic": true,
+      "score": 85,
+      "trendingScore": 33,
+      "stylesCount": 4,
+      "isVariable": true,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 16,
+      "canonicalId": "tajawal",
+      "family": "Tajawal",
+      "foundry": "Mohamed Gaber",
+      "isArabic": true,
+      "score": 84,
+      "trendingScore": 26,
+      "stylesCount": 12,
+      "isVariable": false,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 17,
+      "canonicalId": "alan-sans",
+      "family": "Alan Sans",
+      "foundry": "Raphaël Ronot",
+      "isArabic": true,
+      "score": 83,
+      "trendingScore": 36,
+      "stylesCount": 8,
+      "isVariable": true,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 18,
+      "canonicalId": "estedad",
+      "family": "Estedad",
+      "foundry": "Amin Abedi",
+      "isArabic": true,
+      "score": 83,
+      "trendingScore": 36,
+      "stylesCount": 12,
+      "isVariable": true,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 19,
+      "canonicalId": "ibm-plex-sans-arabic",
+      "family": "IBM Plex Sans Arabic",
+      "foundry": "Mike Abbink",
+      "isArabic": true,
+      "score": 83,
+      "trendingScore": 45,
+      "stylesCount": 7,
+      "isVariable": false,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 20,
+      "canonicalId": "lalezar",
+      "family": "Lalezar",
+      "foundry": "Borna Izadpanah",
+      "isArabic": true,
+      "score": 82,
+      "trendingScore": 35,
+      "stylesCount": 1,
+      "isVariable": false,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 21,
+      "canonicalId": "almarai",
+      "family": "Almarai",
+      "foundry": "Boutros",
+      "isArabic": true,
+      "score": 82,
+      "trendingScore": 29,
+      "stylesCount": 4,
+      "isVariable": false,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 22,
+      "canonicalId": "baloo-bhaijaan-2",
+      "family": "Baloo Bhaijaan 2",
+      "foundry": "Ek Type",
+      "isArabic": true,
+      "score": 82,
+      "trendingScore": 47,
+      "stylesCount": 6,
+      "isVariable": true,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 23,
+      "canonicalId": "reem-kufi",
+      "family": "Reem Kufi",
+      "foundry": "Khaled Hosny",
+      "isArabic": true,
+      "score": 82,
+      "trendingScore": 28,
+      "stylesCount": 4,
+      "isVariable": true,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 24,
+      "canonicalId": "amiri",
+      "family": "Amiri",
+      "foundry": "Khaled Hosny",
+      "isArabic": true,
+      "score": 81,
+      "trendingScore": 37,
+      "stylesCount": 4,
+      "isVariable": false,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 25,
+      "canonicalId": "cascadia-mono",
+      "family": "Cascadia Mono",
+      "foundry": "Aaron Bell",
+      "isArabic": true,
+      "score": 81,
+      "trendingScore": 36,
+      "stylesCount": 12,
+      "isVariable": true,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 26,
+      "canonicalId": "cascadia-code",
+      "family": "Cascadia Code",
+      "foundry": "Aaron Bell",
+      "isArabic": true,
+      "score": 80,
+      "trendingScore": 22,
+      "stylesCount": 12,
+      "isVariable": true,
+      "mirrorsCount": 4,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 27,
+      "canonicalId": "lemonada",
+      "family": "Lemonada",
+      "foundry": "Mohamed Gaber",
+      "isArabic": true,
+      "score": 80,
+      "trendingScore": 38,
+      "stylesCount": 5,
+      "isVariable": true,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 28,
+      "canonicalId": "playpen-sans-arabic",
+      "family": "Playpen Sans Arabic",
+      "foundry": "TypeTogether",
+      "isArabic": true,
+      "score": 80,
+      "trendingScore": 45,
+      "stylesCount": 8,
+      "isVariable": true,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 29,
+      "canonicalId": "bona-nova-sc",
+      "family": "Bona Nova SC",
+      "foundry": "Capitalics",
+      "isArabic": true,
+      "score": 79,
+      "trendingScore": 39,
+      "stylesCount": 4,
+      "isVariable": false,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    },
+    {
+      "rank": 30,
+      "canonicalId": "firjar",
+      "family": "Firjar",
+      "foundry": "Yazeed Omar",
+      "isArabic": true,
+      "score": 78,
+      "trendingScore": 33,
+      "stylesCount": 10,
+      "isVariable": true,
+      "mirrorsCount": 3,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ]
+    }
+  ],
+  "benchmarks": [
+    {
+      "query": "Inter",
+      "found": true,
+      "canonicalId": "inter",
+      "family": "Inter",
+      "foundry": "Rasmus Andersson",
+      "isArabic": false,
+      "rankOverall": 6,
+      "rankArabic": null,
+      "score": 100,
+      "trendingScore": 25,
+      "stylesCount": 18,
+      "isVariable": true,
+      "fontsInUseCount": 0,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontsquirrel",
+        "fontshub"
+      ],
+      "matchType": "exact"
+    },
+    {
+      "query": "Helvetica",
+      "found": true,
+      "canonicalId": "helvetica",
+      "family": "Helvetica",
+      "foundry": "Linotype",
+      "isArabic": false,
+      "rankOverall": 5372,
+      "rankArabic": null,
+      "score": 0,
+      "trendingScore": 0,
+      "stylesCount": 65,
+      "isVariable": false,
+      "fontsInUseCount": 0,
+      "mirrors": [
+        "fontshub",
+        "dafontfile"
+      ],
+      "matchType": "exact"
+    },
+    {
+      "query": "Gotham",
+      "found": true,
+      "canonicalId": "gotham",
+      "family": "Gotham",
+      "foundry": "Hoefler & Co.",
+      "isArabic": false,
+      "rankOverall": 3097,
+      "rankArabic": null,
+      "score": 0,
+      "trendingScore": 0,
+      "stylesCount": 16,
+      "isVariable": false,
+      "fontsInUseCount": 0,
+      "mirrors": [
+        "fontshub",
+        "dafontfile",
+        "dafontfile"
+      ],
+      "matchType": "exact"
+    },
+    {
+      "query": "Circular Std",
+      "found": true,
+      "canonicalId": "circular-std",
+      "family": "Circular Std",
+      "foundry": "Custom",
+      "isArabic": false,
+      "rankOverall": 3862,
+      "rankArabic": null,
+      "score": 0,
+      "trendingScore": 0,
+      "stylesCount": 10,
+      "isVariable": false,
+      "fontsInUseCount": 0,
+      "mirrors": [
+        "fontshub",
+        "vk_topic"
+      ],
+      "matchType": "exact"
+    },
+    {
+      "query": "Proxima Nova",
+      "found": true,
+      "canonicalId": "proxima-nova",
+      "family": "Proxima Nova",
+      "foundry": "Mark Simonson",
+      "isArabic": false,
+      "rankOverall": 3580,
+      "rankArabic": null,
+      "score": 0,
+      "trendingScore": 0,
+      "stylesCount": 14,
+      "isVariable": false,
+      "fontsInUseCount": 0,
+      "mirrors": [
+        "dafontfile",
+        "fontshub"
+      ],
+      "matchType": "exact"
+    },
+    {
+      "query": "Futura",
+      "found": true,
+      "canonicalId": "futura",
+      "family": "Futura",
+      "foundry": "URW Type Foundry",
+      "isArabic": false,
+      "rankOverall": 3641,
+      "rankArabic": null,
+      "score": 0,
+      "trendingScore": 0,
+      "stylesCount": 20,
+      "isVariable": false,
+      "fontsInUseCount": 0,
+      "mirrors": [
+        "fontshub",
+        "dafontfile"
+      ],
+      "matchType": "exact"
+    },
+    {
+      "query": "Spotify Mix",
+      "found": true,
+      "canonicalId": "spotify-mix",
+      "family": "Spotify Mix",
+      "foundry": "Dinamo",
+      "isArabic": false,
+      "rankOverall": 26812,
+      "rankArabic": null,
+      "score": 0,
+      "trendingScore": 0,
+      "stylesCount": 16,
+      "isVariable": false,
+      "fontsInUseCount": 0,
+      "mirrors": [
+        "fontshub"
+      ],
+      "matchType": "exact"
+    },
+    {
+      "query": "Satoshi",
+      "found": true,
+      "canonicalId": "satoshi",
+      "family": "Satoshi",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "rankOverall": 334,
+      "rankArabic": null,
+      "score": 84,
+      "trendingScore": 44,
+      "stylesCount": 15,
+      "isVariable": true,
+      "fontsInUseCount": 0,
+      "mirrors": [
+        "fontshare",
+        "fontshub",
+        "dafontfile"
+      ],
+      "matchType": "exact"
+    },
+    {
+      "query": "Clash Display",
+      "found": true,
+      "canonicalId": "clash-display",
+      "family": "Clash Display",
+      "foundry": "Indian Type Foundry",
+      "isArabic": false,
+      "rankOverall": 427,
+      "rankArabic": null,
+      "score": 82,
+      "trendingScore": 44,
+      "stylesCount": 7,
+      "isVariable": true,
+      "fontsInUseCount": 0,
+      "mirrors": [
+        "fontshare"
+      ],
+      "matchType": "exact"
+    },
+    {
+      "query": "Geist",
+      "found": true,
+      "canonicalId": "geist",
+      "family": "Geist",
+      "foundry": "Andrés Briganti",
+      "isArabic": false,
+      "rankOverall": 75,
+      "rankArabic": null,
+      "score": 94,
+      "trendingScore": 47,
+      "stylesCount": 18,
+      "isVariable": true,
+      "fontsInUseCount": 0,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub",
+        "dafontfile"
+      ],
+      "matchType": "exact"
+    },
+    {
+      "query": "Bricolage Grotesque",
+      "found": true,
+      "canonicalId": "bricolage-grotesque",
+      "family": "Bricolage Grotesque",
+      "foundry": "Mathieu Triay",
+      "isArabic": false,
+      "rankOverall": 83,
+      "rankArabic": null,
+      "score": 93,
+      "trendingScore": 26,
+      "stylesCount": 21,
+      "isVariable": true,
+      "fontsInUseCount": 0,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub",
+        "vk_topic"
+      ],
+      "matchType": "exact"
+    },
+    {
+      "query": "Cairo",
+      "found": true,
+      "canonicalId": "cairo",
+      "family": "Cairo",
+      "foundry": "Mohamed Gaber",
+      "isArabic": true,
+      "rankOverall": 140,
+      "rankArabic": 6,
+      "score": 90,
+      "trendingScore": 23,
+      "stylesCount": 9,
+      "isVariable": true,
+      "fontsInUseCount": 1,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub",
+        "vk_topic"
+      ],
+      "matchType": "exact"
+    },
+    {
+      "query": "Alexandria",
+      "found": true,
+      "canonicalId": "alexandria",
+      "family": "Alexandria",
+      "foundry": "Mohamed Gaber",
+      "isArabic": true,
+      "rankOverall": 139,
+      "rankArabic": 5,
+      "score": 90,
+      "trendingScore": 48,
+      "stylesCount": 9,
+      "isVariable": true,
+      "fontsInUseCount": 1,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub",
+        "vk_topic"
+      ],
+      "matchType": "exact"
+    },
+    {
+      "query": "IBM Plex Sans Arabic",
+      "found": true,
+      "canonicalId": "ibm-plex-sans-arabic",
+      "family": "IBM Plex Sans Arabic",
+      "foundry": "Mike Abbink",
+      "isArabic": true,
+      "rankOverall": 359,
+      "rankArabic": 19,
+      "score": 83,
+      "trendingScore": 45,
+      "stylesCount": 7,
+      "isVariable": false,
+      "fontsInUseCount": 0,
+      "mirrors": [
+        "google_fonts",
+        "fontsource",
+        "fontshub"
+      ],
+      "matchType": "exact"
+    },
+    {
+      "query": "Lama Sans",
+      "found": true,
+      "canonicalId": "lama-sans",
+      "family": "Lama Sans",
+      "foundry": "Eotype",
+      "isArabic": true,
+      "rankOverall": 26383,
+      "rankArabic": 178,
+      "score": 0,
+      "trendingScore": 0,
+      "stylesCount": 54,
+      "isVariable": false,
+      "fontsInUseCount": 0,
+      "mirrors": [
+        "fontshub"
+      ],
+      "matchType": "exact"
+    },
+    {
+      "query": "Somar Sans",
+      "found": true,
+      "canonicalId": "somar-sans",
+      "family": "Somar Sans",
+      "foundry": "Baianat",
+      "isArabic": true,
+      "rankOverall": 26398,
+      "rankArabic": 183,
+      "score": 0,
+      "trendingScore": 0,
+      "stylesCount": 54,
+      "isVariable": false,
+      "fontsInUseCount": 0,
+      "mirrors": [
+        "fontshub"
+      ],
+      "matchType": "exact"
+    },
+    {
+      "query": "Proxima Nova Arabic",
+      "found": true,
+      "canonicalId": "proxima-nova-arabic",
+      "family": "Proxima Nova Arabic",
+      "foundry": "Mark Simonson",
+      "isArabic": true,
+      "rankOverall": 54921,
+      "rankArabic": 267,
+      "score": 0,
+      "trendingScore": 0,
+      "stylesCount": 8,
+      "isVariable": false,
+      "fontsInUseCount": 0,
+      "mirrors": [
+        "vk_topic"
+      ],
+      "matchType": "exact"
+    }
+  ]
+}
