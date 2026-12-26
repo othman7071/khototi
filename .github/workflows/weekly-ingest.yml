@@ -1,8 +1,6 @@
 name: Weekly Ingest and Rank (4 Sources)
 
 on:
-  schedule:
-    - cron: "0 4 * * 1"
   workflow_dispatch:
     inputs:
       dry_run:
