@@ -493,11 +493,11 @@ app.whenReady().then(async () => {
 
     // Quietly check GitHub Releases for app updates on startup if enabled
     setTimeout(async () => {
-        if (isAdobeAudit || isTestProfile) return;
+        if (isAdobeAudit || (isTestProfile && !process.env.KHOTOTI_UPDATE_FEED_URL)) return;
         setTimeout(() => { cleanupOldUpdateArtifacts().catch(() => {}); }, 8000);
         try {
             const cfg = loadConfig();
-            if (cfg.settings?.autoCheckUpdates === false) return;
+            if (cfg.settings?.autoCheckUpdates === false && !process.env.KHOTOTI_UPDATE_FEED_URL) return;
             const res = await checkForUpdates();
             if (res && res.ok && res.updateAvailable) {
                 emitToRenderer("update-status", res);
@@ -510,10 +510,14 @@ app.whenReady().then(async () => {
                             relaunch: true,
                         },
                         (prog) => emitToRenderer("update-download-progress", prog)
-                    ).catch(() => {});
+                    ).catch((err) => {
+                        console.error("[updater] Auto-update failed:", err?.message || err);
+                    });
                 }
             }
-        } catch {}
+        } catch (err) {
+            console.error("[updater] Auto-update check failed:", err?.message || err);
+        }
     }, 4500);
 
     app.on("activate", () => {

@@ -4850,7 +4850,7 @@
             state.latestUpdate = info;
             renderUpdateCard(info);
             if (info.ok && info.updateAvailable && !prevAvail) {
-                toast(`Update v${info.latestVersion} available — open Settings to install`);
+                toast(`Update v${info.latestVersion} available — downloading automatically…`);
             }
         });
         window.fontVault?.on?.("update-download-progress", (prog) => {
