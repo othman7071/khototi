@@ -200,8 +200,265 @@ function downloadFileWithProgress(url, destPath, onProgress, maxRedirects = 6) {
     });
 }
 
-const INSTALLER_ARTIFACT_RE = /^(Arabic[.\s_]*Font[.\s_]*Vault[.\s_-]*Setup.*|ArabicFontVault-Setup.*)\.(exe|exe\.part)$/i;
+const INSTALLER_ARTIFACT_RE = /^(Arabic[.\s_]*Font[.\s_]*Vault[.\s_-]*Setup.*|ArabicFontVault-Setup.*|Khototi[.\s_-]*(?:Fonts[.\s_-]*)?Setup.*)\.(exe|exe\.part)$/i;
 const UPDATER_SCRIPT_RE = /^afv_silent_update.*\.ps1$/i;
+
+let activeUpdatePromise = null;
+
+function getPowerShellPath() {
+    const sysRoot = process.env.SystemRoot || "C:\\Windows";
+    const full = path.join(sysRoot, "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+    return fs.existsSync(full) ? full : "powershell.exe";
+}
+
+function psSingleQuote(value) {
+    return String(value || "").replace(/'/g, "''");
+}
+
+function buildSilentUpdaterScript({
+    installerPath,
+    appExePath,
+    scriptPath,
+    appPid,
+    logPath,
+    extraInstallerArgs = "",
+    fallbackDelayMs = 600,
+    maxWaitExitTicks = 40,
+    maxWaitInstallTicks = 720,
+    relaunch = true,
+}) {
+    const installDir = appExePath ? path.dirname(appExePath).replace(/[\\\/]+$/, "") : "";
+    const defaultArgs = installDir ? `/S /currentuser /D=${installDir}` : "/S /currentuser";
+    const installerArgs = extraInstallerArgs || defaultArgs;
+
+    return [
+        "$ErrorActionPreference = 'Continue'",
+        "Add-Type -AssemblyName System.Windows.Forms",
+        "Add-Type -AssemblyName System.Drawing",
+        "[System.Windows.Forms.Application]::EnableVisualStyles()",
+        "",
+        `$installer = '${psSingleQuote(installerPath)}'`,
+        `$appExe = '${psSingleQuote(appExePath)}'`,
+        `$selfScript = '${psSingleQuote(scriptPath)}'`,
+        `$logFile = '${psSingleQuote(logPath)}'`,
+        `$installerArgs = '${psSingleQuote(installerArgs)}'`,
+        `$appPid = ${Number(appPid) || 0}`,
+        `$maxWaitExitTicks = ${Number(maxWaitExitTicks) || 40}`,
+        `$maxWaitInstallTicks = ${Number(maxWaitInstallTicks) || 720}`,
+        `$relaunchDelayTicks = ${Math.max(1, Math.ceil((Number(fallbackDelayMs) || 600) / 250))}`,
+        `$shouldRelaunch = $${relaunch ? "true" : "false"}`,
+        "",
+        "function Write-UpdateLog([string]$msg) {",
+        "    try {",
+        "        $ts = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss.fff')",
+        "        \"[$ts] $msg\" | Out-File -FilePath $logFile -Append -Encoding utf8 -ErrorAction SilentlyContinue",
+        "    } catch {}",
+        "}",
+        "",
+        "try { '' | Out-File -FilePath $logFile -Encoding utf8 -ErrorAction SilentlyContinue } catch {}",
+        "Write-UpdateLog \"Updater started (pid=$PID, targetPid=$appPid, installer=$installer, appExe=$appExe, args=$installerArgs)\"",
+        "",
+        "$form = New-Object System.Windows.Forms.Form",
+        "$form.Text = 'Khototi Fonts Updater'",
+        "$form.Width = 440",
+        "$form.Height = 142",
+        "$form.StartPosition = 'CenterScreen'",
+        "$form.FormBorderStyle = 'FixedDialog'",
+        "$form.MaximizeBox = $false",
+        "$form.MinimizeBox = $false",
+        "$form.ControlBox = $false",
+        "$form.TopMost = $true",
+        "$form.BackColor = [System.Drawing.Color]::White",
+        "",
+        "$lbl = New-Object System.Windows.Forms.Label",
+        "$lbl.Left = 22; $lbl.Top = 20; $lbl.Width = 390; $lbl.Height = 26",
+        "$lbl.Font = New-Object System.Drawing.Font('Segoe UI', 10)",
+        "$lbl.Text = 'Closing Khototi Fonts...'",
+        "$form.Controls.Add($lbl)",
+        "",
+        "$bar = New-Object System.Windows.Forms.ProgressBar",
+        "$bar.Left = 22; $bar.Top = 56; $bar.Width = 382; $bar.Height = 20",
+        "$bar.Style = 'Marquee'",
+        "$bar.MarqueeAnimationSpeed = 28",
+        "$form.Controls.Add($bar)",
+        "",
+        "# Pure STA-thread Timer state machine (no BackgroundWorker runspace crashes in PS 5.1)",
+        "$script:phase = 'waiting_exit'",
+        "$script:ticks = 0",
+        "$script:installProc = $null",
+        "$script:installSucceeded = $false",
+        "$script:closing = $false",
+        "",
+        "$timer = New-Object System.Windows.Forms.Timer",
+        "$timer.Interval = 250",
+        "",
+        "function Stop-StragglerProcesses {",
+        "    try {",
+        "        $targetNorm = if ($appExe) { [System.IO.Path]::GetFullPath($appExe).ToLowerInvariant() } else { '' }",
+        "        $procs = Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Id -ne $PID }",
+        "        foreach ($p in $procs) {",
+        "            if ($targetNorm) {",
+        "                $pPath = ''",
+        "                try { $pPath = $p.Path } catch {}",
+        "                if ($pPath -and [System.IO.Path]::GetFullPath($pPath).ToLowerInvariant() -eq $targetNorm) {",
+        "                    Write-UpdateLog \"Stopping lingering app process pid=$($p.Id)\"",
+        "                    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue",
+        "                }",
+        "            }",
+        "        }",
+        "    } catch {",
+        "        Write-UpdateLog \"Stop-StragglerProcesses warning: $($_.Exception.Message)\"",
+        "    }",
+        "}",
+        "",
+        "function Start-FallbackInteractiveInstaller([string]$reason) {",
+        "    Write-UpdateLog \"Falling back to interactive installer: $reason\"",
+        "    $lbl.Text = 'Opening installer window...'",
+        "    try {",
+        "        if (Test-Path -LiteralPath $installer) {",
+        "            Start-Process -FilePath $installer | Out-Null",
+        "        }",
+        "    } catch {",
+        "        Write-UpdateLog \"Fallback installer failed: $($_.Exception.Message)\"",
+        "    }",
+        "    $script:phase = 'closing_after_wait'",
+        "    $script:ticks = 0",
+        "}",
+        "",
+        "$timer.Add_Tick({",
+        "    try {",
+        "        $script:ticks++",
+        "        switch ($script:phase) {",
+        "            'waiting_exit' {",
+        "                $alive = $false",
+        "                if ($appPid -gt 0) {",
+        "                    $p = Get-Process -Id $appPid -ErrorAction SilentlyContinue",
+        "                    if ($p) { $alive = $true }",
+        "                }",
+        "                if (-not $alive -or $script:ticks -ge $maxWaitExitTicks) {",
+        "                    if ($alive) { Write-UpdateLog \"Target PID $appPid still alive after $script:ticks ticks; stopping stragglers\" }",
+        "                    Stop-StragglerProcesses",
+        "                    $script:phase = 'settle_before_install'",
+        "                    $script:ticks = 0",
+        "                }",
+        "            }",
+        "            'settle_before_install' {",
+        "                if ($script:ticks -ge 2) {",
+        "                    $script:phase = 'starting_install'",
+        "                    $script:ticks = 0",
+        "                }",
+        "            }",
+        "            'starting_install' {",
+        "                if (-not (Test-Path -LiteralPath $installer)) {",
+        "                    Write-UpdateLog \"ERROR: Installer missing at $installer\"",
+        "                    $lbl.Text = 'Update installer not found.'",
+        "                    $script:phase = 'closing_after_wait'",
+        "                    $script:ticks = 0",
+        "                    break",
+        "                }",
+        "                $lbl.Text = 'Installing update... please wait'",
+        "                Write-UpdateLog \"Launching silent installer: $installer $installerArgs\"",
+        "                try {",
+        "                    $script:installProc = Start-Process -FilePath $installer -ArgumentList $installerArgs -PassThru -ErrorAction Stop",
+        "                    if (-not $script:installProc) {",
+        "                        Start-FallbackInteractiveInstaller 'Start-Process returned null'",
+        "                    } else {",
+        "                        Write-UpdateLog \"Installer spawned (pid=$($script:installProc.Id))\"",
+        "                        $script:phase = 'waiting_install'",
+        "                        $script:ticks = 0",
+        "                    }",
+        "                } catch {",
+        "                    Start-FallbackInteractiveInstaller $_.Exception.Message",
+        "                }",
+        "            }",
+        "            'waiting_install' {",
+        "                if (-not $script:installProc) {",
+        "                    Start-FallbackInteractiveInstaller 'Installer handle lost'",
+        "                    break",
+        "                }",
+        "                if ($script:installProc.HasExited) {",
+        "                    $exitCode = 0",
+        "                    try {",
+        "                        $script:installProc.WaitForExit()",
+        "                        $script:installProc.Refresh()",
+        "                        $exitCode = [int]$script:installProc.ExitCode",
+        "                    } catch {",
+        "                        $exitCode = -1",
+        "                    }",
+        "                    Write-UpdateLog \"Installer exited with code=$exitCode\"",
+        "                    if ($exitCode -eq 0) {",
+        "                        $script:installSucceeded = $true",
+        "                        $bar.Style = 'Continuous'",
+        "                        $bar.Value = 100",
+        "                        $lbl.Text = 'Update complete! Launching Khototi Fonts...'",
+        "                        $script:phase = 'relaunching'",
+        "                        $script:ticks = 0",
+        "                    } else {",
+        "                        Start-FallbackInteractiveInstaller \"Silent installer exited with code $exitCode\"",
+        "                    }",
+        "                } elseif ($script:ticks -ge $maxWaitInstallTicks) {",
+        "                    Write-UpdateLog 'ERROR: Silent installer timed out'",
+        "                    $lbl.Text = 'Update is taking longer than expected...'",
+        "                    $script:phase = 'closing_after_wait'",
+        "                    $script:ticks = 0",
+        "                }",
+        "            }",
+        "            'relaunching' {",
+        "                if ($script:ticks -ge $relaunchDelayTicks) {",
+        "                    if ($shouldRelaunch) {",
+        "                        $exeToRun = $appExe",
+        "                        if (-not $exeToRun -or -not (Test-Path -LiteralPath $exeToRun)) {",
+        "                            $fallbackExe = Join-Path $env:LOCALAPPDATA 'Programs\\Arabic Font Vault\\Arabic Font Vault.exe'",
+        "                            if (Test-Path -LiteralPath $fallbackExe) { $exeToRun = $fallbackExe }",
+        "                        }",
+        "                        if ($exeToRun -and (Test-Path -LiteralPath $exeToRun)) {",
+        "                            Write-UpdateLog \"Relaunching app: $exeToRun\"",
+        "                            Start-Process -FilePath $exeToRun | Out-Null",
+        "                        } else {",
+        "                            Write-UpdateLog \"ERROR: Relaunch executable not found: $exeToRun\"",
+        "                        }",
+        "                    }",
+        "                    $script:phase = 'closing_after_wait'",
+        "                    $script:ticks = 0",
+        "                }",
+        "            }",
+        "            'closing_after_wait' {",
+        "                if ($script:ticks -ge 2 -and -not $script:closing) {",
+        "                    $script:closing = $true",
+        "                    $timer.Stop()",
+        "                    $form.Close()",
+        "                }",
+        "            }",
+        "        }",
+        "    } catch {",
+        "        Write-UpdateLog \"UNHANDLED TIMER ERROR (phase=$script:phase): $($_.Exception.Message)\"",
+        "        if (-not $script:closing) {",
+        "            $script:closing = $true",
+        "            $timer.Stop()",
+        "            $form.Close()",
+        "        }",
+        "    }",
+        "})",
+        "",
+        "$form.Add_Shown({",
+        "    $form.Activate()",
+        "    $timer.Start()",
+        "})",
+        "$form.Add_FormClosed({",
+        "    try { $timer.Stop(); $timer.Dispose() } catch {}",
+        "})",
+        "",
+        "[void]$form.ShowDialog()",
+        "",
+        "if ($script:installSucceeded) {",
+        "    try { Remove-Item -LiteralPath $installer -Force -ErrorAction SilentlyContinue } catch {}",
+        "    Write-UpdateLog 'Removed installer after successful update'",
+        "} else {",
+        "    Write-UpdateLog 'Preserved installer because silent install did not complete with exit code 0'",
+        "}",
+        "try { Remove-Item -LiteralPath $selfScript -Force -ErrorAction SilentlyContinue } catch {}",
+    ].join("\r\n");
+}
 
 async function cleanupOldUpdateArtifacts({ includeFresh = false } = {}) {
     const tmpDir = os.tmpdir();
@@ -227,7 +484,7 @@ async function cleanupOldUpdateArtifacts({ includeFresh = false } = {}) {
     return removed;
 }
 
-async function downloadAndInstallUpdate({ downloadUrl, assetName, silent = true, relaunch = true }, onProgress) {
+async function runDownloadAndInstallUpdate({ downloadUrl, assetName, silent = true, relaunch = true }, onProgress) {
     if (!downloadUrl) throw new Error("No Windows installer asset URL found in release.");
     await cleanupOldUpdateArtifacts({ includeFresh: true });
 
@@ -252,92 +509,48 @@ async function downloadAndInstallUpdate({ downloadUrl, assetName, silent = true,
 
     if (silent && relaunch && process.platform === "win32" && app.isPackaged) {
         const psPath = path.join(os.tmpdir(), "afv_silent_update.ps1");
-        const q = (s) => String(s || "").replace(/'/g, "''");
-        const pid = process.pid;
-        const script = [
-            "$ErrorActionPreference = 'SilentlyContinue'",
-            "Add-Type -AssemblyName System.Windows.Forms",
-            "Add-Type -AssemblyName System.Drawing",
-            "[System.Windows.Forms.Application]::EnableVisualStyles()",
-            "",
-            "$form = New-Object System.Windows.Forms.Form",
-            "$form.Text = 'Khototi Fonts Updater'",
-            "$form.Width = 440",
-            "$form.Height = 135",
-            "$form.StartPosition = 'CenterScreen'",
-            "$form.FormBorderStyle = 'FixedDialog'",
-            "$form.MaximizeBox = $false",
-            "$form.MinimizeBox = $false",
-            "$form.ControlBox = $false",
-            "$form.TopMost = $true",
-            "$form.BackColor = [System.Drawing.Color]::White",
-            "",
-            "$lbl = New-Object System.Windows.Forms.Label",
-            "$lbl.Left = 22; $lbl.Top = 20; $lbl.Width = 390; $lbl.Height = 24",
-            "$lbl.Font = New-Object System.Drawing.Font('Segoe UI', 10)",
-            "$lbl.Text = 'Closing Khototi Fonts...'",
-            "$form.Controls.Add($lbl)",
-            "",
-            "$bar = New-Object System.Windows.Forms.ProgressBar",
-            "$bar.Left = 22; $bar.Top = 54; $bar.Width = 382; $bar.Height = 20",
-            "$bar.Style = 'Marquee'",
-            "$bar.MarqueeAnimationSpeed = 28",
-            "$form.Controls.Add($bar)",
-            "",
-            "$installer = '" + q(targetPath) + "'",
-            "$appExe = '" + q(process.execPath) + "'",
-            "$selfScript = '" + q(psPath) + "'",
-            `$appPid = ${pid}`,
-            "",
-            "$form.Add_Shown({",
-            "    $form.Activate()",
-            "    $worker = [System.ComponentModel.BackgroundWorker]::new()",
-            "    $worker.WorkerReportsProgress = $true",
-            "    $worker.Add_DoWork({",
-            "        param($s, $e)",
-            "        $cfg = $e.Argument",
-            "        $s.ReportProgress(10, 'Closing Khototi Fonts...')",
-            "        for ($i = 0; $i -lt 30; $i++) {",
-            "            $p = Get-Process -Id $cfg.appPid -ErrorAction SilentlyContinue",
-            "            if (-not $p) { break }",
-            "            Start-Sleep -Milliseconds 300",
-            "        }",
-            "        Get-Process -Name 'Arabic Font Vault' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue",
-            "        Start-Sleep -Milliseconds 500",
-            "        $s.ReportProgress(45, 'Installing update... please wait')",
-            "        $proc = Start-Process -FilePath $cfg.installer -ArgumentList '/S' -Wait -PassThru",
-            "        if (-not $proc -or $proc.ExitCode -ne 0) {",
-            "            $s.ReportProgress(60, 'Launching installer...')",
-            "            Start-Process -FilePath $cfg.installer -Wait",
-            "        }",
-            "        $s.ReportProgress(100, 'Update complete! Launching Khototi Fonts...')",
-            "        Start-Sleep -Milliseconds 600",
-            "        if (Test-Path $cfg.appExe) { Start-Process -FilePath $cfg.appExe }",
-            "    })",
-            "    $worker.Add_ProgressChanged({",
-            "        param($s, $e)",
-            "        $lbl.Text = [string]$e.UserState",
-            "        if ($e.ProgressPercentage -ge 100) {",
-            "            $bar.Style = 'Continuous'",
-            "            $bar.Value = 100",
-            "        }",
-            "    })",
-            "    $worker.Add_RunWorkerCompleted({",
-            "        $form.Close()",
-            "    })",
-            "    $worker.RunWorkerAsync(@{ installer = $installer; appExe = $appExe; appPid = $appPid })",
-            "})",
-            "[void]$form.ShowDialog()",
-            "Remove-Item -Path $installer -Force -ErrorAction SilentlyContinue",
-            "Remove-Item -Path $selfScript -Force -ErrorAction SilentlyContinue",
-        ].join("\r\n");
-        fs.writeFileSync(psPath, script, "utf8");
-        const child = spawn(
-            "powershell.exe",
-            ["-STA", "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", psPath],
-            { detached: true, stdio: "ignore", windowsHide: true }
-        );
-        child.unref();
+        const logPath = path.join(os.tmpdir(), "afv_update.log");
+        const script = buildSilentUpdaterScript({
+            installerPath: targetPath,
+            appExePath: process.execPath,
+            scriptPath: psPath,
+            appPid: process.pid,
+            logPath,
+            relaunch: true,
+        });
+        // Write UTF-8 with BOM so Windows PowerShell 5.1 always reads UTF-8 cleanly
+        fs.writeFileSync(psPath, `\uFEFF${script}`, "utf8");
+
+        const psExe = getPowerShellPath();
+        await new Promise((resolve, reject) => {
+            let settled = false;
+            const child = spawn(
+                psExe,
+                ["-STA", "-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-File", psPath],
+                { detached: true, stdio: "ignore", windowsHide: true }
+            );
+            child.once("error", (err) => {
+                if (!settled) {
+                    settled = true;
+                    reject(new Error(`Failed to launch updater helper: ${err.message}`));
+                }
+            });
+            child.once("spawn", () => {
+                if (!settled) {
+                    settled = true;
+                    child.unref();
+                    resolve();
+                }
+            });
+            // Safety fallback for older Node behaviors
+            setTimeout(() => {
+                if (!settled && child.pid) {
+                    settled = true;
+                    child.unref();
+                    resolve();
+                }
+            }, 250);
+        });
     } else {
         const args = silent ? ["/S"] : [];
         const child = spawn(targetPath, args, {
@@ -355,10 +568,22 @@ async function downloadAndInstallUpdate({ downloadUrl, assetName, silent = true,
     return { ok: true, installerPath: targetPath, silent: Boolean(silent), relaunch: Boolean(relaunch) };
 }
 
+function downloadAndInstallUpdate(opts, onProgress) {
+    if (activeUpdatePromise) {
+        return activeUpdatePromise;
+    }
+    activeUpdatePromise = runDownloadAndInstallUpdate(opts || {}, onProgress).finally(() => {
+        activeUpdatePromise = null;
+    });
+    return activeUpdatePromise;
+}
+
 module.exports = {
     checkForUpdates,
     downloadAndInstallUpdate,
     cleanupOldUpdateArtifacts,
+    buildSilentUpdaterScript,
+    getPowerShellPath,
     getConfiguredRepoSlug,
     compareSemver,
 };
