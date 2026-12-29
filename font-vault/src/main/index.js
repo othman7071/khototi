@@ -116,6 +116,7 @@ const { checkForUpdates, downloadAndInstallUpdate, cleanupOldUpdateArtifacts } =
 const { getHarmonicPairings, generatePlaygroundCombo } = require("./pairingEngine");
 const collectionsService = require("./collectionsService");
 const { inspectFontLab } = require("./fontLabService");
+const cepInstaller = require("./cepInstaller");
 const pkg = require("../../package.json");
 const {
     syncWatchedFolder,
@@ -494,8 +495,11 @@ app.whenReady().then(async () => {
 
     // (Removed dead runQuietFoundryCatalogSync reference)
 
-    // Quietly check GitHub Releases for app updates on startup if enabled
+    // Quietly keep the bundled Adobe CEP extension installed/updated + sync collections
     setTimeout(() => {
+        if (!isTestProfile && !isAdobeAudit) {
+            try { cepInstaller.ensureCepExtensionInstalled(); } catch {}
+        }
         try { collectionsService.syncCollectionsToCep(); } catch {}
     }, 3000);
 

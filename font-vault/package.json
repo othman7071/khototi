@@ -1,6 +1,6 @@
 {
   "name": "arabic-font-vault",
-  "version": "9.0.0-beta.1",
+  "version": "9.0.1-beta.1",
   "license": "MIT",
   "description": "Arabic Font Vault — Telegram MTProto Arabic Typography Browser & Live Adobe Font Activator",
   "author": "othman7071",
@@ -41,6 +41,16 @@
       "build/icon.png",
       "build/icon.ico",
       "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../cep",
+        "to": "cep"
+      },
+      {
+        "from": "../sync_engine.py",
+        "to": "cep/sync_engine.py"
+      }
     ],
     "asar": true,
     "asarUnpack": [

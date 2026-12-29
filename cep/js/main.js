@@ -22,24 +22,57 @@
         osMod = require("os");
     } catch (e) {}
 
+    function normalizeLocalPath(raw) {
+        if (!raw) return "";
+        var s = String(raw).trim();
+        if (/^file:\/\//i.test(s)) {
+            s = s.replace(/^file:\/\/\/?/i, "");
+            try { s = decodeURIComponent(s); } catch (eDec) {}
+            s = s.split("?")[0].split("#")[0];
+        } else if (/%[0-9A-Fa-f]{2}/.test(s)) {
+            try { s = decodeURIComponent(s); } catch (eDec2) {}
+        }
+        s = s.replace(/\//g, "\\");
+        if (/^\\[A-Za-z]:\\/.test(s)) s = s.slice(1);
+        return s;
+    }
+
     function resolveEngineScript() {
         var candidates = [];
         try {
-            if (typeof __dirname === "string" && pathMod) {
-                candidates.push(pathMod.resolve(__dirname, "..", "sync_engine.py"));
-                candidates.push(pathMod.resolve(__dirname, "..", "..", "sync_engine.py"));
+            if (typeof __dirname === "string" && pathMod && __dirname) {
+                var dirClean = normalizeLocalPath(__dirname);
+                if (dirClean && /^[A-Za-z]:\\/.test(dirClean)) {
+                    candidates.push(pathMod.resolve(dirClean, "..", "sync_engine.py"));
+                    candidates.push(pathMod.resolve(dirClean, "..", "..", "sync_engine.py"));
+                }
             }
             if (window.__adobe_cep__ && window.__adobe_cep__.getSystemPath && pathMod) {
-                var extRoot = window.__adobe_cep__.getSystemPath("extension");
+                var extRoot = normalizeLocalPath(window.__adobe_cep__.getSystemPath("extension"));
                 if (extRoot) candidates.push(pathMod.join(extRoot, "sync_engine.py"));
+            }
+            if (window.location && window.location.href && pathMod) {
+                var pagePath = normalizeLocalPath(window.location.href);
+                if (pagePath && /^[A-Za-z]:\\/.test(pagePath)) {
+                    candidates.push(pathMod.join(pathMod.dirname(pagePath), "sync_engine.py"));
+                }
+            }
+            if (process && process.env && pathMod) {
+                if (process.env.APPDATA) {
+                    candidates.push(pathMod.join(process.env.APPDATA, "Adobe", "CEP", "extensions", "com.fontssync.adobe", "sync_engine.py"));
+                }
+                var cf86 = process.env["CommonProgramFiles(x86)"] || process.env.CommonProgramFiles;
+                if (cf86) {
+                    candidates.push(pathMod.join(cf86, "Adobe", "CEP", "extensions", "com.fontssync.adobe", "sync_engine.py"));
+                }
             }
         } catch (e) {}
         for (var i = 0; i < candidates.length; i++) {
             try {
-                if (fs && fs.existsSync && fs.existsSync(candidates[i])) return candidates[i];
+                if (candidates[i] && fs && fs.existsSync && fs.existsSync(candidates[i])) return candidates[i];
             } catch (e2) {}
         }
-        return candidates[0] || "";
+        return "";
     }
     var ENGINE_SCRIPT = resolveEngineScript();
 
@@ -339,18 +372,81 @@
     // -----------------------------------------------------------------
     // 5. PYTHON ENGINE & DIRECT JSON READER
     // -----------------------------------------------------------------
+    function resolvePythonExecutable() {
+        var candidates = [];
+        try {
+            var localAppData = (process && process.env && process.env.LOCALAPPDATA)
+                ? process.env.LOCALAPPDATA
+                : (osMod && pathMod ? pathMod.join(osMod.homedir(), "AppData", "Local") : "");
+            if (localAppData && pathMod) {
+                candidates.push(pathMod.join(localAppData, "Python", "bin", "python.exe"));
+                var pyDir = pathMod.join(localAppData, "Python");
+                if (fs && fs.existsSync && fs.existsSync(pyDir)) {
+                    var pySub = fs.readdirSync(pyDir);
+                    for (var s = pySub.length - 1; s >= 0; s--) {
+                        if (/^pythoncore-/i.test(pySub[s])) {
+                            candidates.push(pathMod.join(pyDir, pySub[s], "python.exe"));
+                        }
+                    }
+                }
+                var pyRoot = pathMod.join(localAppData, "Programs", "Python");
+                if (fs && fs.existsSync && fs.existsSync(pyRoot)) {
+                    var dirs = fs.readdirSync(pyRoot);
+                    for (var d = dirs.length - 1; d >= 0; d--) {
+                        if (/^Python3\d+$/i.test(dirs[d])) {
+                            candidates.push(pathMod.join(pyRoot, dirs[d], "python.exe"));
+                        }
+                    }
+                }
+            }
+        } catch (e) {}
+        for (var i = 0; i < candidates.length; i++) {
+            try {
+                if (fs && fs.existsSync && fs.existsSync(candidates[i])) return candidates[i];
+            } catch (e2) {}
+        }
+        return "python";
+    }
+    var PYTHON_EXE = resolvePythonExecutable();
+
+    function formatEngineError(err, stderr) {
+        var raw = (stderr && String(stderr).trim()) ? String(stderr).trim() : (err && err.message ? String(err.message) : "");
+        if (!raw) return "Engine error";
+        // Strip leading "C:\...\python.exe: " prefix so the real error fits in the status bar
+        raw = raw.split(/\r?\n/)[0].replace(/^[A-Za-z]:\\[^:]+pythonw?\.exe:\s*/i, "").trim();
+        if (raw.length > 68) raw = raw.slice(0, 65) + "...";
+        return raw ? ("Engine error: " + raw) : "Engine error";
+    }
+
     function runEngine(args, callback) {
         if (!cp) {
             setStatus("Node.js child_process unavailable", false);
             return;
         }
+        if (!ENGINE_SCRIPT || (fs && fs.existsSync && !fs.existsSync(ENGINE_SCRIPT))) {
+            ENGINE_SCRIPT = resolveEngineScript();
+        }
+        if (!ENGINE_SCRIPT || (fs && fs.existsSync && !fs.existsSync(ENGINE_SCRIPT))) {
+            setStatus("Engine missing — reopen Khototi Fonts to repair", false);
+            if (callback) callback(null);
+            return;
+        }
+        var opts = {
+            encoding: "utf8",
+            windowsHide: true,
+            timeout: 15000,
+            maxBuffer: 10 * 1024 * 1024,
+        };
+        if (pathMod) {
+            try { opts.cwd = pathMod.dirname(ENGINE_SCRIPT); } catch (eCwd) {}
+        }
         cp.execFile(
-            "python",
+            PYTHON_EXE,
             [ENGINE_SCRIPT].concat(args),
-            { encoding: "utf8", windowsHide: true, timeout: 15000, maxBuffer: 10 * 1024 * 1024 },
-            function (err, stdout) {
+            opts,
+            function (err, stdout, stderr) {
                 if (err) {
-                    setStatus("Engine error", false);
+                    setStatus(formatEngineError(err, stderr), false);
                     if (callback) callback(null);
                     return;
                 }

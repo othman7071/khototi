@@ -43,6 +43,7 @@ jobs:
           node -c font-vault/src/main/posterEnricher.js
           node -c font-vault/src/main/adobeBridge.js
           node -c font-vault/src/main/watchedFoldersService.js
+          node -c font-vault/src/main/cepInstaller.js
           node -c font-vault/src/main/collectionsService.js
           node -c font-vault/src/main/fontLabService.js
           node -c font-vault/src/main/pairingEngine.js
