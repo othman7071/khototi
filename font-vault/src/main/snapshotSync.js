@@ -930,25 +930,48 @@ function getSnapshotBootPayload(opts = {}) {
     };
 }
 
-async function fetchUrlBuffer(url, timeoutMs = 45000) {
+async function fetchUrlBuffer(url, timeoutMs = 45000, opts = {}) {
+    const { headers = {}, referer = "", acceptStatuses = null } = opts || {};
+    const reqHeaders = {
+        "User-Agent": USER_AGENT,
+        Accept: "*/*",
+        ...(referer ? { Referer: referer } : {}),
+        ...headers,
+    };
     const ac = new AbortController();
     const timer = setTimeout(() => ac.abort(), timeoutMs);
     try {
-        const res = await fetch(url, {
-            redirect: "follow",
-            signal: ac.signal,
-            headers: {
-                "User-Agent": USER_AGENT,
-                Accept: "*/*",
-            },
-        });
-        if (!res.ok) {
+        let res = null;
+        if (process.versions && process.versions.electron) {
+            try {
+                const electron = require("electron");
+                if (electron?.app?.isReady?.() && typeof electron?.session?.defaultSession?.fetch === "function") {
+                    res = await electron.session.defaultSession.fetch(url, {
+                        redirect: "follow",
+                        signal: ac.signal,
+                        headers: reqHeaders,
+                    });
+                }
+            } catch (err) {
+                if (ac.signal.aborted) throw err;
+                res = null;
+            }
+        }
+        if (!res) {
+            res = await fetch(url, {
+                redirect: "follow",
+                signal: ac.signal,
+                headers: reqHeaders,
+            });
+        }
+        const isAccepted = Array.isArray(acceptStatuses) && acceptStatuses.includes(res.status);
+        if (!res.ok && !isAccepted) {
             throw new Error(`HTTP ${res.status}`);
         }
         const contentType = String(res.headers.get("content-type") || "").toLowerCase();
         const arrBuf = await res.arrayBuffer();
         const buffer = Buffer.from(arrBuf);
-        return { buffer, contentType, finalUrl: res.url || url };
+        return { status: res.status, ok: res.ok, buffer, contentType, finalUrl: res.url || url };
     } finally {
         clearTimeout(timer);
     }
@@ -967,7 +990,523 @@ function verifyArchiveBuffer(buffer, contentType = "") {
     if (b0 === 0x37 && b1 === 0x7a && b2 === 0xbc && b3 === 0xaf) return { valid: true, ext: ".7z" }; // 7z
     if (b0 === 0x4f && b1 === 0x54 && b2 === 0x54 && b3 === 0x4f) return { valid: true, ext: ".otf" }; // OTTO
     if (b0 === 0x00 && b1 === 0x01 && b2 === 0x00 && b3 === 0x00) return { valid: true, ext: ".ttf" }; // TTF
+    if (b0 === 0x74 && b1 === 0x72 && b2 === 0x75 && b3 === 0x65) return { valid: true, ext: ".ttf" }; // Apple TrueType 'true'
     return { valid: false, ext: "", reason: "Unrecognized binary signature" };
+}
+
+function escapeRegExp(str) {
+    return String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function sanitizeFontFileName(rawName, fallbackExt = ".ttf") {
+    const base = path.basename(String(rawName || "")).replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim();
+    if (!base) return `font${fallbackExt}`;
+    return base;
+}
+
+async function runWithPool(items, concurrency, fn) {
+    const results = new Array(items.length);
+    let idx = 0;
+    const workers = [];
+    const n = Math.max(1, Math.min(concurrency, items.length));
+    for (let w = 0; w < n; w++) {
+        workers.push((async () => {
+            while (idx < items.length) {
+                const i = idx++;
+                results[i] = await fn(items[i], i);
+            }
+        })());
+    }
+    await Promise.all(workers);
+    return results;
+}
+
+async function downloadDirectFontFiles(fileEntries, extractDir) {
+    paths.ensureDir(extractDir);
+    const usedNames = new Set();
+    const planned = fileEntries.map((entry, idx) => {
+        const rawRel = String(entry.filename || entry.name || path.basename(String(entry.url || "").split("?")[0]) || `font_${idx}.ttf`);
+        const isStatic = /(^|[/\\])static[/\\]/i.test(rawRel);
+        let safeBase = sanitizeFontFileName(rawRel);
+        if (!/\.(ttf|otf)$/i.test(safeBase)) safeBase += ".ttf";
+        let lower = safeBase.toLowerCase();
+        if (usedNames.has(lower)) {
+            const prefixed = isStatic && !lower.startsWith("static_") ? `static_${safeBase}` : `${idx}_${safeBase}`;
+            safeBase = prefixed;
+            lower = safeBase.toLowerCase();
+        }
+        let counter = 1;
+        while (usedNames.has(lower)) {
+            const ext = path.extname(safeBase);
+            const stem = path.basename(safeBase, ext);
+            safeBase = `${stem}_${counter++}${ext}`;
+            lower = safeBase.toLowerCase();
+        }
+        usedNames.add(lower);
+        return { url: entry.url, outPath: path.join(extractDir, safeBase) };
+    });
+
+    const extractedFonts = [];
+    await runWithPool(planned, 4, async (item) => {
+        const { buffer, contentType } = await fetchUrlBuffer(item.url, 30000);
+        const sig = verifyArchiveBuffer(buffer, contentType);
+        if (!sig.valid || (sig.ext !== ".ttf" && sig.ext !== ".otf")) {
+            return;
+        }
+        fs.writeFileSync(item.outPath, buffer);
+        extractedFonts.push(item.outPath);
+    });
+    return { extractedFonts, extractedImages: [] };
+}
+
+async function downloadGoogleFontsMirror(familyName, mirrorUrl, extractDir) {
+    let targetFamily = String(familyName || "").trim();
+    if (mirrorUrl) {
+        try {
+            const u = new URL(mirrorUrl);
+            const qp = u.searchParams.get("family");
+            if (qp) targetFamily = qp.trim();
+        } catch {}
+    }
+    if (!targetFamily) throw new Error("Missing Google Fonts family name");
+    const listUrl = `https://fonts.google.com/download/list?family=${encodeURIComponent(targetFamily)}`;
+    const { buffer } = await fetchUrlBuffer(listUrl, 25000);
+    const raw = buffer.toString("utf8").replace(/^\)\]\}'\s*/, "");
+    const parsed = JSON.parse(raw);
+    const refs = Array.isArray(parsed?.manifest?.fileRefs) ? parsed.manifest.fileRefs : [];
+    const fontRefs = refs.filter((r) => r?.url && /\.(ttf|otf)$/i.test(String(r.filename || "")));
+    if (!fontRefs.length) {
+        throw new Error("No downloadable font files in Google Fonts manifest");
+    }
+    const res = await downloadDirectFontFiles(fontRefs, extractDir);
+    if (!res.extractedFonts.length) {
+        throw new Error("Downloaded Google Fonts files were invalid");
+    }
+    return res;
+}
+
+function parseGithubRepoSlug(repoUrl) {
+    const raw = String(repoUrl || "").trim();
+    if (/\.(zip|rar|7z|ttf|otf)(\?|$)/i.test(raw)) return null;
+    if (/\/(?:releases\/download|archive|raw|blob)\//i.test(raw)) return null;
+    const m = raw.match(/^https?:\/\/github\.com\/([^/]+)\/([^/#?]+?)(?:\.git)?(?:\/(?:tree|releases)[^#?]*)?\/?$/i);
+    if (!m) return null;
+    return { owner: m[1], repo: m[2] };
+}
+
+async function downloadGithubRepoMirror(repoUrl, familyName, extractDir, { allowCodeloadFallback = true } = {}) {
+    const slug = parseGithubRepoSlug(repoUrl);
+    if (!slug) throw new Error("Invalid GitHub repository URL");
+    const { owner, repo } = slug;
+    const ghHeaders = { Accept: "application/vnd.github+json" };
+    let rateLimited = false;
+
+    // Step 1: Check latest GitHub release assets (prefer desktop TTF/OTF archives)
+    try {
+        const relRes = await fetchUrlBuffer(
+            `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/releases/latest`,
+            12000,
+            { headers: ghHeaders, acceptStatuses: [200, 403, 404, 429] }
+        );
+        if (relRes.status === 403 || relRes.status === 429) {
+            rateLimited = true;
+        } else if (relRes.status === 200) {
+            const rel = JSON.parse(relRes.buffer.toString("utf8"));
+            const assets = Array.isArray(rel?.assets) ? rel.assets : [];
+            const scoreAsset = (name) => {
+                let s = 0;
+                if (/\b(otf|ttf)\b|[-_](otf|ttf)\b/i.test(name)) s += 10;
+                if (/static|full|desktop|essentials|complete/i.test(name)) s += 5;
+                if (/woff2?|webfont|\bweb\b/i.test(name)) s -= 15;
+                return s;
+            };
+            const archAssets = assets
+                .filter((a) => a?.browser_download_url && /\.(zip|7z|rar)$/i.test(String(a.name || "")))
+                .map((a) => ({ asset: a, score: scoreAsset(String(a.name || "")) }))
+                .filter((x) => x.score >= 0)
+                .sort((a, b) => b.score - a.score);
+
+            for (const cand of archAssets) {
+                try {
+                    const dl = await fetchUrlBuffer(cand.asset.browser_download_url, 45000);
+                    const sig = verifyArchiveBuffer(dl.buffer, dl.contentType);
+                    if (sig.valid) return { buffer: dl.buffer, contentType: dl.contentType };
+                } catch {}
+            }
+
+            const fontAssets = assets
+                .filter((a) => a?.browser_download_url && /\.(ttf|otf)$/i.test(String(a.name || "")))
+                .slice(0, 40)
+                .map((a) => ({ filename: a.name, url: a.browser_download_url }));
+            if (fontAssets.length > 0) {
+                const res = await downloadDirectFontFiles(fontAssets, extractDir);
+                if (res.extractedFonts.length > 0) return res;
+            }
+        }
+    } catch {}
+
+    // Step 2: Inspect repository tree for desktop .ttf / .otf files
+    if (!rateLimited) {
+        try {
+            const repoRes = await fetchUrlBuffer(
+                `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
+                12000,
+                { headers: ghHeaders, acceptStatuses: [200, 403, 404, 429] }
+            );
+            if (repoRes.status === 403 || repoRes.status === 429) {
+                rateLimited = true;
+            } else if (repoRes.status === 200) {
+                const repoInfo = JSON.parse(repoRes.buffer.toString("utf8"));
+                const defaultBranch = repoInfo?.default_branch || "main";
+                const treeRes = await fetchUrlBuffer(
+                    `https://api.github.com/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${encodeURIComponent(defaultBranch)}?recursive=1`,
+                    15000,
+                    { headers: ghHeaders, acceptStatuses: [200, 403, 404, 429] }
+                );
+                if (treeRes.status === 403 || treeRes.status === 429) {
+                    rateLimited = true;
+                } else if (treeRes.status === 200) {
+                    const tree = JSON.parse(treeRes.buffer.toString("utf8"));
+                    const allFonts = (Array.isArray(tree?.tree) ? tree.tree : []).filter(
+                        (t) => t?.type === "blob" && t?.path && /\.(ttf|otf)$/i.test(t.path)
+                    );
+                    const nonDistRe = /(^|\/)(sources?|src|tests?|demos?|samples?|examples?|webfonts?|docs?|__MACOSX)\//i;
+                    const distDirRe = /(^|\/)(fonts\/(ttf|otf)|otf|ttf|dist|build|desktop)\//i;
+                    let picked = allFonts.filter((t) => !nonDistRe.test(t.path));
+                    if (!picked.length) picked = allFonts;
+                    const preferredDir = picked.filter((t) => distDirRe.test(t.path));
+                    if (preferredDir.length > 0) picked = preferredDir;
+                    // Prefer matching family name tokens if multiple unrelated families exist
+                    const famTok = String(familyName || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+                    if (famTok.length >= 3 && picked.length > 1) {
+                        const famMatched = picked.filter((t) =>
+                            path.basename(t.path).toLowerCase().replace(/[^a-z0-9]/g, "").includes(famTok)
+                        );
+                        if (famMatched.length > 0) picked = famMatched;
+                    }
+                    const entries = picked.slice(0, 40).map((t) => ({
+                        filename: path.basename(t.path),
+                        url: `https://raw.githubusercontent.com/${owner}/${repo}/${encodeURIComponent(defaultBranch)}/${t.path.split("/").map(encodeURIComponent).join("/")}`,
+                    }));
+                    if (entries.length > 0) {
+                        const res = await downloadDirectFontFiles(entries, extractDir);
+                        if (res.extractedFonts.length > 0) return res;
+                    }
+                }
+            }
+        } catch {}
+    }
+
+    // Step 3: Codeload fallback only when API is rate-limited and caller allows repo zip
+    if (rateLimited && allowCodeloadFallback) {
+        const dl = await fetchUrlBuffer(
+            `https://codeload.github.com/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/zip/HEAD`,
+            60000
+        );
+        const sig = verifyArchiveBuffer(dl.buffer, dl.contentType);
+        if (sig.valid) return { buffer: dl.buffer, contentType: dl.contentType };
+    }
+
+    throw new Error(
+        rateLimited
+            ? `GitHub API rate limit reached for ${owner}/${repo}`
+            : `No downloadable font files found in GitHub repo ${owner}/${repo}`
+    );
+}
+
+function dedupeFontsourceSubsets(fontsList, canonFont, fontsourceMeta = {}) {
+    if (!Array.isArray(fontsList) || fontsList.length <= 1) return fontsList || [];
+    const fsId = String(fontsourceMeta?.id || "").trim();
+    const defSubset = String(fontsourceMeta?.defSubset || "latin").toLowerCase();
+    const isArabic = Array.isArray(canonFont?.scripts) && canonFont.scripts.some((s) => /arab/i.test(String(s || "")));
+    const exactRe = fsId
+        ? new RegExp(`^${escapeRegExp(fsId)}-([a-z0-9-]+)-(\\d+)-(normal|italic)\\.(ttf|otf)$`, "i")
+        : null;
+    const genericRe = /^.+?-([a-z0-9-]+)-(\d+)-(normal|italic)\.(ttf|otf)$/i;
+
+    const scoreSubset = (subset) => {
+        const s = String(subset || "").toLowerCase();
+        if (isArabic) {
+            if (s === "arabic") return 100;
+            if (s === defSubset) return 80;
+            if (s === "latin") return 70;
+            if (s === "latin-ext") return 40;
+            if (s === "extra") return 10;
+            return 30;
+        }
+        if (s === defSubset) return 100;
+        if (s === "latin") return 90;
+        if (s === "arabic") return 50;
+        if (s === "latin-ext") return 40;
+        if (s === "extra") return 10;
+        return 30;
+    };
+
+    const groups = new Map();
+    const unmatched = [];
+    for (const fp of fontsList) {
+        const base = path.basename(fp);
+        const m = (exactRe && base.match(exactRe)) || base.match(genericRe);
+        if (!m) {
+            unmatched.push(fp);
+            continue;
+        }
+        const subset = m[1].toLowerCase();
+        const weight = m[2];
+        const style = m[3].toLowerCase();
+        const key = `${weight}|${style}`;
+        let size = 0;
+        try { size = fs.statSync(fp).size || 0; } catch {}
+        const candidate = { fp, score: scoreSubset(subset), size };
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(candidate);
+    }
+
+    const kept = [...unmatched];
+    for (const arr of groups.values()) {
+        arr.sort((a, b) => (b.score - a.score) || (b.size - a.size));
+        kept.push(arr[0].fp);
+        for (let i = 1; i < arr.length; i++) {
+            try { if (fs.existsSync(arr[i].fp)) fs.unlinkSync(arr[i].fp); } catch {}
+        }
+    }
+    return kept;
+}
+
+async function downloadFontsourceMirror(canonFont, mirror, extractDir) {
+    let fsId = "";
+    const urlMatch = String(mirror.url || "").match(/\/v1\/(?:fonts\/([^/?#]+)\/download|download\/([^/?#]+))/i);
+    if (urlMatch) fsId = urlMatch[1] || urlMatch[2] || "";
+    if (!fsId) {
+        const pageMatch = String(mirror.pageUrl || "").match(/\/fonts\/([^/?#]+)/i);
+        if (pageMatch) fsId = pageMatch[1];
+    }
+    if (!fsId) throw new Error("Could not determine Fontsource package id");
+
+    let detail = null;
+    try {
+        const metaRes = await fetchUrlBuffer(`https://api.fontsource.org/v1/fonts/${encodeURIComponent(fsId)}`, 15000);
+        detail = JSON.parse(metaRes.buffer.toString("utf8"));
+    } catch {}
+
+    // Path 1: Google-backed Fontsource fonts -> full unsubsetted TTFs via Google Fonts manifest
+    if (detail?.type === "google" && detail?.family) {
+        try {
+            const gf = await downloadGoogleFontsMirror(detail.family, "", extractDir);
+            if (gf.extractedFonts.length > 0) return gf;
+        } catch {}
+    }
+
+    // Path 2: GitHub-hosted non-Google Fontsource fonts (e.g., Javidnam) -> full unsubsetted TTFs
+    if (detail?.type === "other" && detail?.source && parseGithubRepoSlug(detail.source)) {
+        try {
+            const gh = await downloadGithubRepoMirror(detail.source, canonFont?.family || detail.family, extractDir, {
+                allowCodeloadFallback: false,
+            });
+            if (gh.extractedFonts?.length > 0 || gh.buffer) return gh;
+        } catch {}
+    }
+
+    // Path 3: Official Fontsource ZIP endpoint with HTTP 202 polling
+    const zipCandidates = [
+        `https://api.fontsource.org/v1/download/${encodeURIComponent(fsId)}`,
+        `https://cdn.jsdelivr.net/fontsource/fonts/${encodeURIComponent(fsId)}@latest/download.zip`,
+    ];
+    let lastErr = "Fontsource ZIP unavailable";
+    for (const zipUrl of zipCandidates) {
+        try {
+            for (let attempt = 0; attempt <= 6; attempt++) {
+                const res = await fetchUrlBuffer(zipUrl, 45000, { acceptStatuses: [200, 202] });
+                if (res.status === 202) {
+                    lastErr = "Fontsource archive is still building (HTTP 202)";
+                    if (attempt < 6) {
+                        await new Promise((r) => setTimeout(r, 1500));
+                        continue;
+                    }
+                    break;
+                }
+                const sig = verifyArchiveBuffer(res.buffer, res.contentType);
+                if (sig.valid) {
+                    return {
+                        buffer: res.buffer,
+                        contentType: res.contentType,
+                        fontsourceMeta: { id: fsId, defSubset: detail?.defSubset || "latin" },
+                    };
+                }
+                lastErr = sig.reason;
+                break;
+            }
+        } catch (err) {
+            lastErr = err.message;
+        }
+    }
+    throw new Error(lastErr);
+}
+
+const vkTopicCache = new Map();
+const VK_CACHE_TTL_MS = 15 * 60 * 1000;
+
+function getVkCacheEntry(topicSlug) {
+    const now = Date.now();
+    const existing = vkTopicCache.get(topicSlug);
+    if (existing && now - existing.fetchedAt < VK_CACHE_TTL_MS) {
+        return existing;
+    }
+    const fresh = { count: 0, fetchedAt: now, checkpoints: [] };
+    vkTopicCache.set(topicSlug, fresh);
+    return fresh;
+}
+
+function recordVkCheckpoint(entry, offset, items) {
+    if (!items || !items.length) return;
+    const firstId = Number(items[0].id || 0);
+    const lastId = Number(items[items.length - 1].id || 0);
+    if (!firstId || !lastId) return;
+    const existingIdx = entry.checkpoints.findIndex((c) => c.offset === offset);
+    const cp = { offset, firstId, lastId };
+    if (existingIdx >= 0) entry.checkpoints[existingIdx] = cp;
+    else {
+        entry.checkpoints.push(cp);
+        entry.checkpoints.sort((a, b) => a.offset - b.offset);
+    }
+    entry.fetchedAt = Date.now();
+}
+
+async function fetchVkOffsetPage(topicSlug, offset, entry) {
+    const safeOffset = Math.max(0, Math.floor(offset));
+    const url = `https://vk.ru/${topicSlug}?offset=${safeOffset}`;
+    const { buffer } = await fetchUrlBuffer(url, 12000);
+    const html = buffer.toString("utf8");
+    const m = html.match(/window\.cur\.apiPrefetchCache\s*=\s*(\[\{[\s\S]*?\}\]);/);
+    if (!m) return null;
+    const cache = JSON.parse(m[1]);
+    const cc = cache.find((x) => x.method === "board.getComments");
+    const items = Array.isArray(cc?.response?.items) ? cc.response.items : [];
+    const count = Number(cc?.response?.count || 0);
+    if (count > 0) entry.count = count;
+    recordVkCheckpoint(entry, safeOffset, items);
+    return { count: entry.count, items };
+}
+
+function pickVkDocFromItems(items, targetId, docId) {
+    const item = items.find((i) => Number(i.id) === targetId);
+    if (!item) return null;
+    const docs = (item.attachments || []).filter((a) => a?.type === "doc" && a?.doc?.url);
+    if (!docs.length) return null;
+    const exact = docId ? docs.find((a) => `${a.doc.owner_id}_${a.doc.id}` === docId) : null;
+    const archiveDoc = docs.find((a) => /\.(?:zip|rar|7z|otf|ttf)$/i.test(String(a.doc.title || a.doc.ext || "")));
+    return (exact || archiveDoc || docs[0]).doc.url;
+}
+
+async function resolveFreshVkDocUrl(pageUrl, oldDocUrl) {
+    const m = String(pageUrl || "").match(/(topic-\d+_\d+)\?post=(\d+)/i);
+    if (!m) return { ok: false, reason: "Missing VK topic/post URL" };
+    const topicSlug = m[1];
+    const targetId = Number(m[2]);
+    if (!targetId) return { ok: false, reason: "Invalid VK post ID" };
+    const docMatch = String(oldDocUrl || "").match(/doc(-?\d+_\d+)/i);
+    const docId = docMatch ? docMatch[1] : "";
+
+    const entry = getVkCacheEntry(topicSlug);
+    const visitedOffsets = new Set();
+
+    const tryOffset = async (offset) => {
+        visitedOffsets.add(offset);
+        const page = await fetchVkOffsetPage(topicSlug, offset, entry);
+        if (!page || !page.items.length) return { page: null, hit: null, deleted: false };
+        const hit = pickVkDocFromItems(page.items, targetId, docId);
+        if (hit) return { page, hit, deleted: false };
+        const pFirst = Number(page.items[0].id || 0);
+        const pLast = Number(page.items[page.items.length - 1].id || 0);
+        if (targetId >= pFirst && targetId <= pLast) {
+            return { page, hit: null, deleted: true };
+        }
+        return { page, hit: null, deleted: false };
+    };
+
+    // Ensure offset 0 is cached
+    if (!entry.checkpoints.some((c) => c.offset === 0) || entry.count === 0) {
+        const r0 = await tryOffset(0);
+        if (r0.hit) return { ok: true, url: r0.hit };
+        if (r0.deleted) return { ok: false, deleted: true, reason: "VK post/file was removed by uploader" };
+        if (!entry.count) return { ok: false, reason: "Could not read VK topic count" };
+    }
+
+    const lastOff = Math.max(0, Math.floor((entry.count - 1) / 20) * 20);
+    if (!entry.checkpoints.some((c) => c.offset === lastOff)) {
+        const rLast = await tryOffset(lastOff);
+        if (rLast.hit) return { ok: true, url: rLast.hit };
+        if (rLast.deleted) return { ok: false, deleted: true, reason: "VK post/file was removed by uploader" };
+    }
+
+    // Check if an already-cached checkpoint covers targetId directly
+    const directCp = entry.checkpoints.find((c) => targetId >= c.firstId && targetId <= c.lastId);
+    if (directCp && !visitedOffsets.has(directCp.offset)) {
+        const rd = await tryOffset(directCp.offset);
+        if (rd.hit) return { ok: true, url: rd.hit };
+        if (rd.deleted) return { ok: false, deleted: true, reason: "VK post/file was removed by uploader" };
+    }
+
+    // Find tightest bracketing checkpoints around targetId
+    let loCp = entry.checkpoints[0];
+    let hiCp = entry.checkpoints[entry.checkpoints.length - 1];
+    for (const cp of entry.checkpoints) {
+        if (cp.lastId < targetId && cp.offset >= loCp.offset) loCp = cp;
+        if (cp.firstId > targetId && cp.offset <= hiCp.offset) hiCp = cp;
+    }
+
+    let lo = loCp.offset;
+    let hi = hiCp.offset;
+    let loId = loCp.lastId;
+    let hiId = hiCp.firstId;
+
+    // Hybrid binary + interpolation search (max 18 hops)
+    for (let hop = 1; hop <= 18 && lo <= hi; hop++) {
+        const span = hi - lo;
+        let binMid = Math.floor(((lo + hi) / 2) / 20) * 20;
+        if (span >= 40) {
+            if (binMid <= lo) binMid = lo + 20;
+            if (binMid >= hi) binMid = hi - 20;
+        }
+        let mid = binMid;
+        if (hop % 2 === 0 && hiId > loId && targetId >= loId && targetId <= hiId && span >= 40) {
+            const ratio = (targetId - loId) / (hiId - loId);
+            let interpMid = Math.floor((lo + ratio * span) / 20) * 20;
+            if (interpMid <= lo) interpMid = lo + 20;
+            if (interpMid >= hi) interpMid = hi - 20;
+            const shrinkRatio = Math.min(interpMid - lo, hi - interpMid) / span;
+            if (shrinkRatio >= 0.25) mid = interpMid;
+        }
+        if (visitedOffsets.has(mid)) {
+            if (!visitedOffsets.has(binMid)) {
+                mid = binMid;
+            } else {
+                let foundUnvisited = null;
+                for (let o = lo; o <= hi; o += 20) {
+                    if (!visitedOffsets.has(o)) {
+                        foundUnvisited = o;
+                        break;
+                    }
+                }
+                if (foundUnvisited == null) break;
+                mid = foundUnvisited;
+            }
+        }
+        const r = await tryOffset(mid);
+        if (!r.page) break;
+        if (r.hit) return { ok: true, url: r.hit };
+        if (r.deleted) return { ok: false, deleted: true, reason: "VK post/file was removed by uploader" };
+        const pFirst = Number(r.page.items[0].id || 0);
+        const pLast = Number(r.page.items[r.page.items.length - 1].id || 0);
+        if (targetId < pFirst) {
+            hi = mid - 20;
+            hiId = pFirst;
+        } else {
+            lo = mid + 20;
+            loId = pLast;
+        }
+    }
+    return { ok: false, reason: "Could not locate VK post within search limit" };
 }
 
 function registerExtractedSnapshotFamily(canonFont, parsedFaces, bestParsed, extractedImages, extractDir) {
@@ -1077,9 +1616,25 @@ async function downloadMirrorForFont(canonicalIdRaw, preferredMirrorIndex = null
         return /\.(zip|rar|7z|ttf|otf)(\?|$)/i.test(String(m.url));
     };
 
+    const SOURCE_RANK = {
+        google_fonts: 1,
+        fontshare: 2,
+        fontsquirrel: 3,
+        fontshub: 4,
+        dafontfile: 5,
+        fontsource: 6,
+        fondfont: 7,
+        vk_topic: 8,
+    };
+
     const sortedDirect = mirrors
         .filter(isDownloadableMirror)
-        .sort((a, b) => Number(a.priority || 9) - Number(b.priority || 9));
+        .sort((a, b) => {
+            const pa = Number(a.priority || 9);
+            const pb = Number(b.priority || 9);
+            if (pa !== pb) return pa - pb;
+            return (SOURCE_RANK[a.source] || 99) - (SOURCE_RANK[b.source] || 99);
+        });
 
     const candidates = [];
     const seenUrls = new Set();
@@ -1121,24 +1676,97 @@ async function downloadMirrorForFont(canonicalIdRaw, preferredMirrorIndex = null
         let archFile = "";
         const extractDir = path.join(dirs.v8FontsDir, canonicalId);
         try {
-            const { buffer, contentType } = await fetchUrlBuffer(mirror.url, 45000);
-            const sig = verifyArchiveBuffer(buffer, contentType);
-            if (!sig.valid) {
-                attemptedErrors.push(`${mirror.label || mirror.source}: ${sig.reason}`);
-                continue;
-            }
-            archFile = path.join(dirs.v8ArchivesDir, `${canonicalId}_${mirror.source || "mirror"}_${cIdx}${sig.ext}`);
-            fs.writeFileSync(archFile, buffer);
-
             if (fs.existsSync(extractDir)) fs.rmSync(extractDir, { recursive: true, force: true });
             paths.ensureDir(extractDir);
 
-            const media = await extractFontArchiveWithMedia(archFile, extractDir, 0, {
-                password: mirror.passwordHint || null,
-            });
+            let media = null;
+            let buffer = null;
+            let contentType = "";
+            let fontsourceMeta = null;
+
+            const srcKey = String(mirror.source || "").toLowerCase();
+            const mirrorUrl = String(mirror.url || "");
+            const isVkMirror = srcKey === "vk_topic" || /vk\.(?:com|ru)\/doc-?\d+_\d+/i.test(mirrorUrl);
+            const isGithubMirror = Boolean(parseGithubRepoSlug(mirrorUrl));
+
+            if (srcKey === "google_fonts" || /fonts\.google\.com\/download/i.test(mirrorUrl)) {
+                const gf = await downloadGoogleFontsMirror(canonFont.family, mirrorUrl, extractDir);
+                media = { fonts: gf.extractedFonts, images: gf.extractedImages || [] };
+            } else if (srcKey === "fontsource" || /api\.fontsource\.org\/v1\/(?:fonts\/[^/]+\/download|download\/)/i.test(mirrorUrl)) {
+                const fsRes = await downloadFontsourceMirror(canonFont, mirror, extractDir);
+                if (fsRes.extractedFonts?.length) {
+                    media = { fonts: fsRes.extractedFonts, images: fsRes.extractedImages || [] };
+                } else {
+                    buffer = fsRes.buffer;
+                    contentType = fsRes.contentType || "";
+                    fontsourceMeta = fsRes.fontsourceMeta || null;
+                }
+            } else if (isGithubMirror) {
+                const ghRes = await downloadGithubRepoMirror(mirrorUrl, canonFont.family, extractDir, {
+                    allowCodeloadFallback: true,
+                });
+                if (ghRes.extractedFonts?.length) {
+                    media = { fonts: ghRes.extractedFonts, images: ghRes.extractedImages || [] };
+                } else {
+                    buffer = ghRes.buffer;
+                    contentType = ghRes.contentType || "";
+                }
+            } else if (isVkMirror) {
+                let directOk = false;
+                try {
+                    const dl = await fetchUrlBuffer(mirrorUrl, 45000, { referer: mirror.pageUrl || "" });
+                    const sig = verifyArchiveBuffer(dl.buffer, dl.contentType);
+                    if (sig.valid) {
+                        buffer = dl.buffer;
+                        contentType = dl.contentType;
+                        directOk = true;
+                    }
+                } catch {}
+
+                if (!directOk) {
+                    if (mirror.pageUrl && /\?post=\d+/i.test(String(mirror.pageUrl))) {
+                        const refreshed = await resolveFreshVkDocUrl(mirror.pageUrl, mirrorUrl);
+                        if (!refreshed.ok || !refreshed.url) {
+                            attemptedErrors.push(`${mirror.label || mirror.source}: ${refreshed.reason || "Expired VK link"}`);
+                            try { if (fs.existsSync(extractDir)) fs.rmSync(extractDir, { recursive: true, force: true }); } catch {}
+                            continue;
+                        }
+                        const dlFresh = await fetchUrlBuffer(refreshed.url, 45000, { referer: mirror.pageUrl || "" });
+                        buffer = dlFresh.buffer;
+                        contentType = dlFresh.contentType;
+                    } else {
+                        attemptedErrors.push(`${mirror.label || mirror.source}: Expired VK link and no post page URL`);
+                        try { if (fs.existsSync(extractDir)) fs.rmSync(extractDir, { recursive: true, force: true }); } catch {}
+                        continue;
+                    }
+                }
+            } else {
+                const dl = await fetchUrlBuffer(mirrorUrl, 45000, { referer: mirror.pageUrl || "" });
+                buffer = dl.buffer;
+                contentType = dl.contentType;
+            }
+
+            if (!media) {
+                const sig = verifyArchiveBuffer(buffer, contentType);
+                if (!sig.valid) {
+                    attemptedErrors.push(`${mirror.label || mirror.source}: ${sig.reason}`);
+                    try { if (fs.existsSync(extractDir)) fs.rmSync(extractDir, { recursive: true, force: true }); } catch {}
+                    continue;
+                }
+                archFile = path.join(dirs.v8ArchivesDir, `${canonicalId}_${mirror.source || "mirror"}_${cIdx}${sig.ext}`);
+                fs.writeFileSync(archFile, buffer);
+
+                media = await extractFontArchiveWithMedia(archFile, extractDir, 0, {
+                    password: mirror.passwordHint || null,
+                });
+                if (fontsourceMeta && media.fonts?.length) {
+                    media.fonts = dedupeFontsourceSubsets(media.fonts, canonFont, fontsourceMeta);
+                }
+            }
+
             if (!media.fonts || media.fonts.length === 0) {
                 attemptedErrors.push(`${mirror.label || mirror.source}: No .ttf/.otf font files inside archive`);
-                try { if (fs.existsSync(archFile)) fs.unlinkSync(archFile); } catch {}
+                try { if (archFile && fs.existsSync(archFile)) fs.unlinkSync(archFile); } catch {}
                 try { if (fs.existsSync(extractDir)) fs.rmSync(extractDir, { recursive: true, force: true }); } catch {}
                 continue;
             }

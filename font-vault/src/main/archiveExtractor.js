@@ -4,10 +4,35 @@ const { execFile } = require("child_process");
 const AdmZip = require("adm-zip");
 const { createExtractorFromData } = require("node-unrar-js");
 
-const SEVEN_ZIP_PATH = "C:\\Program Files\\7-Zip\\7z.exe";
+const SEVEN_ZIP_CANDIDATES = [
+    "C:\\Program Files\\7-Zip\\7z.exe",
+    "C:\\Program Files (x86)\\7-Zip\\7z.exe",
+];
 const FONT_EXTS = new Set([".ttf", ".otf"]);
 const ARCHIVE_EXTS = new Set([".zip", ".rar", ".7z"]);
 const IMAGE_EXTS = new Set([".jpg", ".jpeg", ".png", ".webp"]);
+
+function find7ZipPath() {
+    for (const candidate of SEVEN_ZIP_CANDIDATES) {
+        if (fs.existsSync(candidate)) return candidate;
+    }
+    return null;
+}
+
+function extractWithTar(archivePath, destDir) {
+    return new Promise((resolve, reject) => {
+        fs.mkdirSync(destDir, { recursive: true });
+        execFile(
+            "tar",
+            ["-xf", archivePath, "-C", destDir],
+            { windowsHide: true, timeout: 300000, maxBuffer: 20 * 1024 * 1024 },
+            (err, _stdout, stderr) => {
+                if (err) return reject(new Error(stderr || err.message));
+                resolve();
+            }
+        );
+    });
+}
 
 function walkExtractedFiles(dir, results = { fonts: [], archives: [], images: [] }) {
     if (!fs.existsSync(dir)) return results;
@@ -38,7 +63,8 @@ function walkFontFiles(dir, results = []) {
 
 function extractWith7Zip(archivePath, destDir, password = null) {
     return new Promise((resolve, reject) => {
-        if (!fs.existsSync(SEVEN_ZIP_PATH)) {
+        const sevenZipPath = find7ZipPath();
+        if (!sevenZipPath) {
             return reject(new Error("7-Zip not installed"));
         }
         const args = ["x", archivePath, `-o${destDir}`, "-y"];
@@ -48,7 +74,7 @@ function extractWith7Zip(archivePath, destDir, password = null) {
             args.push("-p");
         }
         execFile(
-            SEVEN_ZIP_PATH,
+            sevenZipPath,
             args,
             { windowsHide: true, timeout: 300000, maxBuffer: 20 * 1024 * 1024 },
             (err, _stdout, stderr) => {
@@ -84,7 +110,7 @@ async function extractSingleArchive(sourcePath, destDir, opts = {}) {
 
     const password = opts && opts.password ? String(opts.password) : null;
     const ext = path.extname(sourcePath).toLowerCase();
-    const has7Zip = fs.existsSync(SEVEN_ZIP_PATH);
+    const has7Zip = Boolean(find7ZipPath());
     const isLarge = stat.size > 15 * 1024 * 1024;
 
     if (ext === ".rar" || ext === ".7z") {
@@ -96,8 +122,24 @@ async function extractSingleArchive(sourcePath, destDir, opts = {}) {
             } catch {}
         }
         if (ext === ".rar") {
-            await extractRarNative(sourcePath, destDir, password);
-            return;
+            try {
+                await extractRarNative(sourcePath, destDir, password);
+                return;
+            } catch (rarErr) {
+                if (!password) {
+                    try {
+                        await extractWithTar(sourcePath, destDir);
+                        return;
+                    } catch {}
+                }
+                throw rarErr;
+            }
+        }
+        if (!password) {
+            try {
+                await extractWithTar(sourcePath, destDir);
+                return;
+            } catch {}
         }
         throw new Error(`Could not extract ${path.basename(sourcePath)}`);
     }
@@ -130,6 +172,12 @@ async function extractSingleArchive(sourcePath, destDir, opts = {}) {
         } catch (zipErr) {
             if (has7Zip) {
                 await extractWith7Zip(sourcePath, destDir, password);
+            } else if (!password) {
+                try {
+                    await extractWithTar(sourcePath, destDir);
+                } catch {
+                    throw zipErr;
+                }
             } else {
                 throw zipErr;
             }

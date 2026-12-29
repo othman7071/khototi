@@ -108,7 +108,7 @@ async function fetchFontsourceEntries() {
                 label: "Fontsource (Direct ZIP)",
                 priority: 1,
                 downloadType: "direct_archive",
-                url: `https://api.fontsource.org/v1/fonts/${item.id}/download`,
+                url: `https://api.fontsource.org/v1/download/${item.id}`,
                 pageUrl: `https://fontsource.org/fonts/${item.id}`,
                 passwordHint: null,
             },

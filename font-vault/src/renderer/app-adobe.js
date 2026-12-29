@@ -1545,6 +1545,11 @@
                     ? ` (mirror: ${res.mirrorUsed.label || res.mirrorUsed.source})`
                     : "";
                 toast(`Downloaded & activated ${fam.family}${mirrorNote}`);
+            } else if (res?.externalOnly && res?.externalUrl) {
+                btn.textContent = orig;
+                window.fontVault.openExternalUrl(res.externalUrl);
+                const hint = res.passwordHint ? ` (password: ${res.passwordHint})` : "";
+                toast(`Opening ${res.mirror?.label || "source page"} in browser…${hint}`);
             } else {
                 btn.textContent = orig;
                 toast(res?.error || "No downloadable mirror available");
@@ -4107,6 +4112,11 @@
                         : "";
                     toast(`Downloaded ${fam.family}${mirrorNote} — ready to activate`);
                     openFamilyPage(fam);
+                } else if (res?.externalOnly && res?.externalUrl) {
+                    dlBtn.textContent = "Download";
+                    window.fontVault.openExternalUrl(res.externalUrl);
+                    const hint = res.passwordHint ? ` (password: ${res.passwordHint})` : "";
+                    toast(`Opening ${res.mirror?.label || "source page"} in browser…${hint}`);
                 } else {
                     dlBtn.textContent = "Download";
                     toast(res?.error || "No downloadable mirror available");
