@@ -43,7 +43,22 @@ jobs:
           node -c font-vault/src/main/posterEnricher.js
           node -c font-vault/src/main/adobeBridge.js
           node -c font-vault/src/main/watchedFoldersService.js
+          node -c font-vault/src/main/collectionsService.js
+          node -c font-vault/src/main/fontLabService.js
+          node -c font-vault/src/main/pairingEngine.js
+          node -c font-vault/src/shared/visualDescriptor.js
           node -c font-vault/src/renderer/app-adobe.js
+          node -c font-vault/src/renderer/feature-collections.js
+          node -c font-vault/src/renderer/feature-command-palette.js
+          node -c font-vault/src/renderer/feature-compare-pair.js
+          node -c font-vault/src/renderer/feature-opentype-lab.js
+          node -c font-vault/src/renderer/feature-visual-crop.js
+          node -c catalog-builder/src/harvest_pairings.js
+          node -c catalog-builder/src/build_pairings_graph.js
+          node -c catalog-builder/src/monthly_popularity_refresh.js
+          node -c catalog-builder/src/upload_to_r2.js
+          node -c catalog-builder/src/verify_snapshots.js
+          node -c catalog-builder/src/ranking/collect_instagram_editorial.js
           node -c cep/js/main.js
 
   build-release:

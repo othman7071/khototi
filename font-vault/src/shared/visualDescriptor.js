@@ -38,7 +38,10 @@
             borderCnt += 2;
         }
         const borderMean = borderCnt > 0 ? borderSum / borderCnt : 1;
-        const shouldInvert = opts.invert === true || (opts.invert !== false && borderMean < 0.48);
+        const skipAutoInvert = Boolean(opts.skipAutoInvert);
+        const shouldInvert = opts.invert === true
+            ? true
+            : (skipAutoInvert || opts.invert === false ? false : borderMean < 0.48);
 
         const dark = new Float32Array(len);
         for (let i = 0; i < len; i++) {
@@ -356,6 +359,14 @@
         return vec;
     }
 
+    function extractVisualDescriptor(rgba, srcW, srcH, opts = {}) {
+        const prep = preprocessImageData(rgba, srcW, srcH, {
+            ...opts,
+            skipAutoInvert: Boolean(opts.skipAutoInvert),
+        });
+        return extractDescriptorFromNormalizedInk(prep);
+    }
+
     function quantizeDescriptorInt8(f32) {
         const out = new Int8Array(DESC_DIM);
         for (let i = 0; i < DESC_DIM; i++) {
@@ -587,6 +598,7 @@
         NORM_H,
         preprocessImageData,
         extractDescriptorFromNormalizedInk,
+        extractVisualDescriptor,
         extractCnnEmbeddingFromPrep,
         quantizeDescriptorInt8,
         matchQueryAgainstIndex,

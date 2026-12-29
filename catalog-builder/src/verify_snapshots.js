@@ -25,6 +25,9 @@ function main() {
         ["popularityAndPacks", "popularity_and_packs.json.gz"],
         ["foundryDb", "foundry_db.json.gz"],
     ];
+    if (manifest.files?.pairingsGraph) {
+        filesToCheck.push(["pairingsGraph", "pairings_graph.json.gz"]);
+    }
 
     for (const [key, fname] of filesToCheck) {
         const full = path.join(SNAPSHOTS_DIR, fname);

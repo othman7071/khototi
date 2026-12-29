@@ -876,6 +876,41 @@ async function main() {
     const prevCounts = prevManifest.counts || {};
     const prevChecksums = prevManifest.checksums || {};
 
+    const nextFiles = {
+      ...prevFiles,
+      catalogMaster: {
+        ...prevCatalogFile,
+        file: catalogMeta.file,
+        bytes: catalogMeta.bytes,
+        rawBytes: catalogMeta.rawBytes,
+        sha256: catalogMeta.sha256,
+      },
+      popularityAndPacks: {
+        file: popPacksMeta.file,
+        bytes: popPacksMeta.bytes,
+        rawBytes: popPacksMeta.rawBytes,
+        sha256: popPacksMeta.sha256,
+      },
+    };
+    const nextChecksums = {
+      ...prevChecksums,
+      "catalog_master.json.gz": catalogMeta.sha256,
+      "popularity_and_packs.json.gz": popPacksMeta.sha256,
+    };
+
+    const pairingsGraphPath = path.join(SNAPSHOT_DIR, "pairings_graph.json.gz");
+    if (fs.existsSync(pairingsGraphPath)) {
+      const pgBuf = fs.readFileSync(pairingsGraphPath);
+      const pgSha = require("crypto").createHash("sha256").update(pgBuf).digest("hex");
+      nextFiles.pairingsGraph = {
+        ...(prevFiles.pairingsGraph && typeof prevFiles.pairingsGraph === "object" ? prevFiles.pairingsGraph : {}),
+        file: "pairings_graph.json.gz",
+        bytes: pgBuf.length,
+        sha256: pgSha,
+      };
+      nextChecksums["pairings_graph.json.gz"] = pgSha;
+    }
+
     const nextManifest = {
       ...prevManifest,
       snapshotId: makeSnapshotId(nowIso),
@@ -886,26 +921,8 @@ async function main() {
         arabicFonts: patchedFonts.filter((f) => isArabicCatalogFont(f)).length,
         packs: Array.isArray(popularityAndPacks.packs) ? popularityAndPacks.packs.length : prevCounts.packs,
       },
-      files: {
-        ...prevFiles,
-        catalogMaster: {
-          ...prevCatalogFile,
-          file: catalogMeta.file,
-          bytes: catalogMeta.bytes,
-          rawBytes: catalogMeta.rawBytes,
-          sha256: catalogMeta.sha256,
-        },
-        popularityAndPacks: {
-          file: popPacksMeta.file,
-          bytes: popPacksMeta.bytes,
-          rawBytes: popPacksMeta.rawBytes,
-          sha256: popPacksMeta.sha256,
-        },
-      },
-      checksums: {
-        ...prevChecksums,
-        "catalog_master.json.gz": catalogMeta.sha256,
-      },
+      files: nextFiles,
+      checksums: nextChecksums,
     };
 
     writeFileAtomic(MANIFEST_PATH, JSON.stringify(nextManifest, null, 2));

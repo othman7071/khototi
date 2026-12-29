@@ -69,10 +69,13 @@
         tags: new Set(),
         foundry: "",
         packId: "",
+        collectionId: "",
+        collectionFamilyIds: null,
         favoritesOnly: false,
         activeOnly: false,
         iconsOnly: false,
         favorites: new Set(),
+        collections: [],
         currentFamily: null,
         spotlightIdx: 0,
         registeredFonts: new Map(),
@@ -82,6 +85,21 @@
         settings: {},
         latestUpdate: null,
         isDownloadingUpdate: false,
+        packCategory: "all",
+        foundrySearch: "",
+        vaultTab: "all",
+        vaultSearch: "",
+        vaultSort: "recent",
+        recMode: "inspire", // "inspire" | "trending" | "foryou" | "match"
+        recScript: "ALL",
+        recClass: "ALL",
+        recPage: 1,
+        recHistory: [],
+        recHistoryIdx: -1,
+        recForYouIds: null,
+        recForYouSeeds: [],
+        recForYouSeed: 0,
+        settingsTab: "general",
     };
 
     try {
@@ -200,6 +218,39 @@
         { id: "mr", group: "world", label: "Marathi", text: "शब्दों और वाक्यों की तरह ही अक्षराकृतियों के भी स्वर, ध्वनि और व्यक्तित्व होते हैं ।" },
     ];
     const SAMPLE_PRESET_BY_ID = new Map(SAMPLE_PRESETS.map((p) => [p.id, p]));
+
+    function syncSamplePresetForLanguage() {
+        const isArContext = Boolean(state.language === "AR" || state.arStyles.size > 0 || state.arTech.size > 0);
+        if (isArContext) {
+            const arAcc = $("acc-ar-styles");
+            if (arAcc) arAcc.open = true;
+            if (state.samplePreset === "en") {
+                const arP = SAMPLE_PRESET_BY_ID.get("ar");
+                if (arP) {
+                    state.samplePreset = "ar";
+                    state.sampleText = arP.text;
+                    if ($("af-sample-input")) $("af-sample-input").value = arP.text;
+                    if ($("af-sample-preset-badge")) {
+                        $("af-sample-preset-badge").textContent = arP.label;
+                        $("af-sample-preset-badge").title = arP.label;
+                    }
+                }
+            }
+        } else if (state.language === "EN" || state.language === "ALL") {
+            if (state.samplePreset === "ar") {
+                const enP = SAMPLE_PRESET_BY_ID.get("en");
+                if (enP) {
+                    state.samplePreset = "en";
+                    state.sampleText = enP.text;
+                    if ($("af-sample-input")) $("af-sample-input").value = enP.text;
+                    if ($("af-sample-preset-badge")) {
+                        $("af-sample-preset-badge").textContent = enP.label;
+                        $("af-sample-preset-badge").title = enP.label;
+                    }
+                }
+            }
+        }
+    }
 
     function getSpecimenTextAndDir(fam, rawText) {
         const famSupportsAr = Boolean(fam && (fam.supports_arabic || fam.script === "AR" || fam.script === "AR/EN"));
@@ -558,7 +609,7 @@
         ) {
             return true;
         }
-        return /\b(icons?|dingbats?|ornaments?|symbols?|emojis?|glyphicons?|webdings|wingdings|font\s*awesome|material\s*icons|lucide|ionicons)\b/i.test(
+        return /\b(icons?|dingbats?|ornaments?|symbols?|emojis?|glyphicons?|webdings|wingdings|font\s*awesome|material\s*icons|lucide|ionicons|libre\s*barcode|wavefont|linefont|yarndings|redacted|flow\s*(circular|rounded|block)|pictograms?|clipart|doodles?|silhouettes?)\b/i.test(
             String(fam.family || "")
         );
     }
@@ -592,7 +643,19 @@
                   ? ' format("opentype")'
                   : "";
         const varCss = isVar ? " font-weight: 100 900; font-stretch: 50% 200%;" : "";
-        const cssRule = `@font-face { font-family: "${alias}"; src: url("${url}")${fmt};${varCss} font-display: swap; }`;
+        const cssRules = [`@font-face { font-family: "${alias}"; src: url("${url}")${fmt};${varCss} font-display: swap; }`];
+        // Fontsource CDN Latin subsets lack Arabic glyphs — register paired Arabic subset under same family alias
+        const fsLatinMatch = url.match(/^(https:\/\/cdn\.jsdelivr\.net\/fontsource\/fonts\/[^/]+\/)latin-(\d+-normal\.woff2)(\?.*)?$/i);
+        if (fsLatinMatch) {
+            const cleanKey = String(key || "").replace(/^v8_/, "");
+            const catFam = state.v8ById?.get(`v8_${cleanKey}`) || state.v8ById?.get(cleanKey) || null;
+            const maybeAr = Boolean(catFam?.supports_arabic || catFam?.script === "AR" || catFam?.script === "AR/EN");
+            if (maybeAr) {
+                const arUrl = `${fsLatinMatch[1]}arabic-${fsLatinMatch[2]}${fsLatinMatch[3] || ""}`;
+                cssRules.push(`@font-face { font-family: "${alias}"; src: url("${arUrl}") format("woff2");${varCss} unicode-range: U+0600-06FF, U+0750-077F, U+08A0-08FF, U+FB50-FDFF, U+FE70-FEFF; font-display: swap; }`);
+            }
+        }
+        const cssRule = cssRules.join("\n");
         const dynStyle = $("af-dynamic-fonts");
         const existingNode = state.fontStyleNodes.get(alias);
         if (existingNode) {
@@ -602,7 +665,7 @@
         // Never append <style> inside <style id="af-dynamic-fonts"> — insert rules into its sheet directly
         if (!isUpdate && dynStyle?.sheet) {
             try {
-                dynStyle.sheet.insertRule(cssRule, dynStyle.sheet.cssRules.length);
+                for (const r of cssRules) dynStyle.sheet.insertRule(r, dynStyle.sheet.cssRules.length);
                 return alias;
             } catch {}
         }
@@ -820,7 +883,7 @@
         return { url: fallbackUrl, weightSlot: "r", fontWeight: "", fontVariationSettings: "", isVar: Boolean(localVarFace || (fam.isVariable && !isDownloaded)) };
     }
 
-    const DEAD_OR_BLOCKED_THUMB_RE = /fontsquirrel\.com|dafontfile\.org|elements-preview-images-0\.imgix\.net|blogger\.googleusercontent\.com|sun9-\d+\.userapi\.com|creativefabrica\.com\/wp-content\/uploads\//i;
+    const DEAD_OR_BLOCKED_THUMB_RE = /fontsquirrel\.com|dafontfile\.org|elements-preview-images-0\.imgix\.net|blogger\.googleusercontent\.com|sun9-\d+\.userapi\.com|creativefabrica\.com\/wp-content\/uploads\/|unblast\.com/i;
 
     function getAllowedThumbs(fam) {
         if (!fam) return [];
@@ -868,10 +931,12 @@
     function normalizeFoundryDisplay(raw) {
         let s = String(raw || "").trim();
         if (!s) return "";
-        if (!/\s/.test(s) && !/[@]|^www\.|^https?:\/\//i.test(s)) {
-            s = s.replace(/\.(com|net|org|io|co)$/i, "");
+        // Strip raw URL schemes / www prefixes so ugly URLs never appear on cards
+        s = s.replace(/^https?:\/\/(www\.)?/i, "").replace(/^www\./i, "");
+        if (/^[a-z0-9.-]+\.[a-z]{2,}(\/.*)?$/i.test(s) && !/\s/.test(s)) {
+            s = s.split("/")[0].replace(/\.(com|net|org|io|co|me|design|studio|type|fonts)$/i, "");
         }
-        return s.trim();
+        return s.replace(/\/+$/, "").trim();
     }
 
     function isCleanFoundryName(raw) {
@@ -1018,7 +1083,7 @@
 
             const stage = card.querySelector(".af-fc-stage, .af-shelf-stage");
             if (!stage) return;
-            if (!state.showImages && stage.classList.contains("af-fc-stage")) return;
+            if ((!state.showImages || stage.dataset.forceSpecimen === "1") && stage.classList.contains("af-fc-stage")) return;
             const prevImg = stage.querySelector("img");
             if (prevImg) prevImg.remove();
             const spec = stage.querySelector(".af-fc-specimen");
@@ -1105,12 +1170,15 @@
                     fontsInUseUrl: fam.fontsInUseUrl || "",
                 })
                 .then((res) => {
-                    if (res?.ok && Array.isArray(res.urls) && res.urls.length > 0) {
+                    const cleanUrls = Array.isArray(res?.urls)
+                        ? res.urls.filter((u) => u && !DEAD_OR_BLOCKED_THUMB_RE.test(String(u)))
+                        : [];
+                    if (res?.ok && cleanUrls.length > 0) {
                         posterQueue.emptyAt.delete(fid);
-                        state.posterCacheById.set(fid, res.urls);
-                        if (fam.canonicalId) state.posterCacheById.set(fam.canonicalId, res.urls);
-                        fam.posterUrls = res.urls;
-                        applyPostersToVisibleCards(fid, res.urls);
+                        state.posterCacheById.set(fid, cleanUrls);
+                        if (fam.canonicalId) state.posterCacheById.set(fam.canonicalId, cleanUrls);
+                        fam.posterUrls = cleanUrls;
+                        applyPostersToVisibleCards(fid, cleanUrls);
                     } else {
                         posterQueue.checked.delete(fid);
                         posterQueue.emptyAt.set(fid, Date.now());
@@ -1173,12 +1241,17 @@
             };
         }
         if (route !== "family" && route !== "pack" && route !== "foundry") state.prevRoute = route;
+        if (state.route === "family" && route !== "family") {
+            try { window.KhototiFeatures?.opentypeLab?.cleanup?.(); } catch {}
+        }
         state.route = route;
 
         document.querySelectorAll(".af-page").forEach((el) => el.classList.add("hidden"));
         $(`page-${route}`)?.classList.remove("hidden");
 
-        const navKey = route === "family" ? state.prevRoute : route === "pack" ? "packs" : route === "foundry" ? "foundries" : route;
+        const navKey = route === "family"
+            ? (opts.fromGlobal && state.prevRoute === "recommendations" ? "browse" : state.prevRoute)
+            : route === "pack" ? "packs" : route === "foundry" ? "foundries" : route;
         document.querySelectorAll(".af-nav-link").forEach((btn) => {
             btn.classList.toggle("active", btn.dataset.route === navKey);
         });
@@ -1189,6 +1262,10 @@
         if (route === "browse" && !skipBrowseRerender) renderBrowsePage();
         if (route === "packs" && !opts.fromBack) renderPacksPage();
         if (route === "foundries" && !opts.fromBack) renderFoundriesPage();
+        if (route === "recommendations") {
+            if (opts.recMode) state.recMode = opts.recMode;
+            renderRecommendationsPage();
+        }
         if (route === "about" && !opts.fromBack) renderVaultPage();
         if (route === "pack" && opts.pack) openPackPage(opts.pack, opts.idx || 0);
         if (route === "foundry" && opts.foundry) openFoundryPage(opts.foundry);
@@ -1206,15 +1283,18 @@
     }
 
     // ==================== CARD BUILDERS ====================
-    function buildFontCard(fam, { compact = false, inVault = false } = {}) {
+    function buildFontCard(fam, { compact = false, inVault = false, forceSpecimen = false, forceArabicSpecimen = false } = {}) {
         const card = document.createElement("div");
         card.className = "af-font-card";
         card.dataset.fid = fam.id;
         card.addEventListener("click", () => navigate("family", { family: fam }));
 
         const pvSpec = getPreviewSpecForWeight(fam, state.weight);
-        const specimen = getSpecimenTextAndDir(fam, state.sampleText);
-        const thumbs = state.showImages ? getAllowedThumbs(fam) : [];
+        const effectiveSample = (forceArabicSpecimen && fam.supports_arabic && !(state.samplePreset === "custom" && hasArabic(state.sampleText)))
+            ? DEFAULT_ARABIC_SPECIMEN
+            : state.sampleText;
+        const specimen = getSpecimenTextAndDir(fam, effectiveSample);
+        const thumbs = (!forceSpecimen && state.showImages) ? getAllowedThumbs(fam) : [];
         const isList = state.viewMode === "list";
 
         // MyFonts-style horizontal poster strip ABOVE specimen in List mode
@@ -1236,6 +1316,7 @@
 
         const stage = document.createElement("div");
         stage.className = "af-fc-stage" + (!isList && thumbs.length > 0 ? " has-img" : "");
+        if (forceSpecimen) stage.dataset.forceSpecimen = "1";
 
         // Live specimen sits underneath posters and serves as the LAST carousel slide
         const spec = document.createElement("div");
@@ -1322,7 +1403,9 @@
         const stylesN = fam.isVariable
             ? Math.max(fam.stylesCount || 1, Array.isArray(fam.faces) ? fam.faces.length : 0)
             : ((Array.isArray(fam.faces) && fam.faces.length > 0) ? fam.faces.length : (fam.stylesCount || 1));
-        fEl.textContent = `${fam.foundry || "Independent"} · ${stylesN} ${stylesN === 1 ? "font" : "fonts"}`;
+        const cleanFoundry = normalizeFoundryDisplay(fam.foundry || "") || "Independent";
+        fEl.textContent = `${cleanFoundry} · ${stylesN} ${stylesN === 1 ? "font" : "fonts"}`;
+        fEl.title = fEl.textContent;
         metaLeft.appendChild(nameEl);
         metaLeft.appendChild(fEl);
         const chev = document.createElement("span");
@@ -1348,6 +1431,37 @@
             favBtn.textContent = now ? "♥" : "♡";
         };
         icons.appendChild(favBtn);
+
+        const pinBtn = document.createElement("button");
+        pinBtn.type = "button";
+        const isPinned = Boolean(window.KhototiFeatures?.comparePair?.isPinned?.(fam.id));
+        pinBtn.className = "kf-mini-btn kf-pin-btn" + (isPinned ? " active" : "");
+        pinBtn.dataset.fid = fam.id;
+        pinBtn.title = isPinned ? "Remove from Compare" : "Pin to Compare";
+        pinBtn.textContent = "⇄";
+        pinBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            ev.preventDefault();
+            window.KhototiFeatures?.comparePair?.togglePin?.(fam);
+        };
+        icons.appendChild(pinBtn);
+
+        const colBtn = document.createElement("button");
+        colBtn.type = "button";
+        const colsForFam = window.KhototiFeatures?.collections?.getCollectionsForFont?.(fam.id) || [];
+        const inCol = Array.isArray(colsForFam) && colsForFam.length > 0;
+        colBtn.className = "kf-mini-btn kf-col-btn" + (inCol ? " is-in-collection active" : "");
+        colBtn.dataset.fid = fam.id;
+        colBtn.title = inCol
+            ? `In ${colsForFam.length} ${colsForFam.length === 1 ? "project" : "projects"}`
+            : "Add to Project Collection";
+        colBtn.textContent = inCol ? "✓" : "+";
+        colBtn.onclick = (ev) => {
+            ev.stopPropagation();
+            ev.preventDefault();
+            window.KhototiFeatures?.collections?.openQuickAddPopover?.(fam, colBtn);
+        };
+        icons.appendChild(colBtn);
 
         const actBtn = document.createElement("button");
         actBtn.type = "button";
@@ -1438,6 +1552,103 @@
         }
     }
 
+    async function activateFamilyEnsure(fam) {
+        if (!fam) return false;
+        if (isActivated(fam)) return true;
+
+        const targetLocalId = fam.localVaultId || (fam.isSnapshotCatalog ? null : fam.id);
+        const syncCardButtons = () => {
+            if (!fam.id) return;
+            document.querySelectorAll(`.af-font-card[data-fid="${CSS.escape(fam.id)}"] .af-pill-outline`).forEach((b) => {
+                if (b.textContent === "Add family" || b.textContent === "Activate" || b.textContent === "Download" || b.textContent === "Downloading…") {
+                    b.classList.add("is-active");
+                    b.textContent = "Active ✓";
+                }
+            });
+        };
+
+        if (targetLocalId) {
+            const res = await window.fontVault.activateFont(targetLocalId);
+            if (res?.ok) {
+                if (res.activationMap) state.activationMap = res.activationMap;
+                updateHeaderActiveBadge();
+                syncCardButtons();
+                toast(`Activated ${fam.family} in Adobe Creative Cloud`);
+                return true;
+            }
+            toast(res?.error || "Activation failed");
+            return false;
+        }
+
+        if (fam.isSnapshotCatalog && window.fontVault.v8DownloadMirror) {
+            const res = await window.fontVault.v8DownloadMirror({
+                familyId: fam.canonicalId || fam.id,
+                activateAfter: true,
+            });
+            if (res?.ok) {
+                fam.downloaded = true;
+                fam.localVaultId = res.vaultFamilyId || fam.localVaultId;
+                if (res.activationMap) state.activationMap = res.activationMap;
+                updateHeaderActiveBadge();
+                syncCardButtons();
+                toast(`Downloaded & activated ${fam.family}`);
+                return true;
+            }
+            toast(res?.error || "No downloadable mirror available");
+            return false;
+        }
+
+        return isActivated(fam);
+    }
+
+    function syncCollectionMembershipBadges() {
+        const colApi = window.KhototiFeatures?.collections;
+        if (!colApi?.getCollectionsForFont) return;
+        document.querySelectorAll(".kf-col-btn[data-fid]").forEach((btn) => {
+            const cols = colApi.getCollectionsForFont(btn.dataset.fid) || [];
+            const inCol = Array.isArray(cols) && cols.length > 0;
+            btn.classList.toggle("is-in-collection", inCol);
+            btn.classList.toggle("active", inCol);
+            btn.textContent = inCol ? "✓" : "+";
+            btn.title = inCol
+                ? `In ${cols.length} ${cols.length === 1 ? "project" : "projects"}`
+                : "Add to Project Collection";
+        });
+        const famColBtn = $("af-fam-col-btn");
+        if (famColBtn && state.currentFamily) {
+            const cols = colApi.getCollectionsForFont(state.currentFamily.id) || [];
+            const inCol = Array.isArray(cols) && cols.length > 0;
+            famColBtn.classList.toggle("is-in-collection", inCol);
+            famColBtn.classList.toggle("is-fav", inCol);
+            famColBtn.textContent = inCol ? `✓ Project (${cols.length})` : "+ Project";
+        }
+    }
+
+    async function syncTopNavStudioBadges() {
+        const pinCountEl = $("nav-compare-count");
+        if (pinCountEl) {
+            const pinned = window.KhototiFeatures?.comparePair?.getPinned?.() || [];
+            const n = Array.isArray(pinned) ? pinned.length : 0;
+            pinCountEl.textContent = String(n);
+            pinCountEl.classList.toggle("hidden", n === 0);
+        }
+        const projCountEl = $("nav-projects-count");
+        if (projCountEl) {
+            let n = Array.isArray(state.collections) ? state.collections.length : 0;
+            if (window.fontVault?.v9ListCollections) {
+                try {
+                    const res = await window.fontVault.v9ListCollections();
+                    if (res?.ok && Array.isArray(res.collections)) {
+                        state.collections = res.collections;
+                        n = res.collections.length;
+                    }
+                } catch {}
+            }
+            projCountEl.textContent = String(n);
+            projCountEl.classList.toggle("hidden", n === 0);
+        }
+    }
+
     function updateHeaderActiveBadge() {
         const count = Object.keys(state.activationMap || {}).length;
         const dot = $("af-active-pill-dot");
@@ -1455,20 +1666,21 @@
         host.innerHTML = "";
         const shelves = state.discover?.popularity?.shelves || state.discover?.shelves || {};
         const defs = [
-            { key: "trendingGlobal", title: "Trending now", sub: "Trending and recently released typefaces" },
-            { key: "popularOverall", title: "Most popular", sub: "Globally recognized icons and web workhorses" },
-            { key: "trendingArabic", title: "Trending Arabic", sub: "Contemporary Arabic calligraphy and editorial families" },
-            { key: "popularArabic", title: "Top Arabic", sub: "Highest-ranked Arabic typefaces across the catalog" },
-            { key: "displayHeadlines", title: "Display headlines", sub: "High-impact letterforms for titles and posters" },
-            { key: "sansSerif", title: "Sans serif essentials", sub: "Clean geometric and grotesque workhorses" },
-            { key: "variableFonts", title: "Variable fonts", sub: "Flexible weight and width axes for modern layouts" },
+            { key: "trendingGlobal", title: "Trending now", sub: "Trending and recently released typefaces", sort: "trending" },
+            { key: "popularOverall", title: "Most popular", sub: "Globally recognized icons and web workhorses", sort: "popular" },
+            { key: "trendingArabic", title: "Trending Arabic", sub: "Contemporary Arabic calligraphy and editorial families", sort: "trending" },
+            { key: "popularArabic", title: "Top Arabic", sub: "Highest-ranked Arabic typefaces across the catalog", sort: "popular" },
+            { key: "serifEditorial", title: "Editorial serifs", sub: "Expressive text and display serifs for books and magazines", sort: "featured" },
+            { key: "displayHeadlines", title: "Display headlines", sub: "High-impact letterforms for titles and posters", sort: "featured" },
+            { key: "sansSerif", title: "Sans serif essentials", sub: "Clean geometric and grotesque workhorses", sort: "featured" },
+            { key: "variableFonts", title: "Variable fonts", sub: "Flexible weight and width axes for modern layouts", sort: "featured" },
         ];
         for (const def of defs) {
             const ids = Array.isArray(shelves[def.key]) ? shelves[def.key] : [];
             const fams = ids
                 .map((cid) => state.v8ById.get(`v8_${cid}`) || state.v8ById.get(cid))
                 .filter((f) => f && !isJunkFamilyName(f.family))
-                .slice(0, 14);
+                .slice(0, 16);
             if (fams.length === 0) continue;
 
             const sec = document.createElement("div");
@@ -1476,25 +1688,59 @@
             const head = document.createElement("div");
             head.className = "af-shelf-head";
             head.innerHTML = `<div><h2 class="af-shelf-title">${def.title}</h2><p class="af-shelf-sub">${def.sub}</p></div>`;
+
+            const headRight = document.createElement("div");
+            headRight.className = "af-shelf-head-right";
+
             const moreBtn = document.createElement("button");
             moreBtn.type = "button";
             moreBtn.className = "af-pill-outline";
             moreBtn.textContent = "View more";
             moreBtn.onclick = () => {
                 clearAllFilters();
+                state.sort = def.sort || "featured";
+                if ($("af-sort")) $("af-sort").value = state.sort;
                 if (def.key === "trendingArabic" || def.key === "popularArabic") {
                     state.language = "AR";
                     if ($("flt-language")) $("flt-language").value = "AR";
+                    syncSamplePresetForLanguage();
                 }
                 if (def.key === "variableFonts") state.techVar = true;
                 if (def.key === "sansSerif") state.classes.add("Sans Serif");
+                if (def.key === "serifEditorial") state.classes.add("Serif");
                 if (def.key === "displayHeadlines") state.classes.add("Display");
+                syncFilterButtons();
                 navigate("browse");
             };
-            head.appendChild(moreBtn);
 
             const row = document.createElement("div");
             row.className = "af-shelf-row";
+
+            const arrows = document.createElement("div");
+            arrows.className = "af-scroll-arrows";
+            const prevBtn = document.createElement("button");
+            prevBtn.type = "button";
+            prevBtn.className = "af-circle-arrow";
+            prevBtn.textContent = "‹";
+            prevBtn.setAttribute("aria-label", `Scroll ${def.title} left`);
+            prevBtn.onclick = () => {
+                row.scrollBy({ left: -Math.max(320, Math.round(row.clientWidth * 0.78)), behavior: "smooth" });
+            };
+            const nextBtn = document.createElement("button");
+            nextBtn.type = "button";
+            nextBtn.className = "af-circle-arrow";
+            nextBtn.textContent = "›";
+            nextBtn.setAttribute("aria-label", `Scroll ${def.title} right`);
+            nextBtn.onclick = () => {
+                row.scrollBy({ left: Math.max(320, Math.round(row.clientWidth * 0.78)), behavior: "smooth" });
+            };
+            arrows.appendChild(prevBtn);
+            arrows.appendChild(nextBtn);
+
+            headRight.appendChild(moreBtn);
+            headRight.appendChild(arrows);
+            head.appendChild(headRight);
+
             for (const f of fams) {
                 const c = document.createElement("div");
                 c.className = "af-shelf-card";
@@ -1553,6 +1799,7 @@
             state.arStyles.size === 0 &&
             state.arTech.size === 0 &&
             !pack &&
+            !state.collectionId &&
             !state.foundry &&
             !state.favoritesOnly &&
             !state.activeOnly
@@ -1576,6 +1823,14 @@
             if (state.favoritesOnly && !isFavorited(f)) return false;
             if (state.activeOnly && !isActivated(f)) return false;
             if (packSet && !packSet.has(f.canonicalId) && !packSet.has(f.slug)) return false;
+            if (state.collectionFamilyIds) {
+                const colSet = state.collectionFamilyIds;
+                const hit =
+                    colSet.has(String(f.id)) ||
+                    (f.canonicalId && (colSet.has(String(f.canonicalId)) || colSet.has(`v8_${f.canonicalId}`))) ||
+                    (f.localVaultId && colSet.has(String(f.localVaultId)));
+                if (!hit) return false;
+            }
 
             if (excludeArabicInDefault && (f.supports_arabic || (Array.isArray(f.arStyles) && f.arStyles.length > 0))) return false;
 
@@ -1713,6 +1968,7 @@
             state.language !== "ALL" ||
             state.foundry ||
             state.packId ||
+            state.collectionId ||
             state.classes.size > 0 ||
             state.features.size > 0 ||
             state.arStyles.size > 0 ||
@@ -1743,12 +1999,12 @@
         }
         const imgChk = $("chk-show-images");
         const imgLbl = $("lbl-show-images");
-        const disableImg = state.viewMode === "list" || filtered;
+        const disableImg = state.viewMode === "list";
         if (imgChk) imgChk.disabled = disableImg;
         if (imgLbl) {
             imgLbl.classList.toggle("is-disabled", disableImg);
             imgLbl.title = disableImg
-                ? (state.viewMode === "list" ? "Images toggle is available in Grid view" : "Images are hidden while filters or search are active")
+                ? "Images toggle is available in Grid view"
                 : "Show font poster images in Grid view";
         }
     }
@@ -1758,9 +2014,20 @@
         const clearBtn = $("btn-clear-filters");
         if (!host || !clearBtn) return;
         const chips = [];
-        if (state.language !== "ALL") chips.push({ label: state.language, fn: () => { state.language = "ALL"; $("flt-language").value = "ALL"; } });
+        if (state.language !== "ALL") chips.push({ label: state.language, fn: () => { state.language = "ALL"; $("flt-language").value = "ALL"; syncSamplePresetForLanguage(); } });
         if (state.foundry) chips.push({ label: state.foundry, fn: () => { state.foundry = ""; if ($("flt-foundry-input")) $("flt-foundry-input").value = ""; } });
         if (state.packId) chips.push({ label: `Pack: ${state.packId}`, fn: () => { state.packId = ""; } });
+        if (state.collectionId) {
+            const colObj = (state.collections || []).find((c) => c && c.id === state.collectionId);
+            chips.push({
+                label: `Project: ${colObj ? colObj.name : state.collectionId}`,
+                fn: () => {
+                    state.collectionId = "";
+                    state.collectionFamilyIds = null;
+                    window.KhototiFeatures?.collections?.setActiveFilter?.("");
+                },
+            });
+        }
         if (state.techVar) chips.push({ label: "Variable", fn: () => { state.techVar = false; $("flt-tech-var")?.classList.remove("active"); } });
         if (state.techColor) chips.push({ label: "Color", fn: () => { state.techColor = false; $("flt-tech-color")?.classList.remove("active"); } });
         if (state.favoritesOnly) chips.push({ label: "Favorites", fn: () => { state.favoritesOnly = false; } });
@@ -1782,11 +2049,11 @@
         for (const s of state.arStyles) {
             const meta = ARABIC_STYLE_BY_ID.get(s);
             const lbl = meta ? `${meta.en} (${meta.ar})` : s;
-            chips.push({ label: lbl, fn: () => { state.arStyles.delete(s); syncFilterButtons(); } });
+            chips.push({ label: lbl, fn: () => { state.arStyles.delete(s); syncSamplePresetForLanguage(); syncFilterButtons(); } });
         }
         for (const tf of state.arTech) {
             const meta = ARABIC_TECH_BY_ID.get(tf);
-            chips.push({ label: meta ? meta.label : tf, fn: () => { state.arTech.delete(tf); syncFilterButtons(); } });
+            chips.push({ label: meta ? meta.label : tf, fn: () => { state.arTech.delete(tf); syncSamplePresetForLanguage(); syncFilterButtons(); } });
         }
         for (const ss of state.subStyles) chips.push({ label: `Sub-style: ${ss}`, fn: () => { state.subStyles.delete(ss); syncFilterButtons(); } });
         for (const c of state.classes) chips.push({ label: c, fn: () => { state.classes.delete(c); syncFilterButtons(); } });
@@ -1829,6 +2096,9 @@
         state.language = "ALL";
         state.foundry = "";
         state.packId = "";
+        state.collectionId = "";
+        state.collectionFamilyIds = null;
+        window.KhototiFeatures?.collections?.setActiveFilter?.("");
         state.classes.clear();
         state.features.clear();
         state.arStyles.clear();
@@ -1853,6 +2123,7 @@
         if ($("flt-language")) $("flt-language").value = "ALL";
         if ($("flt-foundry-input")) $("flt-foundry-input").value = "";
         document.querySelectorAll(".af-seg3 button, .af-seg2 button, .af-tech-pill").forEach((b) => b.classList.remove("active"));
+        syncSamplePresetForLanguage();
         syncFilterButtons();
     }
 
@@ -1963,59 +2234,250 @@
     }
 
     // ==================== ROUTE 3: FONT PACKS ====================
+    const PACK_COVER_PALETTES = {
+        "poster-editorial": { bg: "linear-gradient(135deg, #f4f1ea, #e8e2d5)", fg: "#18181b" },
+        "swiss-grid": { bg: "linear-gradient(135deg, #f8f8f7, #ececea)", fg: "#111111" },
+        "bilingual-split": { bg: "linear-gradient(135deg, #1c1c1f, #2c2c32)", fg: "#f4f4f5" },
+        "kinetic-display": { bg: "linear-gradient(135deg, #141416, #27272a)", fg: "#f4f4f5" },
+        "calligraphy-folio": { bg: "linear-gradient(135deg, #1c1917, #292524)", fg: "#f5f0e6" },
+        "collage-mosaic": { bg: "linear-gradient(135deg, #18181b, #27272a)", fg: "#fafafa" },
+    };
+
     const PACK_THEMES = [
-        { bg: "linear-gradient(135deg, #16181d, #262a34)", fg: "#ffffff", acc: "#f59e0b" },
-        { bg: "linear-gradient(135deg, #f3efe6, #e7decb)", fg: "#2c241b", acc: "#9a3412" },
-        { bg: "linear-gradient(135deg, #0b132b, #1c2541)", fg: "#e0fbfc", acc: "#38bdf8" },
-        { bg: "linear-gradient(135deg, #1b4332, #2d6a4f)", fg: "#f1faee", acc: "#b7e4c7" },
-        { bg: "linear-gradient(135deg, #4a1525, #7f1d1d)", fg: "#fef2f2", acc: "#fca5a5" },
-        { bg: "linear-gradient(135deg, #1e293b, #0f172a)", fg: "#f8fafc", acc: "#a78bfa" },
+        { bg: "linear-gradient(135deg, #18181b, #27272a)", fg: "#fafafa", acc: "#d4d4d8" },
+        { bg: "linear-gradient(135deg, #f4f1ea, #e7e1d3)", fg: "#1c1917", acc: "#57534e" },
+        { bg: "linear-gradient(135deg, #1f2429, #2f363d)", fg: "#f4f4f5", acc: "#cbd5e1" },
+        { bg: "linear-gradient(135deg, #ecebe6, #dedcd5)", fg: "#18181b", acc: "#52525b" },
+        { bg: "linear-gradient(135deg, #1c1917, #292524)", fg: "#f5f0e6", acc: "#d6d3d1" },
+        { bg: "linear-gradient(135deg, #222226, #323238)", fg: "#f8fafc", acc: "#d4d4d8" },
     ];
+
+    function matchPackCategory(pk, cat) {
+        if (!cat || cat === "all") return true;
+        const c = String(cat).toLowerCase();
+        const pkCat = String(pk.category || "").toLowerCase();
+        const pkScript = String(pk.script || "").toLowerCase();
+        const pkTag = String(pk.tag || "").toLowerCase();
+        const hay = `${pk.id || ""} ${pk.name || ""} ${pk.title || ""} ${pk.description || ""} ${pkCat} ${pkTag}`.toLowerCase();
+        if (c === "arabic") return pkScript === "arabic" || pkCat.includes("arabic") || hay.includes("bilingual");
+        if (c === "editorial") return pkCat.includes("editorial") || pkCat.includes("serif") || hay.includes("editorial") || hay.includes("serif");
+        if (c === "branding") return pkCat.includes("brand") || pkCat.includes("ui") || pkCat.includes("sans") || hay.includes("brand") || hay.includes("grotesk") || hay.includes("ui");
+        if (c === "display") return pkCat.includes("display") || pkCat.includes("poster") || pkCat.includes("motion") || hay.includes("display") || hay.includes("poster") || hay.includes("kinetic");
+        if (c === "trending") return pkTag.includes("smart") || pkCat.includes("trend") || hay.includes("trending") || hay.includes("popular") || hay.includes("smart-");
+        return pkCat === c;
+    }
+
+    function buildPackCoverArtboard(pk, samples, idx) {
+        const banner = document.createElement("div");
+        banner.className = "af-pack-banner";
+        const styleKey = pk.coverStyle || ["poster-editorial", "swiss-grid", "bilingual-split", "kinetic-display", "calligraphy-folio", "collage-mosaic"][idx % 6];
+        const isArPack = pk.script === "arabic" || hasRtlText(pk.previewSample || "");
+        const sampleText = pk.previewSample || (samples[0]?.family) || pk.name || pk.title || "Typography";
+        const primaryFont = samples[0] || null;
+        const secondFont = samples[1] || samples[0] || null;
+        const thirdFont = samples[2] || samples[1] || samples[0] || null;
+        const alias0 = primaryFont ? ensureFontFace(getPrimaryPreviewUrl(primaryFont), primaryFont.canonicalId || primaryFont.id, primaryFont.isVariable) : "";
+        const alias1 = secondFont ? ensureFontFace(getPrimaryPreviewUrl(secondFont), secondFont.canonicalId || secondFont.id, secondFont.isVariable) : "";
+        const alias2 = thirdFont ? ensureFontFace(getPrimaryPreviewUrl(thirdFont), thirdFont.canonicalId || thirdFont.id, thirdFont.isVariable) : "";
+        const posters = Array.isArray(pk.posterUrls) ? pk.posterUrls.filter(Boolean) : [];
+        const tagLbl = pk.tag || pk.category || "Font Pack";
+        const countLbl = `${(pk.fontIds || []).length} fonts`;
+
+        const art = document.createElement("div");
+        art.className = `af-pack-art style-${styleKey}`;
+
+        if (styleKey === "collage-mosaic") {
+            const mGrid = document.createElement("div");
+            mGrid.className = "af-pack-mosaic-grid";
+            const mosaicFonts = [primaryFont, secondFont, thirdFont];
+            const mosaicAliases = [alias0, alias1, alias2];
+            for (let i = 0; i < 3; i++) {
+                const cell = document.createElement("div");
+                cell.className = "af-pack-mosaic-cell";
+                const fb = document.createElement("span");
+                fb.className = "af-pack-mosaic-fallback";
+                if (mosaicAliases[i]) fb.style.fontFamily = `"${mosaicAliases[i]}", sans-serif`;
+                const mf = mosaicFonts[i];
+                const cellIsAr = Boolean(mf?.supports_arabic && (isArPack || mf?.script === "AR"));
+                fb.dir = cellIsAr ? "rtl" : "ltr";
+                fb.textContent = mf ? (cellIsAr ? "أبجد" : mf.family) : "Ag";
+                cell.appendChild(fb);
+                if (posters[i]) {
+                    const im = document.createElement("img");
+                    im.loading = "lazy";
+                    im.decoding = "async";
+                    im.referrerPolicy = "no-referrer";
+                    im.alt = "";
+                    im.src = posters[i];
+                    im.onerror = () => im.remove();
+                    cell.appendChild(im);
+                }
+                mGrid.appendChild(cell);
+            }
+            const ov = document.createElement("div");
+            ov.className = "af-pack-mosaic-overlay";
+            const k = document.createElement("div");
+            k.className = "af-pack-kicker";
+            k.innerHTML = `<span>${tagLbl}</span><span>${countLbl}</span>`;
+            const main = document.createElement("div");
+            main.className = "af-pack-sample-main";
+            if (alias0) main.style.fontFamily = `"${alias0}", sans-serif`;
+            main.dir = isArPack ? "rtl" : "ltr";
+            main.textContent = sampleText;
+            ov.appendChild(k);
+            ov.appendChild(main);
+            art.appendChild(mGrid);
+            art.appendChild(ov);
+        } else if (styleKey === "bilingual-split") {
+            const arFont = samples.find((s) => s.supports_arabic) || primaryFont;
+            const latFont = samples.find((s) => !s.supports_arabic) || secondFont || primaryFont;
+            const arAl = arFont ? ensureFontFace(getPrimaryPreviewUrl(arFont), arFont.canonicalId || arFont.id, arFont.isVariable) : alias0;
+            const latAl = latFont ? ensureFontFace(getPrimaryPreviewUrl(latFont), latFont.canonicalId || latFont.id, latFont.isVariable) : alias1;
+
+            const left = document.createElement("div");
+            left.className = "af-pack-bi-half is-light";
+            left.innerHTML = `<div class="af-pack-kicker"><span>LATIN</span></div>`;
+            const lGlyph = document.createElement("div");
+            lGlyph.className = "af-pack-bi-glyph";
+            if (latAl) lGlyph.style.fontFamily = `"${latAl}", sans-serif`;
+            lGlyph.textContent = "Aa Bb";
+            const lSub = document.createElement("div");
+            lSub.className = "af-pack-kicker";
+            lSub.textContent = latFont?.family || "Latin Pair";
+            left.appendChild(lGlyph);
+            left.appendChild(lSub);
+
+            const right = document.createElement("div");
+            right.className = "af-pack-bi-half is-dark";
+            right.innerHTML = `<div class="af-pack-kicker" style="justify-content:flex-end;"><span>عربي</span></div>`;
+            const rGlyph = document.createElement("div");
+            rGlyph.className = "af-pack-bi-glyph";
+            rGlyph.dir = "rtl";
+            rGlyph.style.textAlign = "right";
+            if (arAl) rGlyph.style.fontFamily = `"${arAl}", sans-serif`;
+            rGlyph.textContent = "خطوط عربية";
+            const rSub = document.createElement("div");
+            rSub.className = "af-pack-kicker";
+            rSub.style.justifyContent = "flex-end";
+            rSub.textContent = arFont?.family || "Arabic Pair";
+            right.appendChild(rGlyph);
+            right.appendChild(rSub);
+
+            art.appendChild(left);
+            art.appendChild(right);
+        } else if (styleKey === "calligraphy-folio") {
+            const frame = document.createElement("div");
+            frame.className = "af-pack-folio-frame";
+            const k = document.createElement("div");
+            k.className = "af-pack-kicker";
+            k.innerHTML = `<span>${tagLbl}</span><span>${countLbl}</span>`;
+            const main = document.createElement("div");
+            main.className = "af-pack-sample-main";
+            if (alias0) main.style.fontFamily = `"${alias0}", sans-serif`;
+            main.dir = isArPack ? "rtl" : "ltr";
+            main.textContent = sampleText;
+            const sub = document.createElement("div");
+            sub.className = "af-pack-sample-sub";
+            sub.innerHTML = `<span>${samples.map((s) => s.family).slice(0, 3).join(" · ") || "Calligraphy"}</span>`;
+            frame.appendChild(k);
+            frame.appendChild(main);
+            frame.appendChild(sub);
+            art.appendChild(frame);
+        } else if (styleKey === "poster-editorial") {
+            const k = document.createElement("div");
+            k.className = "af-pack-kicker";
+            k.innerHTML = `<span>${tagLbl}</span><span>${countLbl}</span>`;
+            art.appendChild(k);
+
+            const main = document.createElement("div");
+            main.className = "af-pack-sample-main";
+            if (alias0) main.style.fontFamily = `"${alias0}", sans-serif`;
+            main.dir = isArPack ? "rtl" : "ltr";
+            main.textContent = sampleText;
+
+            if (posters[0] && !isArPack) {
+                const edGrid = document.createElement("div");
+                edGrid.className = "af-pack-editorial-grid";
+                edGrid.appendChild(main);
+                const im = document.createElement("img");
+                im.className = "af-pack-inset-img";
+                im.loading = "lazy";
+                im.decoding = "async";
+                im.referrerPolicy = "no-referrer";
+                im.alt = "";
+                im.src = posters[0];
+                im.onerror = () => {
+                    im.remove();
+                    edGrid.style.gridTemplateColumns = "1fr";
+                };
+                edGrid.appendChild(im);
+                art.appendChild(edGrid);
+            } else {
+                art.appendChild(main);
+            }
+
+            const sub = document.createElement("div");
+            sub.className = "af-pack-sample-sub";
+            sub.innerHTML = `<span>${samples.map((s) => s.family).slice(0, 3).join(" · ") || "Editorial"}</span>`;
+            art.appendChild(sub);
+        } else {
+            // swiss-grid & kinetic-display
+            const k = document.createElement("div");
+            k.className = "af-pack-kicker";
+            k.innerHTML = `<span>${tagLbl}</span><span>${String(idx + 1).padStart(2, "0")} / ${countLbl}</span>`;
+            const main = document.createElement("div");
+            main.className = "af-pack-sample-main";
+            if (alias0) main.style.fontFamily = `"${alias0}", sans-serif`;
+            main.dir = isArPack ? "rtl" : "ltr";
+            main.textContent = sampleText;
+            const sub = document.createElement("div");
+            sub.className = "af-pack-sample-sub";
+            const names = samples.map((s) => s.family).slice(0, 3).join(" · ");
+            sub.innerHTML = `<span>${names || (pk.category || "Curated Selection")}</span>`;
+            art.appendChild(k);
+            art.appendChild(main);
+            art.appendChild(sub);
+        }
+
+        banner.appendChild(art);
+        return banner;
+    }
 
     function renderPacksPage() {
         const grid = $("af-packs-grid");
         if (!grid) return;
         grid.innerHTML = "";
-        const packs = state.discover?.popularity?.packs || state.discover?.packs || [];
+        const allPacks = state.discover?.popularity?.packs || state.discover?.packs || [];
+        const packs = allPacks.filter((pk) => matchPackCategory(pk, state.packCategory));
+
+        document.querySelectorAll("#af-packs-filters [data-pack-cat]").forEach((btn) => {
+            btn.classList.toggle("active", btn.dataset.packCat === (state.packCategory || "all"));
+        });
+
+        if (packs.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "af-empty-state";
+            empty.style.gridColumn = "1 / -1";
+            empty.innerHTML = `<div class="af-empty-title">No font packs in this category</div><p class="af-empty-sub">Try switching back to All font packs.</p>`;
+            grid.appendChild(empty);
+            return;
+        }
+
         packs.forEach((pk, idx) => {
-            const th = PACK_THEMES[idx % PACK_THEMES.length];
             const card = document.createElement("div");
             card.className = "af-pack-card";
             card.onclick = () => {
                 navigate("pack", { pack: pk, idx });
             };
 
-            const banner = document.createElement("div");
-            banner.className = "af-pack-banner";
-            banner.style.background = th.bg;
-            banner.style.color = th.fg;
-
             const ids = Array.isArray(pk.fontIds) ? pk.fontIds : [];
-            const samples = ids.map((id) => state.v8ById.get(`v8_${id}`) || state.v8ById.get(id)).filter(Boolean).slice(0, 3);
-            if (samples.length > 0) {
-                samples.forEach((sf, i) => {
-                    const line = document.createElement("div");
-                    line.className = "af-pack-line";
-                    const alias = ensureFontFace(getPrimaryPreviewUrl(sf), sf.canonicalId || sf.id, sf.isVariable);
-                    if (alias) line.style.fontFamily = `"${alias}", sans-serif`;
-                    line.style.fontSize = i === 0 ? "30px" : i === 1 ? "22px" : "18px";
-                    if (i === 1) line.style.color = th.acc;
-                    line.textContent = sf.family;
-                    banner.appendChild(line);
-                });
-            } else {
-                const packTitle = pk.title || pk.name || "Font Pack";
-                const line = document.createElement("div");
-                line.className = "af-pack-line";
-                line.style.fontSize = "28px";
-                line.textContent = packTitle;
-                banner.appendChild(line);
-            }
+            const samples = ids.map((id) => state.v8ById.get(`v8_${id}`) || state.v8ById.get(id)).filter(Boolean);
+            const banner = buildPackCoverArtboard(pk, samples, idx);
 
             const packTitle = pk.title || pk.name || "Font Pack";
             const body = document.createElement("div");
             body.className = "af-pack-body";
-            body.innerHTML = `<div class="af-pack-title">${packTitle}</div><div class="af-pack-desc">${pk.subtitle || pk.description || "Curated font pairing for Creative Cloud"}</div><div class="af-pack-count">${ids.length} fonts</div>`;
+            body.innerHTML = `<div class="af-pack-title">${packTitle}</div><div class="af-pack-desc">${pk.subtitle || pk.description || "Curated font pairing for Creative Cloud"}</div><div class="af-pack-count">${ids.length} fonts${pk.category ? ` · ${pk.category}` : ""}</div>`;
             const foot = document.createElement("div");
             foot.className = "af-pack-foot";
             foot.innerHTML = `<button type="button" class="af-pack-view-btn">View Pack</button>`;
@@ -2028,15 +2490,16 @@
     }
 
     // ==================== ROUTE 4: FOUNDRIES ====================
+    // Calm editorial paper & ink palettes (Adobe Clean / Editorial Monochrome)
     const SPOT_META = [
-        { cat: "Innovative Ideas", blurb: "Contemporary takes on expressive typography", bg: "linear-gradient(135deg,#fecdd3,#99f6e4)", fg: "#0f172a" },
-        { cat: "Editorial Classics", blurb: "Refined reading and headline systems", bg: "linear-gradient(135deg,#fef3c7,#fde68a)", fg: "#1c1917" },
-        { cat: "Arabic & Multiscript", blurb: "Harmonized Arabic and Latin craft", bg: "linear-gradient(135deg,#111827,#1f2937)", fg: "#f9fafb" },
-        { cat: "Modern Branding", blurb: "Clean geometric brand workhorses", bg: "linear-gradient(135deg,#ea580c,#f97316)", fg: "#ffffff" },
-        { cat: "Display & Posters", blurb: "High-impact headline letterforms", bg: "linear-gradient(135deg,#312e81,#4f46e5)", fg: "#ffffff" },
-        { cat: "Independent Studio", blurb: "Boutique type design craft", bg: "linear-gradient(135deg,#064e3b,#059669)", fg: "#ecfdf5" },
-        { cat: "Variable Systems", blurb: "Flexible axes for responsive layouts", bg: "linear-gradient(135deg,#e5e7eb,#d1d5db)", fg: "#111827" },
-        { cat: "Fresh Faces", blurb: "Distinctive modern silhouettes", bg: "linear-gradient(135deg,#701a75,#c026d3)", fg: "#ffffff" },
+        { key: "innovative", cat: "Innovative Ideas", blurb: "Contemporary takes on expressive typography", bg: "linear-gradient(135deg,#f4f1ea,#e7e2d7)", fg: "#18181b" },
+        { key: "editorial", cat: "Editorial Classics", blurb: "Refined reading and headline systems", bg: "linear-gradient(135deg,#f5f5f4,#e7e5e4)", fg: "#1c1917" },
+        { key: "arabic", cat: "Arabic & Multiscript", blurb: "Harmonized Arabic and Latin craft", bg: "linear-gradient(135deg,#18181b,#27272a)", fg: "#f4f4f5" },
+        { key: "branding", cat: "Modern Branding", blurb: "Clean geometric brand workhorses", bg: "linear-gradient(135deg,#eef0ed,#dfe3de)", fg: "#18181b" },
+        { key: "display", cat: "Display & Posters", blurb: "High-impact headline letterforms", bg: "linear-gradient(135deg,#1f2328,#2d333b)", fg: "#f4f4f5" },
+        { key: "studio", cat: "Independent Studio", blurb: "Boutique type design craft", bg: "linear-gradient(135deg,#f1efe9,#e4e0d5)", fg: "#1c1917" },
+        { key: "variable", cat: "Variable Systems", blurb: "Flexible axes for responsive layouts", bg: "linear-gradient(135deg,#eceef0,#dde1e6)", fg: "#111827" },
+        { key: "fresh", cat: "Fresh Faces", blurb: "Distinctive modern silhouettes", bg: "linear-gradient(135deg,#211f1d,#312e2b)", fg: "#f5f0e6" },
     ];
 
     function clampAtWordBoundary(text, maxChars = 220) {
@@ -2061,24 +2524,71 @@
             if (!name || /^unknown$/i.test(name)) continue;
             let rec = map.get(name);
             if (!rec) {
-                rec = { name, count: 0, verified: false, fonts: [] };
+                rec = { name, count: 0, verified: false, fonts: [], arCount: 0, serifCount: 0, sansCount: 0, displayCount: 0, varCount: 0, popMax: 0 };
                 map.set(name, rec);
             }
             rec.count++;
             if (f.verifiedFoundry) rec.verified = true;
-            if (rec.fonts.length < 5) rec.fonts.push(f);
+            if (f.supports_arabic) rec.arCount++;
+            if (f.catSet?.has("Serif") || f.catSet?.has("Slab Serif")) rec.serifCount++;
+            if (f.catSet?.has("Sans Serif")) rec.sansCount++;
+            if (f.catSet?.has("Display") || f.catSet?.has("Script")) rec.displayCount++;
+            if (f.isVariable) rec.varCount++;
+            const p = Number(f.featuredScore || f.popScore || 0);
+            if (p > rec.popMax) rec.popMax = p;
+            if (rec.fonts.length < 6) rec.fonts.push(f);
         }
-        const byPop = [...map.values()]
-            .filter((r) => isCleanFoundryName(r.name))
-            .sort((a, b) => (Number(b.verified) - Number(a.verified)) || (b.count - a.count));
-        const spots = byPop.slice(0, 8);
+
+        const isMarketplace = (nm) => /creative fabrica|dafont|fontspace|1001\s*fonts|envato|myfonts/i.test(String(nm || ""));
+        const cleanFoundries = [...map.values()].filter((r) => isCleanFoundryName(r.name));
+        const eligible = cleanFoundries.filter((r) => r.count >= 4 && !isMarketplace(r.name));
+        const pool = eligible.length >= 8 ? eligible : cleanFoundries;
+        const usedNames = new Set();
+
+        const pickSpecialty = (scorer) => {
+            let best = null;
+            let bestScore = -Infinity;
+            for (const r of pool) {
+                if (usedNames.has(r.name)) continue;
+                const sc = scorer(r);
+                if (sc > bestScore) {
+                    bestScore = sc;
+                    best = r;
+                }
+            }
+            if (best) usedNames.add(best.name);
+            return best;
+        };
+
+        // Dynamic specialty matching across the 8 editorial slots (ensuring an authentic Arabic foundry in slot 2!)
+        const slotPickers = [
+            (r) => (r.verified ? 30 : 0) + Math.min(40, r.displayCount * 3) + r.popMax * 0.4 + Math.min(20, r.count),
+            (r) => (r.verified ? 25 : 0) + Math.min(45, r.serifCount * 4) + (r.serifCount / Math.max(1, r.count)) * 30 + r.popMax * 0.3,
+            (r) => (r.arCount >= 2 ? 120 : -100) + Math.min(60, r.arCount * 8) + (r.arCount / Math.max(1, r.count)) * 60 + (r.verified ? 20 : 0) + r.popMax * 0.4,
+            (r) => (r.verified ? 25 : 0) + Math.min(40, r.sansCount * 3.5) + (r.sansCount / Math.max(1, r.count)) * 25 + r.popMax * 0.35,
+            (r) => (r.displayCount >= 2 ? 40 : 0) + Math.min(45, r.displayCount * 4) + r.popMax * 0.3,
+            (r) => (r.verified ? 35 : 0) + (r.count >= 4 && r.count <= 45 ? 30 : 5) + r.popMax * 0.4,
+            (r) => (r.varCount >= 2 ? 50 : 0) + Math.min(50, r.varCount * 6) + r.popMax * 0.3,
+            (r) => (r.verified ? 20 : 0) + r.popMax * 0.5 + Math.min(25, r.count * 2),
+        ];
+
+        const spots = [];
+        for (const fn of slotPickers) {
+            const picked = pickSpecialty(fn);
+            if (picked) spots.push(picked);
+        }
+        if (state.spotlightIdx >= spots.length) state.spotlightIdx = 0;
 
         const drawSpotlight = (idx) => {
             if (!showcase || spots.length === 0) return;
             state.spotlightIdx = idx;
             const item = spots[idx];
             const meta = SPOT_META[idx % SPOT_META.length];
-            const slides = item.fonts.length > 0 ? item.fonts : [{ family: item.name }];
+            const isArSlot = meta.key === "arabic";
+            const sortedFonts = isArSlot
+                ? [...item.fonts].sort((a, b) => Number(Boolean(b.supports_arabic)) - Number(Boolean(a.supports_arabic)))
+                : item.fonts;
+            const slides = sortedFonts.length > 0 ? sortedFonts : [{ family: item.name }];
             let sIdx = 0;
 
             showcase.innerHTML = "";
@@ -2116,9 +2626,11 @@
                 const sf = slides[n];
                 const alias = ensureFontFace(getPrimaryPreviewUrl(sf), sf.canonicalId || sf.id, sf.isVariable);
                 samp.style.fontFamily = alias ? `"${alias}", sans-serif` : "";
-                samp.textContent = sf.family;
+                const showAr = Boolean(isArSlot && sf.supports_arabic);
+                samp.dir = showAr ? "rtl" : "ltr";
+                samp.textContent = showAr ? "الخط العربي المعاصر" : sf.family;
                 const sc = sf.stylesCount || 1;
-                sub.textContent = `${item.name} · ${sc} ${sc === 1 ? "style" : "styles"}`;
+                sub.textContent = `${sf.family} · ${item.name} · ${sc} ${sc === 1 ? "style" : "styles"}`;
                 visitFont.textContent = `Visit ${sf.family}`;
                 visitFont.onclick = () => sf.id && navigate("family", { family: sf });
                 stage.onclick = () => sf.id && navigate("family", { family: sf });
@@ -2131,7 +2643,7 @@
             left.appendChild(foot);
 
             const right = document.createElement("div");
-            right.innerHTML = `<h2 class="af-ff-name">${item.name}</h2><p class="af-ff-desc" id="ff-bio-txt"></p>`;
+            right.innerHTML = `<div class="af-ff-eyebrow">${meta.cat}</div><h2 class="af-ff-name">${item.name}</h2><p class="af-ff-desc" id="ff-bio-txt"></p>`;
             const bioTxtEl = right.querySelector("#ff-bio-txt");
             if (bioTxtEl) bioTxtEl.classList.add("hidden");
             const actions = document.createElement("div");
@@ -2191,11 +2703,13 @@
                 img.className = "af-spot-img";
                 img.style.background = meta.bg;
                 img.style.color = meta.fg;
-                const ff = sp.fonts[0];
+                const ff = (meta.key === "arabic" ? sp.fonts.find((f) => f.supports_arabic) : null) || sp.fonts[0];
                 if (ff) {
                     const alias = ensureFontFace(getPrimaryPreviewUrl(ff), ff.canonicalId || ff.id, ff.isVariable);
                     if (alias) img.style.fontFamily = `"${alias}", sans-serif`;
-                    img.textContent = ff.family;
+                    const showAr = Boolean(meta.key === "arabic" && ff.supports_arabic);
+                    if (showAr) img.dir = "rtl";
+                    img.textContent = showAr ? "أبجد" : ff.family;
                 } else {
                     img.textContent = sp.name;
                 }
@@ -2207,6 +2721,7 @@
         }
 
         const sortMode = $("af-dir-sort")?.value || "name";
+        const dirSearchQ = normalizeSearchText(state.foundrySearch || $("af-dir-search")?.value || "");
         const dirSection = document.querySelector(".af-dir-section");
         let azBar = $("af-az-bar");
         if (dirSection && !azBar) {
@@ -2235,6 +2750,7 @@
         const dirList = [...map.values()]
             .filter((r) => {
                 if (!isCleanFoundryName(r.name)) return false;
+                if (dirSearchQ && !normalizeSearchText(r.name).includes(dirSearchQ)) return false;
                 if (!state.foundryLetter || state.foundryLetter === "ALL") return true;
                 return getFoundryMonogram(r.name) === state.foundryLetter;
             })
@@ -2278,8 +2794,16 @@
             : null;
 
         dirGrid.innerHTML = "";
+        if (dirList.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "af-empty-state";
+            empty.style.gridColumn = "1 / -1";
+            empty.innerHTML = `<div class="af-empty-title">No foundries matched</div><p class="af-empty-sub">Try clearing the foundry search or selecting All.</p>`;
+            dirGrid.appendChild(empty);
+            return;
+        }
         const frag = document.createDocumentFragment();
-        const visibleDir = (state.foundryLetter && state.foundryLetter !== "ALL") ? dirList : dirList.slice(0, 400);
+        const visibleDir = (dirSearchQ || (state.foundryLetter && state.foundryLetter !== "ALL")) ? dirList : dirList.slice(0, 400);
         for (const r of visibleDir) {
             const c = document.createElement("button");
             c.type = "button";
@@ -2302,18 +2826,18 @@
     function openPackPage(pk, idx = 0) {
         state.activePack = pk;
         state.activePackIdx = idx;
-        const th = PACK_THEMES[idx % PACK_THEMES.length];
+        const pal = PACK_COVER_PALETTES[pk.coverStyle] || PACK_THEMES[idx % PACK_THEMES.length];
         const hero = $("af-pack-hero");
         if (hero) {
-            hero.style.background = th.bg;
-            hero.style.color = th.fg;
+            hero.style.background = pal.bg;
+            hero.style.color = pal.fg;
         }
         if ($("af-pack-back")) $("af-pack-back").onclick = () => navigate("packs");
         if ($("af-pack-hero-title")) $("af-pack-hero-title").textContent = pk.title || pk.name || "Font Pack";
         if ($("af-pack-title")) $("af-pack-title").textContent = pk.title || pk.name || "Font Pack";
         if ($("af-pack-curator")) {
-            $("af-pack-curator").textContent = pk.curator ? `Curated by ${pk.curator}` : "";
-            $("af-pack-curator").classList.toggle("hidden", !pk.curator);
+            $("af-pack-curator").textContent = pk.curator ? `Curated by ${pk.curator}` : "Curated by Khototi Fonts";
+            $("af-pack-curator").classList.remove("hidden");
         }
         if ($("af-pack-desc")) {
             $("af-pack-desc").textContent =
@@ -2324,7 +2848,40 @@
 
         const idSet = new Set((pk.fontIds || []).map(String));
         const packFonts = state.families.filter((f) => idSet.has(f.canonicalId) || idSet.has(f.slug) || idSet.has(f.id));
-        const isArabicPack = /arabic|calligraphy|naskh|kufi|ruqaa/i.test(`${pk.id || ""} ${pk.title || ""}`);
+        const isArabicPack = pk.script === "arabic" || /arabic|calligraphy|naskh|kufi|ruqaa/i.test(`${pk.id || ""} ${pk.title || ""} ${pk.name || ""}`);
+        if ($("af-pack-hero-kicker")) {
+            $("af-pack-hero-kicker").textContent = `${pk.tag || "Font Pack"}${pk.category ? ` · ${pk.category}` : ""} · ${packFonts.length} fonts`;
+        }
+        if ($("af-pack-save-project")) {
+            $("af-pack-save-project").onclick = async () => {
+                if (!window.fontVault?.v9CreateCollection || !window.fontVault?.v9SetCollectionMember) {
+                    toast("Projects feature unavailable");
+                    return;
+                }
+                const btn = $("af-pack-save-project");
+                btn.disabled = true;
+                btn.textContent = "Saving…";
+                try {
+                    const packName = pk.title || pk.name || "Font Pack";
+                    const created = await window.fontVault.v9CreateCollection(packName, pk.description || "Saved from Font Pack");
+                    const colId = created?.collection?.id || created?.id;
+                    if (!created?.ok || !colId) {
+                        toast(created?.error || "Could not create project");
+                        return;
+                    }
+                    let added = 0;
+                    for (const f of packFonts) {
+                        const r = await window.fontVault.v9SetCollectionMember(colId, f.id, true, "").catch(() => null);
+                        if (r?.ok) added++;
+                    }
+                    await window.KhototiFeatures?.collections?.refresh?.();
+                    toast(`Saved "${packName}" as a Project (${added} fonts) ✓`);
+                } finally {
+                    btn.disabled = false;
+                    btn.textContent = "+ Save as Project";
+                }
+            };
+        }
 
         const tilesHost = $("af-pack-tiles");
         if (tilesHost) {
@@ -2353,18 +2910,24 @@
         }
 
         if ($("pk-count-lbl")) $("pk-count-lbl").textContent = `${packFonts.length} ${packFonts.length === 1 ? "font" : "fonts"}`;
+        const pkInputEl = $("pk-sample-input");
+        if (pkInputEl) {
+            pkInputEl.value = isArabicPack ? DEFAULT_ARABIC_SPECIMEN : DEFAULT_LATIN_SPECIMEN;
+            pkInputEl.dir = isArabicPack ? "rtl" : "ltr";
+        }
         let pkMode = "list";
         const renderPackList = () => {
             const host = $("af-pack-fonts-list");
             if (!host) return;
-            const sampleTxt = $("pk-sample-input")?.value || "The quick brown fox jumps over the lazy dog";
+            const rawInput = pkInputEl?.value || (isArabicPack ? DEFAULT_ARABIC_SPECIMEN : DEFAULT_LATIN_SPECIMEN);
+            if (pkInputEl) pkInputEl.dir = hasRtlText(rawInput) ? "rtl" : "ltr";
             const sz = Number($("pk-size-slider")?.value || 36);
             if ($("pk-size-val")) $("pk-size-val").textContent = String(sz);
             host.innerHTML = "";
             if (pkMode === "grid") {
                 host.className = "af-cards-grid";
                 const frag = document.createDocumentFragment();
-                packFonts.forEach((f) => frag.appendChild(buildFontCard(f)));
+                packFonts.forEach((f) => frag.appendChild(buildFontCard(f, { forceArabicSpecimen: isArabicPack })));
                 host.appendChild(frag);
             } else {
                 host.className = "af-pack-fonts-list";
@@ -2375,8 +2938,8 @@
                     row.onclick = () => navigate("family", { family: f });
                     const alias = ensureFontFace(getPrimaryPreviewUrl(f), f.canonicalId || f.id, f.isVariable);
                     const isAr = f.supports_arabic || f.script === "AR" || f.script === "AR/EN";
-                    const txt = isAr && !hasArabic(sampleTxt) ? "على غرار الكلمات والجمل، تتميز أشكال الأحرف بأسلوب" : sampleTxt;
-                    const dir = (isAr || hasRtlText(txt)) ? "rtl" : "ltr";
+                    const txt = isAr && !hasArabic(rawInput) && isArabicPack ? DEFAULT_ARABIC_SPECIMEN : rawInput;
+                    const dir = (hasRtlText(txt) || (isAr && isArabicPack)) ? "rtl" : "ltr";
                     row.innerHTML = `<div class="af-pack-spec-meta"><strong>${f.family}</strong><span>${f.foundry || ""}</span><span class="af-blue-link">View family</span></div><div class="af-pack-spec-sample" style="${alias ? `font-family:'${alias}', sans-serif;` : ""}font-size:${sz}px" dir="${dir}">${txt}</div>`;
                     frag.appendChild(row);
                 });
@@ -2529,18 +3092,478 @@
         renderFoundryGrid();
     }
 
+    // ==================== ROUTE 5: 4-MODE RECOMMENDATIONS HUB ====================
+    const REC_PAGE_SIZE = 24;
+
+    function fisherYatesShuffle(arr) {
+        const a = arr.slice();
+        for (let i = a.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            const tmp = a[i];
+            a[i] = a[j];
+            a[j] = tmp;
+        }
+        return a;
+    }
+
+    function matchesRecFilters(f) {
+        if (!f || isJunkFamilyName(f.family) || isIconFont(f)) return false;
+        if (state.recScript === "AR" && !f.supports_arabic) return false;
+        if (state.recScript === "EN" && f.script === "AR") return false;
+        if (state.recClass && state.recClass !== "ALL") {
+            if (!f.catSet || !f.catSet.has(state.recClass)) return false;
+        }
+        return true;
+    }
+
+    function buildInspirationCandidates() {
+        const pop = state.discover?.popularity || {};
+        const shelves = pop.shelves || {};
+        // Exclude top-25 overexposed defaults so Inspire Me surfaces genuinely fresh typefaces
+        const overexposed = new Set([
+            ...(Array.isArray(shelves.popularOverall) ? shelves.popularOverall.slice(0, 25) : []),
+            ...(Array.isArray(shelves.popularArabic) ? shelves.popularArabic.slice(0, 12) : []),
+        ]);
+        const poolObj = pop.inspirationPool || {};
+        const rawIds = [
+            ...(Array.isArray(poolObj.global) ? poolObj.global : []),
+            ...(Array.isArray(poolObj.arabic) ? poolObj.arabic : []),
+        ];
+        const out = [];
+        const seen = new Set();
+        for (const cid of rawIds) {
+            if (!cid || overexposed.has(cid) || seen.has(cid)) continue;
+            const fam = state.v8ById.get(`v8_${cid}`) || state.v8ById.get(cid);
+            if (!fam || !matchesRecFilters(fam)) continue;
+            seen.add(cid);
+            out.push(fam);
+        }
+        // Enrich with verified/quality catalog fonts matching the active filter if pool is small
+        if (out.length < 48) {
+            for (const f of state.families) {
+                const cid = f.canonicalId || f.id;
+                if (!cid || overexposed.has(cid) || seen.has(cid)) continue;
+                if (!matchesRecFilters(f)) continue;
+                if (!getPrimaryPreviewUrl(f)) continue;
+                if ((f.popScore || 0) < 12 && !f.verifiedFoundry) continue;
+                seen.add(cid);
+                out.push(f);
+                if (out.length >= 240) break;
+            }
+        }
+        return out;
+    }
+
+    function pushNewInspirationShuffle() {
+        const candidates = buildInspirationCandidates();
+        const entry = {
+            ids: fisherYatesShuffle(candidates).map((f) => f.id),
+            script: state.recScript || "ALL",
+            cls: state.recClass || "ALL",
+        };
+        if (state.recHistoryIdx < state.recHistory.length - 1) {
+            state.recHistory = state.recHistory.slice(0, state.recHistoryIdx + 1);
+        }
+        state.recHistory.push(entry);
+        if (state.recHistory.length > 25) {
+            state.recHistory.shift();
+        }
+        state.recHistoryIdx = state.recHistory.length - 1;
+        state.recPage = 1;
+    }
+
+    function buildTrendingCandidates() {
+        const shelves = state.discover?.popularity?.shelves || {};
+        const boostGlobal = new Map((shelves.trendingGlobal || []).map((id, i) => [id, 1000 - i]));
+        const boostArabic = new Map((shelves.trendingArabic || []).map((id, i) => [id, 1000 - i]));
+        const useAr = state.recScript === "AR";
+        const out = [];
+        for (const f of state.families) {
+            if (!matchesRecFilters(f)) continue;
+            if (!getPrimaryPreviewUrl(f)) continue;
+            const cid = f.canonicalId || "";
+            const boost = useAr ? (boostArabic.get(cid) || 0) : (boostGlobal.get(cid) || (f.supports_arabic ? (boostArabic.get(cid) || 0) * 0.6 : 0));
+            const tScore = useAr
+                ? (Number(f.arabicTrendingScore || 0) * 1.4 + Number(f.arabicScore || 0) * 0.3)
+                : (Number(f.trendingScore || 0) * 1.3 + Number(f.featuredScore || f.popScore || 0) * 0.25);
+            if (boost <= 0 && tScore <= 5) continue;
+            out.push({ f, s: boost + tScore });
+        }
+        out.sort((a, b) => b.s - a.s);
+        return out.slice(0, 240).map((x) => x.f);
+    }
+
+    function collectUserSeedFamilies() {
+        const seeds = [];
+        const seen = new Set();
+        const addFam = (f) => {
+            if (!f || !f.id || seen.has(f.id)) return;
+            seen.add(f.id);
+            seeds.push(f);
+        };
+        for (const fid of state.favorites || []) {
+            const f = findFamily(fid);
+            if (f) addFam(f);
+        }
+        for (const k of Object.keys(state.activationMap || {})) {
+            const f = findFamily(k) || state.families.find((x) => x.localVaultId === k || x.family?.toLowerCase() === k.toLowerCase());
+            if (f) addFam(f);
+        }
+        for (const col of state.collections || []) {
+            for (const fid of col.familyIds || []) {
+                const f = findFamily(fid);
+                if (f) addFam(f);
+            }
+        }
+        return seeds;
+    }
+
+    let forYouReqToken = 0;
+
+    async function computeForYouRecommendations(forceRefresh = false) {
+        const token = ++forYouReqToken;
+        const seeds = collectUserSeedFamilies();
+        state.recForYouSeeds = seeds;
+        const sumEl = $("af-rec-foryou-summary");
+        if (seeds.length === 0) {
+            state.recForYouIds = [];
+            if (sumEl) sumEl.textContent = "Favorite, activate, or save fonts to a Project to unlock personalized picks";
+            renderRecommendationsPage({ skipForYouFetch: true });
+            return;
+        }
+        if (!forceRefresh && Array.isArray(state.recForYouIds) && state.recForYouIds.length > 0) {
+            renderRecommendationsPage({ skipForYouFetch: true });
+            return;
+        }
+        const pickedSeeds = seeds.slice(0, 4);
+        if (sumEl) sumEl.textContent = `Finding recommendations based on ${pickedSeeds.map((s) => s.family).join(", ")}…`;
+
+        const seedSet = new Set(seeds.map((s) => s.canonicalId || s.id));
+        const buckets = [];
+        const reqSeed = state.recForYouSeed || 0;
+
+        await Promise.all(pickedSeeds.map(async (sf) => {
+            const cid = sf.canonicalId || String(sf.id).replace(/^v8_/, "");
+            const list = [];
+            try {
+                const sim = await window.fontVault?.v8GetSimilarFonts?.({ familyId: cid, limit: 12, offset: 0, seed: reqSeed });
+                if (sim?.ok && Array.isArray(sim.matches)) {
+                    for (const m of sim.matches) {
+                        if (m?.family) {
+                            if (!state.v8ById.has(m.family.id)) state.v8ById.set(m.family.id, m.family);
+                            list.push(m.family);
+                        }
+                    }
+                }
+            } catch {}
+            try {
+                const pr = await window.fontVault?.v9GetPairings?.(sf.id, { limit: 6 });
+                if (pr?.ok && Array.isArray(pr.pairings)) {
+                    for (const p of pr.pairings) {
+                        const pf = findFamily(p.id || p.familyId || (p.canonicalId ? `v8_${p.canonicalId}` : ""));
+                        if (pf) list.push(pf);
+                    }
+                }
+            } catch {}
+            if (list.length) buckets.push(list);
+        }));
+
+        if (token !== forYouReqToken) return;
+        // Interleave across seed buckets for balanced diversity
+        const merged = [];
+        const seen = new Set(seedSet);
+        const maxLen = buckets.reduce((m, b) => Math.max(m, b.length), 0);
+        for (let i = 0; i < maxLen; i++) {
+            for (const b of buckets) {
+                const item = b[i];
+                if (!item) continue;
+                const key = item.canonicalId || item.id;
+                if (seen.has(key)) continue;
+                seen.add(key);
+                merged.push(item.id);
+            }
+        }
+        state.recForYouIds = merged;
+        if (sumEl) {
+            const names = pickedSeeds.map((s) => s.family).join(", ");
+            sumEl.textContent = `Based on your favorites, active fonts & projects: ${names}${seeds.length > 4 ? ` +${seeds.length - 4} more` : ""}`;
+        }
+        renderRecommendationsPage({ skipForYouFetch: true });
+    }
+
+    function renderRecsPagination(totalPages) {
+        const host = $("af-recs-pagination");
+        if (!host) return;
+        host.innerHTML = "";
+        if (totalPages <= 1) return;
+        const cur = state.recPage;
+        const pages = new Set([1, totalPages, cur, cur - 1, cur + 1]);
+        if (cur <= 3) [2, 3, 4].forEach((p) => pages.add(p));
+        const sorted = [...pages].filter((p) => p >= 1 && p <= totalPages).sort((a, b) => a - b);
+
+        if (cur > 1) {
+            const prev = document.createElement("button");
+            prev.type = "button";
+            prev.className = "af-pill-outline";
+            prev.textContent = "Prev";
+            prev.onclick = () => {
+                state.recPage--;
+                renderRecommendationsPage({ skipForYouFetch: true });
+                $("page-recommendations")?.scrollTo({ top: 0 });
+            };
+            host.appendChild(prev);
+        }
+        let last = 0;
+        for (const p of sorted) {
+            if (last && p - last > 1) {
+                const ell = document.createElement("span");
+                ell.textContent = "…";
+                ell.style.padding = "0 4px";
+                ell.style.color = "var(--ink-muted)";
+                host.appendChild(ell);
+            }
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "af-pg-num" + (p === cur ? " active" : "");
+            b.textContent = String(p);
+            b.onclick = () => {
+                state.recPage = p;
+                renderRecommendationsPage({ skipForYouFetch: true });
+                $("page-recommendations")?.scrollTo({ top: 0 });
+            };
+            host.appendChild(b);
+            last = p;
+        }
+        if (cur < totalPages) {
+            const next = document.createElement("button");
+            next.type = "button";
+            next.className = "af-pill-outline";
+            next.textContent = "Next";
+            next.onclick = () => {
+                state.recPage++;
+                renderRecommendationsPage({ skipForYouFetch: true });
+                $("page-recommendations")?.scrollTo({ top: 0 });
+            };
+            host.appendChild(next);
+        }
+    }
+
+    function renderRecommendationsPage({ skipForYouFetch = false } = {}) {
+        const mode = state.recMode || "inspire";
+        document.querySelectorAll("#af-recs-tabs .af-recs-tab").forEach((b) => {
+            const act = b.dataset.recMode === mode;
+            b.classList.toggle("active", act);
+            b.setAttribute("aria-selected", act ? "true" : "false");
+        });
+
+        const discPanel = $("af-recs-discover-panel");
+        const matchPanel = $("af-recs-match-panel");
+        const isMatch = mode === "match";
+        discPanel?.classList.toggle("hidden", isMatch);
+        matchPanel?.classList.toggle("hidden", !isMatch);
+        if (isMatch) return;
+
+        $("af-rec-inspire-controls")?.classList.toggle("hidden", mode !== "inspire");
+        $("af-rec-trending-controls")?.classList.toggle("hidden", mode !== "trending");
+        $("af-rec-foryou-controls")?.classList.toggle("hidden", mode !== "foryou");
+
+        document.querySelectorAll("#af-rec-script-pills [data-rec-script]").forEach((b) => {
+            b.classList.toggle("active", b.dataset.recScript === state.recScript);
+        });
+        document.querySelectorAll("#af-rec-class-pills [data-rec-class]").forEach((b) => {
+            b.classList.toggle("active", b.dataset.recClass === state.recClass);
+        });
+
+        const grid = $("af-recs-discover-grid");
+        const countEl = $("af-recs-count");
+        if (!grid) return;
+
+        let list = [];
+        let showForYouEmptyBanner = false;
+
+        if (mode === "inspire") {
+            if (state.recHistory.length === 0 || state.recHistoryIdx < 0) {
+                pushNewInspirationShuffle();
+            }
+            const curEntry = state.recHistory[state.recHistoryIdx];
+            const curIds = Array.isArray(curEntry) ? curEntry : (curEntry?.ids || []);
+            list = curIds.map((id) => findFamily(id)).filter((f) => f && matchesRecFilters(f));
+            const backBtn = $("af-rec-hist-back");
+            const fwdBtn = $("af-rec-hist-fwd");
+            const posEl = $("af-rec-hist-pos");
+            if (backBtn) backBtn.disabled = state.recHistoryIdx <= 0;
+            if (fwdBtn) fwdBtn.disabled = state.recHistoryIdx >= state.recHistory.length - 1;
+            if (posEl) posEl.textContent = `Set ${Math.max(1, state.recHistoryIdx + 1)} / ${Math.max(1, state.recHistory.length)}`;
+        } else if (mode === "trending") {
+            list = buildTrendingCandidates();
+        } else if (mode === "foryou") {
+            if (!skipForYouFetch && state.recForYouIds === null) {
+                computeForYouRecommendations(false);
+                return;
+            }
+            const seeds = collectUserSeedFamilies();
+            if (seeds.length === 0) {
+                showForYouEmptyBanner = true;
+                // Surface a curated starter selection below the calm invitation banner
+                list = buildInspirationCandidates().slice(0, 24);
+            } else {
+                list = (state.recForYouIds || []).map((id) => findFamily(id)).filter((f) => f && matchesRecFilters(f));
+            }
+        }
+
+        if (countEl) {
+            countEl.textContent = `${list.length.toLocaleString()} ${list.length === 1 ? "font" : "fonts"}`;
+        }
+
+        const totalPages = Math.max(1, Math.ceil(list.length / REC_PAGE_SIZE));
+        if (state.recPage > totalPages) state.recPage = totalPages;
+        const start = (state.recPage - 1) * REC_PAGE_SIZE;
+        const slice = list.slice(start, start + REC_PAGE_SIZE);
+
+        grid.innerHTML = "";
+        if (showForYouEmptyBanner) {
+            const banner = document.createElement("div");
+            banner.className = "af-recs-empty-banner";
+            banner.innerHTML = `<div><h3>Personalize your feed</h3><p>Favorite fonts, activate them in Adobe, or add them to a Project to tailor this tab to your taste. Here are curated picks to get started.</p></div>`;
+            const goInspire = document.createElement("button");
+            goInspire.type = "button";
+            goInspire.className = "af-pill-solid";
+            goInspire.textContent = "Try Inspire Me";
+            goInspire.onclick = () => {
+                state.recMode = "inspire";
+                renderRecommendationsPage();
+            };
+            banner.appendChild(goInspire);
+            grid.appendChild(banner);
+        }
+
+        if (slice.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "af-empty-state";
+            empty.style.gridColumn = "1 / -1";
+            empty.innerHTML = `<div class="af-empty-title">No matching recommendations</div><p class="af-empty-sub">Try switching script or style filters to broaden results.</p>`;
+            grid.appendChild(empty);
+            renderRecsPagination(1);
+            return;
+        }
+
+        const frag = document.createDocumentFragment();
+        for (const fam of slice) {
+            frag.appendChild(buildFontCard(fam, { forceSpecimen: state.recScript === "AR", forceArabicSpecimen: state.recScript === "AR" }));
+        }
+        grid.appendChild(frag);
+        renderRecsPagination(totalPages);
+    }
+
     // ==================== ROUTE 6: VAULT ====================
     function renderVaultPage() {
         const grid = $("af-vault-cards");
         const sum = $("vault-summary-lbl");
+        const dropHint = $("af-vault-drop-hint");
+        const linkedPanel = $("af-vault-linked-panel");
         if (!grid) return;
-        const list = [...state.localFamilies].sort((a, b) => {
+
+        const allLocal = [...state.localFamilies];
+        const activeList = allLocal.filter((f) => isActivated(f));
+        const downloadedList = allLocal.filter((f) => Boolean(f.downloaded || f.catalogId || f.source === "snapshot_mirror" || f.source === "mirror"));
+
+        if ($("vault-cnt-all")) $("vault-cnt-all").textContent = String(allLocal.length);
+        if ($("vault-cnt-active")) $("vault-cnt-active").textContent = String(activeList.length);
+        if ($("vault-cnt-downloaded")) $("vault-cnt-downloaded").textContent = String(downloadedList.length);
+
+        document.querySelectorAll("#vault-tabs .af-vault-tab").forEach((b) => {
+            const act = b.dataset.vaultTab === (state.vaultTab || "all");
+            b.classList.toggle("active", act);
+            b.setAttribute("aria-selected", act ? "true" : "false");
+        });
+
+        if (sum) sum.textContent = `${allLocal.length} local · ${Object.keys(state.activationMap).length} active in Adobe`;
+
+        const isLinkedTab = state.vaultTab === "linked";
+        linkedPanel?.classList.toggle("hidden", !isLinkedTab);
+        grid.classList.toggle("hidden", isLinkedTab);
+
+        // Update linked folder count badge asynchronously
+        window.fontVault?.listWatchedFolders?.().then((res) => {
+            const folders = Array.isArray(res?.watchedFolders)
+                ? res.watchedFolders
+                : (Array.isArray(res?.folders) ? res.folders : []);
+            if ($("vault-cnt-linked")) $("vault-cnt-linked").textContent = String(folders.length);
+            if (isLinkedTab && linkedPanel) {
+                linkedPanel.innerHTML = "";
+                if (folders.length === 0) {
+                    linkedPanel.innerHTML = `<div class="af-empty-state"><div class="af-empty-title">No linked folders yet</div><p class="af-empty-sub">Click "Import Folder" above to link a local font directory in place.</p></div>`;
+                } else {
+                    for (const fld of folders) {
+                        const p = typeof fld === "string" ? fld : (fld.path || fld.folderPath || "");
+                        const cnt = typeof fld === "object" && typeof fld.fontCount === "number" ? `${fld.fontCount} fonts` : "Watched folder";
+                        const card = document.createElement("div");
+                        card.className = "af-vault-folder-card";
+                        card.innerHTML = `<div style="min-width:0"><div class="af-vault-folder-path">${p}</div><div class="af-vault-folder-meta">${cnt}</div></div>`;
+                        const acts = document.createElement("div");
+                        acts.style.display = "inline-flex";
+                        acts.style.gap = "8px";
+                        const rev = document.createElement("button");
+                        rev.type = "button";
+                        rev.className = "af-pill-outline";
+                        rev.textContent = "Open folder";
+                        rev.onclick = () => window.fontVault?.revealPath?.(p);
+                        const rem = document.createElement("button");
+                        rem.type = "button";
+                        rem.className = "af-pill-outline";
+                        rem.textContent = "Remove";
+                        rem.onclick = async () => {
+                            await window.fontVault?.removeWatchedFolder?.(p);
+                            renderVaultPage();
+                        };
+                        acts.appendChild(rev);
+                        acts.appendChild(rem);
+                        card.appendChild(acts);
+                        linkedPanel.appendChild(card);
+                    }
+                }
+            }
+        }).catch(() => {});
+
+        if (isLinkedTab) {
+            dropHint?.classList.add("hidden");
+            return;
+        }
+
+        let list = state.vaultTab === "active"
+            ? activeList
+            : state.vaultTab === "downloaded"
+                ? downloadedList
+                : allLocal;
+
+        const vq = normalizeSearchText(state.vaultSearch || $("vault-search")?.value || "");
+        if (vq) {
+            list = list.filter((f) => normalizeSearchText(`${f.family || ""} ${f.foundry || ""}`).includes(vq));
+        }
+
+        const vsort = state.vaultSort || $("vault-sort")?.value || "recent";
+        list = [...list].sort((a, b) => {
+            if (vsort === "name") return String(a.family || "").localeCompare(String(b.family || ""));
+            if (vsort === "styles") return (b.stylesCount || (b.faces || []).length || 1) - (a.stylesCount || (a.faces || []).length || 1);
             const ta = Date.parse(b.addedAt || b.updatedAt || 0) || 0;
             const tb = Date.parse(a.addedAt || a.updatedAt || 0) || 0;
             return ta - tb;
         });
-        if (sum) sum.textContent = `${list.length} local font families · ${Object.keys(state.activationMap).length} active in Adobe`;
+
+        // Show dropzone hint ONLY when the local vault is empty (or while dragging via CSS .af-vault-drop-active)
+        if (dropHint) {
+            dropHint.classList.toggle("hidden", allLocal.length > 0);
+        }
+
         grid.innerHTML = "";
+        if (list.length === 0) {
+            const empty = document.createElement("div");
+            empty.className = "af-empty-state";
+            empty.style.gridColumn = "1 / -1";
+            empty.innerHTML = `<div class="af-empty-title">${vq ? "No matching local fonts" : "No fonts in this view"}</div><p class="af-empty-sub">${vq ? "Try a different search term." : "Import fonts, download from the catalog, or activate fonts in Adobe Creative Cloud."}</p>`;
+            grid.appendChild(empty);
+            return;
+        }
         const frag = document.createDocumentFragment();
         for (const f of list.slice(0, 300)) frag.appendChild(buildFontCard(f, { inVault: true }));
         grid.appendChild(frag);
@@ -3014,6 +4037,33 @@
             syncFav();
         };
 
+        const famPinBtn = $("af-fam-pin-btn");
+        if (famPinBtn) {
+            const syncPin = () => {
+                const pinned = Boolean(window.KhototiFeatures?.comparePair?.isPinned?.(fam.id));
+                famPinBtn.classList.toggle("is-fav", pinned);
+                famPinBtn.textContent = pinned ? "⇄ Pinned" : "⇄ Compare";
+            };
+            syncPin();
+            famPinBtn.onclick = () => {
+                window.KhototiFeatures?.comparePair?.togglePin?.(fam);
+                syncPin();
+            };
+        }
+        const famPairBtn = $("af-fam-pair-btn");
+        if (famPairBtn) {
+            famPairBtn.onclick = () => window.KhototiFeatures?.comparePair?.openPairingsFor?.(fam);
+        }
+        const famColBtn = $("af-fam-col-btn");
+        if (famColBtn) {
+            const colsForFam = window.KhototiFeatures?.collections?.getCollectionsForFont?.(fam.id) || [];
+            const inCol = Array.isArray(colsForFam) && colsForFam.length > 0;
+            famColBtn.classList.toggle("is-in-collection", inCol);
+            famColBtn.classList.toggle("is-fav", inCol);
+            famColBtn.textContent = inCol ? `✓ Project (${colsForFam.length})` : "+ Project";
+            famColBtn.onclick = () => window.KhototiFeatures?.collections?.openQuickAddPopover?.(fam, famColBtn);
+        }
+
         // Separate Download vs Activate in Adobe buttons (Download no longer auto-activates!)
         const dlBtn = $("af-fam-download-btn");
         const actBtn = $("af-fam-activate-btn");
@@ -3285,6 +4335,24 @@
                 : `<span>${fc.weightClass || 400}</span>`;
             const varStyle = fc._fvs ? `;font-variation-settings:${fc._fvs};font-weight:${fc.weightClass || 400}` : "";
             r.innerHTML = `<div class="af-weight-meta"><span>${fam.family} ${fc.style || "Regular"}</span>${rightMeta}</div><div class="af-weight-spec${locked ? " is-blurred" : ""}" style="${fa ? `font-family:'${fa}', sans-serif` : ""}${varStyle}" dir="${fam.supports_arabic ? "rtl" : "ltr"}">${fam.supports_arabic ? "ولما كان تناسي حقوق الإنسان" : "The quick brown fox jumps over the lazy dog"}</div>`;
+            if (!locked && fa) {
+                r.style.cursor = "pointer";
+                r.title = `Preview ${fam.family} ${fc.style || "Regular"} in tester`;
+                r.addEventListener("click", () => {
+                    window.KhototiFeatures?.opentypeLab?.clearFontOverride?.();
+                    preview.dataset.kfUserWeight = "1";
+                    preview.style.fontFamily = `"${fa}", sans-serif`;
+                    if (fc._fvs) {
+                        preview.style.fontVariationSettings = fc._fvs;
+                        preview.style.fontWeight = String(fc.weightClass || 400);
+                    } else {
+                        preview.style.fontVariationSettings = "";
+                        preview.style.fontWeight = "";
+                    }
+                    wList.querySelectorAll(".af-weight-row.is-selected").forEach((el) => el.classList.remove("is-selected"));
+                    r.classList.add("is-selected");
+                });
+            }
             wList.appendChild(r);
         };
         (activeFaces.length > 0 ? activeFaces : [{ style: "Regular", weightClass: fam.weightMin || 400, file_path: getPrimaryPreviewUrl(fam) }]).forEach((fc, i) => renderWeightRow(fc, false, i));
@@ -3417,33 +4485,112 @@
             otSec.appendChild(moreBtn);
         }
 
-        // Recommendations (Similar fonts)
+        // Recommendations (Similar fonts — 3-tier hybrid with Shuffle, Pagination & Arrows)
         const recsSec = $("sec-recs");
         const recsRow = $("af-fam-recs-row");
         recsRow.innerHTML = "";
         recsSec?.classList.add("hidden");
         const cid = fam.canonicalId || String(fam.id).replace(/^v8_/, "");
-        window.fontVault?.v8GetSimilarFonts?.({ familyId: cid, limit: 10 }).then((res) => {
-            if (state.currentFamily?.id !== fam.id || !res?.ok) return;
-            const list = (res.matches || []).filter((m) => m?.family);
-            recsRow.innerHTML = "";
-            if (list.length === 0) {
-                recsSec?.classList.add("hidden");
-                return;
-            }
-            recsSec?.classList.remove("hidden");
-            list.forEach((m) => {
+        let famRecsOffset = 0;
+        let famRecsSeed = 0;
+        let famRecsTotal = 0;
+        const REC_BATCH = 12;
+
+        const appendRecCards = (matches, replace = false) => {
+            if (replace) recsRow.innerHTML = "";
+            else recsRow.querySelector(".af-rec-load-more")?.remove();
+
+            matches.forEach((m) => {
                 const mf = m.family;
+                if (!mf) return;
                 if (!state.v8ById.has(mf.id)) state.v8ById.set(mf.id, mf);
                 const c = document.createElement("button");
                 c.type = "button";
                 c.className = "af-rec-card";
                 c.onclick = () => navigate("family", { family: mf });
                 const al = ensureFontFace(getPrimaryPreviewUrl(mf), mf.canonicalId || mf.id, mf.isVariable);
-                c.innerHTML = `<div class="af-rec-spec" style="font-family:'${al}', sans-serif" dir="${mf.supports_arabic ? "rtl" : "ltr"}">${mf.supports_arabic ? "أبجد هوز" : "Champagne"}</div><div class="af-fc-name">${mf.family}</div><div class="af-fc-foundry">${mf.foundry || "Independent"}</div>`;
+                const fClean = normalizeFoundryDisplay(mf.foundry || "") || "Independent";
+                c.innerHTML = `<div class="af-rec-spec" style="${al ? `font-family:'${al}', sans-serif` : ""}" dir="${mf.supports_arabic ? "rtl" : "ltr"}">${mf.supports_arabic ? "أبجد هوز" : "Champagne"}</div><div class="af-fc-name">${mf.family}</div><div class="af-fc-foundry">${fClean}</div>`;
                 recsRow.appendChild(c);
             });
-        }).catch(() => { recsSec?.classList.add("hidden"); });
+
+            if (famRecsOffset < famRecsTotal) {
+                const moreCard = document.createElement("button");
+                moreCard.type = "button";
+                moreCard.className = "af-rec-load-more";
+                moreCard.innerHTML = `<span>Load more</span><span style="font-size:11.5px;opacity:0.7;">${Math.max(0, famRecsTotal - famRecsOffset)} remaining</span>`;
+                moreCard.onclick = () => fetchFamilyRecs({ append: true });
+                recsRow.appendChild(moreCard);
+            }
+        };
+
+        const fetchFamilyRecs = ({ append = false } = {}) => {
+            if (!append) famRecsOffset = 0;
+            const reqOff = famRecsOffset;
+            const reqSeed = famRecsSeed;
+            window.fontVault?.v8GetSimilarFonts?.({
+                familyId: cid,
+                limit: REC_BATCH,
+                offset: reqOff,
+                seed: reqSeed,
+            }).then((res) => {
+                if (state.currentFamily?.id !== fam.id || !res?.ok) return;
+                const list = (res.matches || []).filter((m) => m?.family);
+                famRecsTotal = Number(res.total || list.length);
+                famRecsOffset = reqOff + list.length;
+                if (!append && list.length === 0) {
+                    recsSec?.classList.add("hidden");
+                    return;
+                }
+                recsSec?.classList.remove("hidden");
+                appendRecCards(list, !append);
+                if (!append) recsRow.scrollTo({ left: 0, behavior: "smooth" });
+            }).catch(() => {
+                if (!append) recsSec?.classList.add("hidden");
+            });
+        };
+
+        if ($("af-fam-recs-prev")) {
+            $("af-fam-recs-prev").onclick = () => {
+                recsRow.scrollBy({ left: -Math.max(280, Math.round(recsRow.clientWidth * 0.78)), behavior: "smooth" });
+            };
+        }
+        if ($("af-fam-recs-next")) {
+            $("af-fam-recs-next").onclick = () => {
+                const nearEnd = recsRow.scrollLeft + recsRow.clientWidth >= recsRow.scrollWidth - 80;
+                if (nearEnd && famRecsOffset < famRecsTotal) {
+                    fetchFamilyRecs({ append: true });
+                }
+                recsRow.scrollBy({ left: Math.max(280, Math.round(recsRow.clientWidth * 0.78)), behavior: "smooth" });
+            };
+        }
+        if ($("af-fam-recs-shuffle")) {
+            $("af-fam-recs-shuffle").onclick = () => {
+                famRecsSeed = (famRecsSeed === 0 ? Math.floor(Date.now() % 900000) + 1 : famRecsSeed + 7919);
+                fetchFamilyRecs({ append: false });
+            };
+        }
+        if ($("af-fam-recs-explore")) {
+            $("af-fam-recs-explore").onclick = () => {
+                clearAllFilters();
+                if (fam.supports_arabic) {
+                    state.language = "AR";
+                    if ($("flt-language")) $("flt-language").value = "AR";
+                    syncSamplePresetForLanguage();
+                }
+                const firstCat = Array.isArray(fam.categories) ? fam.categories.find((c) => c && c !== "Symbol & Icon") : "";
+                if (firstCat) state.classes.add(firstCat);
+                syncFilterButtons();
+                navigate("browse");
+            };
+        }
+
+        fetchFamilyRecs({ append: false });
+
+        // Interactive OpenType, Variable Axes & Arabic QA Lab (v9)
+        try {
+            window.KhototiFeatures?.opentypeLab?.mountOnFamily?.(fam);
+        } catch {}
 
         // Scroll page to top
         $("page-family").scrollTo({ top: 0 });
@@ -3650,6 +4797,7 @@
                     if (state.arStyles.has(st.id)) state.arStyles.delete(st.id);
                     else state.arStyles.add(st.id);
                     b.classList.toggle("active", state.arStyles.has(st.id));
+                    syncSamplePresetForLanguage();
                     state.page = 1;
                     renderBrowsePage();
                 };
@@ -3676,6 +4824,7 @@
                     if (state.arTech.has(flag.id)) state.arTech.delete(flag.id);
                     else state.arTech.add(flag.id);
                     b.classList.toggle("active", state.arTech.has(flag.id));
+                    syncSamplePresetForLanguage();
                     state.page = 1;
                     renderBrowsePage();
                 };
@@ -3748,9 +4897,117 @@
         // Wire Navigation
         $("btn-home")?.addEventListener("click", () => navigate("home"));
         document.querySelectorAll(".af-nav-link").forEach((b) => b.addEventListener("click", () => navigate(b.dataset.route)));
-        $("hero-go-recs")?.addEventListener("click", () => navigate("recommendations"));
+        $("hero-go-recs")?.addEventListener("click", () => navigate("recommendations", { recMode: "match" }));
         $("hero-go-browse")?.addEventListener("click", () => navigate("browse"));
-        $("af-top-cam-btn")?.addEventListener("click", () => navigate("recommendations"));
+        $("af-top-cam-btn")?.addEventListener("click", () => navigate("recommendations", { recMode: "match" }));
+
+        // Font Packs category filter pills
+        document.querySelectorAll("#af-packs-filters [data-pack-cat]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                state.packCategory = btn.dataset.packCat || "all";
+                renderPacksPage();
+            });
+        });
+
+        // Foundries directory live search
+        $("af-dir-search")?.addEventListener("input", (e) => {
+            state.foundrySearch = e.target.value || "";
+            renderFoundriesPage();
+        });
+
+        // 4-Mode Recommendations Hub listeners
+        document.querySelectorAll("#af-recs-tabs .af-recs-tab").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                state.recMode = btn.dataset.recMode || "inspire";
+                state.recPage = 1;
+                renderRecommendationsPage();
+            });
+        });
+        $("af-rec-shuffle-btn")?.addEventListener("click", () => {
+            pushNewInspirationShuffle();
+            renderRecommendationsPage();
+        });
+        $("af-rec-hist-back")?.addEventListener("click", () => {
+            if (state.recHistoryIdx > 0) {
+                state.recHistoryIdx--;
+                const entry = state.recHistory[state.recHistoryIdx];
+                if (entry && !Array.isArray(entry)) {
+                    state.recScript = entry.script || "ALL";
+                    state.recClass = entry.cls || "ALL";
+                }
+                state.recPage = 1;
+                renderRecommendationsPage();
+            }
+        });
+        $("af-rec-hist-fwd")?.addEventListener("click", () => {
+            if (state.recHistoryIdx < state.recHistory.length - 1) {
+                state.recHistoryIdx++;
+                const entry = state.recHistory[state.recHistoryIdx];
+                if (entry && !Array.isArray(entry)) {
+                    state.recScript = entry.script || "ALL";
+                    state.recClass = entry.cls || "ALL";
+                }
+                state.recPage = 1;
+                renderRecommendationsPage();
+            }
+        });
+        $("af-rec-foryou-refresh")?.addEventListener("click", () => {
+            state.recForYouSeed = (state.recForYouSeed === 0 ? Math.floor(Date.now() % 900000) + 1 : state.recForYouSeed + 7919);
+            state.recPage = 1;
+            computeForYouRecommendations(true);
+        });
+        document.querySelectorAll("#af-rec-script-pills [data-rec-script]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const nextScript = btn.dataset.recScript || "ALL";
+                if (state.recScript === nextScript) return;
+                state.recScript = nextScript;
+                state.recPage = 1;
+                if (state.recMode === "inspire") pushNewInspirationShuffle();
+                renderRecommendationsPage({ skipForYouFetch: state.recMode === "foryou" && state.recForYouIds !== null });
+            });
+        });
+        document.querySelectorAll("#af-rec-class-pills [data-rec-class]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                const nextClass = btn.dataset.recClass || "ALL";
+                if (state.recClass === nextClass) return;
+                state.recClass = nextClass;
+                state.recPage = 1;
+                if (state.recMode === "inspire") pushNewInspirationShuffle();
+                renderRecommendationsPage({ skipForYouFetch: state.recMode === "foryou" && state.recForYouIds !== null });
+            });
+        });
+
+        // Vault Tabs, Search & Sort
+        document.querySelectorAll("#vault-tabs .af-vault-tab").forEach((btn) => {
+            btn.addEventListener("click", () => {
+                state.vaultTab = btn.dataset.vaultTab || "all";
+                renderVaultPage();
+            });
+        });
+        $("vault-search")?.addEventListener("input", (e) => {
+            state.vaultSearch = e.target.value || "";
+            renderVaultPage();
+        });
+        $("vault-sort")?.addEventListener("change", (e) => {
+            state.vaultSort = e.target.value || "recent";
+            renderVaultPage();
+        });
+
+        // Settings Modal Tabs
+        const setSettingsTab = (tabKey) => {
+            state.settingsTab = tabKey || "general";
+            document.querySelectorAll("#af-st-tabs .af-st-tab").forEach((b) => {
+                const act = b.dataset.stTab === state.settingsTab;
+                b.classList.toggle("active", act);
+                b.setAttribute("aria-selected", act ? "true" : "false");
+            });
+            document.querySelectorAll("#af-settings-modal .af-st-pane").forEach((p) => {
+                p.classList.toggle("hidden", p.dataset.stPane !== state.settingsTab);
+            });
+        };
+        document.querySelectorAll("#af-st-tabs .af-st-tab").forEach((b) => {
+            b.addEventListener("click", () => setSettingsTab(b.dataset.stTab));
+        });
         $("af-fam-back")?.addEventListener("click", () => {
             const pv = state.prevView || { route: state.prevRoute || "browse", scrollTop: 0 };
             navigate(pv.route || "browse", {
@@ -3971,7 +5228,12 @@
         $("btn-collapse-all")?.addEventListener("click", () => document.querySelectorAll("#af-sidebar .af-acc").forEach((d) => { d.open = false; }));
 
         // Filter bindings
-        $("flt-language")?.addEventListener("change", (e) => { state.language = e.target.value; state.page = 1; renderBrowsePage(); });
+        $("flt-language")?.addEventListener("change", (e) => {
+            state.language = e.target.value;
+            syncSamplePresetForLanguage();
+            state.page = 1;
+            renderBrowsePage();
+        });
         document.querySelectorAll(".af-m-tile").forEach((b) => {
             b.addEventListener("click", () => {
                 const k = b.dataset.class;
@@ -4255,12 +5517,21 @@
         const famPageEl = $("page-family");
         const famTabs = Array.from(document.querySelectorAll(".af-fam-tab"));
         famPageEl?.addEventListener("scroll", () => {
-            const topEdge = famPageEl.getBoundingClientRect().top + 130;
-            let activeSec = famTabs[0]?.dataset.sec;
-            for (const tb of famTabs) {
+            const atBottom = famPageEl.scrollTop + famPageEl.clientHeight >= famPageEl.scrollHeight - 24;
+            const visibleTabs = famTabs.filter((tb) => {
                 const sec = $(tb.dataset.sec);
-                if (sec && !sec.classList.contains("hidden") && sec.getBoundingClientRect().top <= topEdge) {
-                    activeSec = tb.dataset.sec;
+                return sec && !sec.classList.contains("hidden");
+            });
+            let activeSec = visibleTabs[0]?.dataset.sec || famTabs[0]?.dataset.sec;
+            if (atBottom && visibleTabs.length > 0) {
+                activeSec = visibleTabs[visibleTabs.length - 1].dataset.sec;
+            } else {
+                const topEdge = famPageEl.getBoundingClientRect().top + 130;
+                for (const tb of visibleTabs) {
+                    const sec = $(tb.dataset.sec);
+                    if (sec && sec.getBoundingClientRect().top <= topEdge) {
+                        activeSec = tb.dataset.sec;
+                    }
                 }
             }
             famTabs.forEach((tb) => tb.classList.toggle("active", tb.dataset.sec === activeSec));
@@ -4642,7 +5913,38 @@
         const identImg = $("af-ident-img");
         const identStatus = $("af-ident-status");
         const identResults = $("af-ident-results");
+        const identSampleInput = $("af-ident-sample-input");
         let cachedCnnWeights = null;
+        let identSkipAutoInvert = false;
+
+        const applyIdentSampleText = () => {
+            if (!identResults) return;
+            const raw = String(identSampleInput?.value || "");
+            const trimmed = raw.trim();
+            if (!trimmed) {
+                const scriptMode = $("af-ident-script")?.value || "ALL";
+                identResults.querySelectorAll(".af-fc-specimen").forEach((sp) => {
+                    const fam = findFamily(sp.dataset.fid);
+                    const supportsAr = Boolean(fam && (fam.supports_arabic || fam.script === "AR" || fam.script === "AR/EN"));
+                    if (scriptMode === "AR" && supportsAr) {
+                        sp.dir = "rtl";
+                        sp.textContent = "تصميم عربي معاصر — أبجد هوز";
+                        return;
+                    }
+                    const def = getSpecimenTextAndDir(fam, state.sampleText);
+                    sp.dir = def.dir;
+                    sp.textContent = def.text;
+                });
+                return;
+            }
+            const dir = hasRtlText(trimmed) ? "rtl" : "ltr";
+            identResults.querySelectorAll(".af-fc-specimen").forEach((sp) => {
+                sp.dir = dir;
+                sp.textContent = raw;
+            });
+        };
+
+        identSampleInput?.addEventListener("input", applyIdentSampleText);
 
         const runVisualIdentify = async () => {
             if (!identImg || !identImg.src || !identImg.naturalWidth) return;
@@ -4666,10 +5968,13 @@
                 ctx.drawImage(identImg, 0, 0, cw, ch);
                 const imgData = ctx.getImageData(0, 0, cw, ch);
 
-                const invert = Boolean($("af-ident-invert")?.checked);
-                const prep = window.TypographicMatcher.preprocessImageData(imgData.data, cw, ch, { invert });
+                const invertChecked = Boolean($("af-ident-invert")?.checked);
+                const prep = window.TypographicMatcher.preprocessImageData(imgData.data, cw, ch, {
+                    invert: invertChecked ? true : undefined,
+                    skipAutoInvert: identSkipAutoInvert,
+                });
                 if (!prep || prep.inkW < 2 || prep.inkH < 2) {
-                    if (identStatus) identStatus.textContent = "No text detected in this image — try a clearer sample or toggle Invert";
+                    if (identStatus) identStatus.textContent = "No text detected in this image — try editing the crop or toggling Invert";
                     if (identResults) identResults.innerHTML = "";
                     return;
                 }
@@ -4694,7 +5999,11 @@
                     return;
                 }
                 if (identStatus) {
-                    identStatus.textContent = `Top ${res.matches.length} matches across ${(res.totalIndexed || 0).toLocaleString()} indexed fonts (${res.latencyMs} ms)`;
+                    identStatus.textContent = `${res.matches.length} matches across ${(res.totalIndexed || 0).toLocaleString()} indexed fonts (${res.latencyMs} ms)`;
+                }
+                const identPageSub = $("af-ident-page-sub");
+                if (identPageSub && res.totalIndexed > 0) {
+                    identPageSub.textContent = `Drop or upload any screenshot to find matching typefaces across ${res.totalIndexed.toLocaleString()} indexed fonts offline`;
                 }
                 if (identResults) {
                     identResults.innerHTML = "";
@@ -4702,7 +6011,7 @@
                     for (const m of res.matches || []) {
                         const fam = state.v8ById.get(m.id) || state.v8ById.get("v8_" + m.canonicalId) || m.family;
                         if (!fam) continue;
-                        const card = buildFontCard(fam);
+                        const card = buildFontCard(fam, { forceSpecimen: true });
                         const badge = document.createElement("span");
                         badge.className = "af-match-badge";
                         badge.textContent = `${m.similarityPct}% match`;
@@ -4710,6 +6019,8 @@
                         frag.appendChild(card);
                     }
                     identResults.appendChild(frag);
+                    applyIdentSampleText();
+                    syncCollectionMembershipBadges();
                 }
                 perfMark("identify:run:end");
                 perfMeasure("identify:run", "identify:run:start", "identify:run:end");
@@ -4727,8 +6038,15 @@
                 if (identResults) identResults.innerHTML = "";
                 return;
             }
+            if (window.KhototiFeatures?.visualCrop?.openWithFile) {
+                window.KhototiFeatures.visualCrop.openWithFile(file, {
+                    scriptFilter: $("af-ident-script")?.value || "ALL",
+                });
+                return;
+            }
             const reader = new FileReader();
             reader.onload = () => {
+                identSkipAutoInvert = false;
                 identImg.onerror = () => {
                     if (identStatus) identStatus.textContent = "Could not decode image — try a valid PNG, JPG, or WebP";
                     if (identResults) identResults.innerHTML = "";
@@ -4753,25 +6071,51 @@
             const file = e.dataTransfer?.files?.[0];
             if (file) loadIdentFile(file);
         });
-        document.addEventListener("paste", (e) => {
-            if (state.route !== "recommendations") return;
-            const items = e.clipboardData?.items || [];
-            for (const it of items) {
-                if (it.type?.startsWith("image/")) {
-                    loadIdentFile(it.getAsFile());
-                    break;
-                }
-            }
+        $("af-ident-crop-btn")?.addEventListener("click", () => {
+            const scriptFilter = $("af-ident-script")?.value || "ALL";
+            if (window.KhototiFeatures?.visualCrop?.reopenLast?.({ scriptFilter })) return;
+            if (!identImg?.src) return;
+            window.KhototiFeatures?.visualCrop?.openWithDataUrl?.(identImg.src, {
+                scriptFilter,
+            });
         });
+        const runVisualIdentifyFromDataUrl = async (payload) => {
+            const isObj = payload && typeof payload === "object";
+            const dataUrl = isObj ? payload.cropDataUrl : payload;
+            if (!dataUrl) return;
+            identSkipAutoInvert = Boolean(isObj && payload.skipAutoInvert);
+            if (isObj && payload.scriptFilter && $("af-ident-script")) {
+                $("af-ident-script").value = payload.scriptFilter;
+            }
+            if (identSkipAutoInvert && $("af-ident-invert")) {
+                // Polarity was already manually baked into the cropped snippet — prevent double-invert
+                $("af-ident-invert").checked = false;
+            }
+            navigate("recommendations", { recMode: "match" });
+            identImg.onerror = () => {
+                if (identStatus) identStatus.textContent = "Could not decode cropped image";
+                toast("Could not decode cropped image");
+            };
+            identImg.onload = () => runVisualIdentify();
+            identImg.src = dataUrl;
+            dropZone?.classList.add("hidden");
+            $("af-ident-preview-wrap")?.classList.remove("hidden");
+            if (identStatus) identStatus.textContent = "Identifying cropped font…";
+        };
         $("af-ident-run-btn")?.addEventListener("click", runVisualIdentify);
         $("af-ident-script")?.addEventListener("change", runVisualIdentify);
-        $("af-ident-invert")?.addEventListener("change", runVisualIdentify);
+        $("af-ident-invert")?.addEventListener("change", () => {
+            identSkipAutoInvert = false;
+            runVisualIdentify();
+        });
         $("af-ident-wtf-btn")?.addEventListener("click", () => window.fontVault?.openExternalUrl?.("https://www.myfonts.com/pages/whatthefont"));
         $("af-ident-reset-btn")?.addEventListener("click", () => {
+            identSkipAutoInvert = false;
             $("af-ident-preview-wrap")?.classList.add("hidden");
             dropZone?.classList.remove("hidden");
             if (identResults) identResults.innerHTML = "";
             if (identFile) identFile.value = "";
+            if (identSampleInput) identSampleInput.value = "";
         });
         identFile?.addEventListener("change", () => {
             const file = identFile.files?.[0];
@@ -4802,12 +6146,12 @@
                 lf.arTechSet = new Set(lfArTech);
                 lf.tagSet = new Set(lf.tags || []);
                 lf.xHeight = getXHeightBucket(lf);
-                lf.popScore = lf.popularity?.score || (isTelegramFont(lf) ? 75 : 65);
-                lf.trendingScore = lf.popularity?.trendingScore || 50;
-                lf.featuredScore = Number(lf.popularity?.featuredScore ?? lf.popScore ?? 0) || 0;
-                lf.arabicScore = Number(lf.popularity?.arabicScore ?? 0) || 0;
-                lf.arabicTrendingScore = Number(lf.popularity?.arabicTrendingScore ?? 0) || 0;
-                lf.arabicFeaturedScore = Number(lf.popularity?.arabicFeaturedScore ?? 0) || 0;
+                lf.popScore = lf.popularity?.score || 30;
+                lf.trendingScore = lf.popularity?.trendingScore || 20;
+                lf.featuredScore = Number(lf.popularity?.featuredScore ?? lf.popScore ?? 30) || 30;
+                lf.arabicScore = Number(lf.popularity?.arabicScore ?? (lfHasAr ? 25 : 0)) || 0;
+                lf.arabicTrendingScore = Number(lf.popularity?.arabicTrendingScore ?? (lfHasAr ? 20 : 0)) || 0;
+                lf.arabicFeaturedScore = Number(lf.popularity?.arabicFeaturedScore ?? (lfHasAr ? 25 : 0)) || 0;
                 lf.releaseYear = Number(lf.popularity?.releaseYear || lf.releaseYear || 0) || 0;
                 const k = String(lf.family || "").trim().toLowerCase();
                 const match = byName.get(k);
@@ -4869,10 +6213,15 @@
         });
 
         // Live Adobe Creative Cloud activation sync & local vault update listeners
-        window.fontVault?.on?.("adobe-activation-changed", (map) => {
-            if (map) {
-                state.activationMap = map;
+        window.fontVault?.on?.("adobe-activation-changed", (payload) => {
+            if (payload && typeof payload === "object") {
+                const nextMap = (payload.map && typeof payload.map === "object" && ("master" in payload || "adobeCommonWritable" in payload))
+                    ? payload.map
+                    : payload;
+                state.activationMap = nextMap;
                 updateHeaderActiveBadge();
+                if (state.route === "browse") renderBrowsePage();
+                else if (state.route === "about") renderVaultPage();
             }
         });
         let vaultRefreshTimer = null;
@@ -4959,7 +6308,133 @@
             } catch {}
         };
         reloadCatalogIndex = loadFullCatalogIndex;
+
+        // Inject subtle v9.5 helper styles for collection membership badges & top-nav triggers
+        if (!document.getElementById("kf-app-v95-styles")) {
+            const v95Style = document.createElement("style");
+            v95Style.id = "kf-app-v95-styles";
+            v95Style.textContent = `
+                .af-fc-icons .kf-col-btn.is-in-collection {
+                    background: var(--solid-bg);
+                    border-color: var(--solid-bg);
+                    color: var(--solid-ink);
+                    font-weight: 700;
+                }
+                .af-fc-icons .kf-col-btn.is-in-collection:hover {
+                    opacity: 0.88;
+                    color: var(--solid-ink);
+                }
+                #af-fam-col-btn.is-in-collection {
+                    border-color: var(--ink);
+                    background: var(--bg-pill-gray);
+                    color: var(--ink);
+                }
+                #nav-compare-btn .kf-badge,
+                #nav-projects-btn .kf-badge {
+                    height: 17px;
+                    min-width: 17px;
+                    padding: 0 5px;
+                    font-size: 10px;
+                    justify-content: center;
+                }
+                .af-weight-row.is-selected {
+                    outline: 1px solid var(--ink);
+                    outline-offset: -1px;
+                    background: var(--bg-subtle);
+                }
+            `;
+            document.head.appendChild(v95Style);
+        }
+
+        // Wire Khototi v9 Modules (Compare/Pairing, Collections, Visual Crop, Type Lab, Ctrl+K)
+        const closeDropdownMenu = () => $("af-account-menu")?.classList.add("hidden");
+        $("af-cmdk-btn")?.addEventListener("click", () => window.KhototiFeatures?.commandPalette?.open?.());
+        $("nav-compare-btn")?.addEventListener("click", () => window.KhototiFeatures?.comparePair?.openStudio?.("compare"));
+        $("nav-projects-btn")?.addEventListener("click", () => window.KhototiFeatures?.collections?.openManager?.());
+        $("dd-open-collections")?.addEventListener("click", () => {
+            closeDropdownMenu();
+            window.KhototiFeatures?.collections?.openManager?.();
+        });
+        $("dd-open-compare")?.addEventListener("click", () => {
+            closeDropdownMenu();
+            window.KhototiFeatures?.comparePair?.openStudio?.("compare");
+        });
+
+        const featureCtx = {
+            state,
+            $,
+            toast,
+            navigate,
+            openFamilyPage: (fam) => {
+                if (!fam) return;
+                navigate("family", { family: fam, fromGlobal: true });
+            },
+            ensureFontLoaded: (fam) => ensureFontFace(getPrimaryPreviewUrl(fam), fam.canonicalId || fam.id, fam.isVariable),
+            isActivated,
+            activateFamily: activateFamilyEnsure,
+            refreshVaultAndUi: async () => {
+                await refreshLocalVaultState();
+                if (state.route === "browse") renderBrowsePage();
+            },
+            runVisualIdentifyFromDataUrl,
+            openSettings: () => {
+                $("af-settings-modal")?.classList.remove("hidden");
+                refreshSettingsModal();
+            },
+            toggleTheme: () => $("dd-toggle-theme")?.click(),
+            applyBrowseFilter: (patch = {}) => {
+                navigate("browse");
+                clearAllFilters();
+                if (patch.lang) {
+                    state.language = patch.lang;
+                    if ($("flt-language")) $("flt-language").value = patch.lang;
+                    syncSamplePresetForLanguage();
+                }
+                if (patch.variableOnly) {
+                    state.techVar = true;
+                    $("flt-tech-var")?.classList.add("active");
+                }
+                if (patch.activeOnly) state.activeOnly = true;
+                if (patch.favOnly) state.favoritesOnly = true;
+                if (patch.collectionId) {
+                    state.collectionId = String(patch.collectionId);
+                    state.collectionFamilyIds = Array.isArray(patch.collectionFamilyIds)
+                        ? new Set(patch.collectionFamilyIds.map(String))
+                        : new Set();
+                    window.KhototiFeatures?.collections?.setActiveFilter?.(state.collectionId);
+                }
+                renderBrowsePage();
+            },
+        };
+        const kf = window.KhototiFeatures || {};
+        for (const name of ["comparePair", "collections", "visualCrop", "opentypeLab", "commandPalette"]) {
+            try { kf[name]?.init?.(featureCtx); } catch (e) { console.warn(`[kf:${name}] init failed:`, e); }
+        }
+        window.addEventListener("kf:pins-changed", () => {
+            const cmp = window.KhototiFeatures?.comparePair;
+            document.querySelectorAll(".kf-pin-btn").forEach((btn) => {
+                const pinned = Boolean(cmp?.isPinned?.(btn.dataset.fid));
+                btn.classList.toggle("active", pinned);
+                btn.title = pinned ? "Remove from Compare" : "Pin to Compare";
+            });
+            const famPinBtn = $("af-fam-pin-btn");
+            if (famPinBtn && state.currentFamily) {
+                const pinned = Boolean(cmp?.isPinned?.(state.currentFamily.id));
+                famPinBtn.classList.toggle("is-fav", pinned);
+                famPinBtn.textContent = pinned ? "⇄ Pinned" : "⇄ Compare";
+            }
+            syncTopNavStudioBadges();
+        });
+        window.addEventListener("kf:collections-changed", () => {
+            syncCollectionMembershipBadges();
+            syncTopNavStudioBadges();
+        });
+
         await loadFullCatalogIndex();
+        // Cold-boot saved pins: refresh floating compare tray & studio badges once catalog is ready
+        window.KhototiFeatures?.comparePair?.refreshTray?.();
+        syncCollectionMembershipBadges();
+        syncTopNavStudioBadges();
 
         // Background R2 delta-sync check so installed apps pick up new snapshots automatically
         if (dRes?.ok && window.fontVault.v8SyncSnapshots) {

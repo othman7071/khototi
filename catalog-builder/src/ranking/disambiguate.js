@@ -770,6 +770,7 @@ function disambiguateAllSignals(canonicalFonts = [], signalSources = {}, existin
     ["culturalNoise", signalSources.culturalNoise, false],
     ["arabicSignals", signalSources.arabicSignals, true],
     ["httpArchive", signalSources.httpArchive, false],
+    ["editorialSocial", signalSources.editorialSocial, false],
   ];
 
   // Map<canonicalId, { webUsage: [], designLists: [], culturalNoise: [], arabicSignals: [], httpArchive: [] }>
@@ -823,6 +824,7 @@ function disambiguateAllSignals(canonicalFonts = [], signalSources = {}, existin
               culturalNoise: [],
               arabicSignals: [],
               httpArchive: [],
+              editorialSocial: [],
             };
             matchesByFontId.set(a.canonicalId, record);
           }

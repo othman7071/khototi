@@ -175,6 +175,7 @@ function collectUploadPlan(snapshotDir, prefix) {
         "foundry_db.json.gz",
         "font_embeddings_ids.json.gz",
         "posters_index.json.gz",
+        "pairings_graph.json.gz",
     ]) {
         const p = path.join(snapshotDir, gzName);
         if (!fs.existsSync(p)) continue;
@@ -345,6 +346,7 @@ function getManifestShaForFile(manifest, fileName) {
     if (fileName === "popularity_and_packs.json.gz") return manifest.files?.popularityAndPacks?.sha256 || null;
     if (fileName === "foundry_db.json.gz") return manifest.files?.foundryDb?.sha256 || null;
     if (fileName === "posters_index.json.gz") return manifest.files?.postersIndex?.sha256 || null;
+    if (fileName === "pairings_graph.json.gz") return manifest.files?.pairingsGraph?.sha256 || null;
     return null;
 }
 
@@ -407,6 +409,7 @@ async function pullSnapshotFromR2(snapshotDir, opts = {}) {
         "popularity_and_packs.json.gz",
         "foundry_db.json.gz",
         "posters_index.json.gz",
+        "pairings_graph.json.gz",
         "font_embeddings_ids.json.gz",
         "font_embeddings.bin",
     ];
@@ -443,7 +446,7 @@ async function pullSnapshotFromR2(snapshotDir, opts = {}) {
 
     const stateFiles = [
         { key: `${prefix}/_state/weekly_ingest_state.json`, dest: path.join(snapshotDir, "weekly_ingest_state.json") },
-        ...["web_usage.json", "design_lists.json", "cultural_noise.json", "arabic_signals.json"].map((fn) => ({
+        ...["web_usage.json", "design_lists.json", "cultural_noise.json", "arabic_signals.json", "editorial_social.json"].map((fn) => ({
             key: `${prefix}/_state/ranking_signals/${fn}`,
             dest: path.join(snapshotDir, "ranking_signals", fn),
         })),

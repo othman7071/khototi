@@ -41,6 +41,11 @@ ArabicFontVault_Standalone_Installer/Plugin_Installer/cep/
 # Runtime User Data, Secrets & Logs
 .env
 .env.local
+*.credentials.cmd
+.ig_credentials*
+.r2_credentials*
+catalog-builder/run_local_font_update.bat
+qa/audits/
 vault_data/
 backups/
 *.log

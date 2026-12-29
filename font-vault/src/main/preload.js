@@ -129,6 +129,21 @@ contextBridge.exposeInMainWorld("fontVault", {
     v8GetFoundriesDirectory: (limit) => invoke("v8:get-foundries-directory", limit),
     v8StatPreviewFiles: (urls) => invoke("v8:stat-preview-files", urls),
 
+    // Khototi v9 Features (Pairings, Collections, Client ZIP Export, Type Lab)
+    v9GetPairings: (familyId, opts) => invoke("v9:get-pairings", { familyId, ...(opts || {}) }),
+    v9GeneratePairingCombo: (opts) => invoke("v9:generate-pairing-combo", opts),
+    v9ListCollections: () => invoke("v9:list-collections"),
+    v9CreateCollection: (name, description, extra) => invoke("v9:create-collection", { name, description, ...(extra || {}) }),
+    v9RenameCollection: (id, name, description, extra) => invoke("v9:rename-collection", { id, name, description, ...(extra || {}) }),
+    v9UpdateCollection: (id, patch) => invoke("v9:update-collection", { id, ...(patch || {}) }),
+    v9DeleteCollection: (id) => invoke("v9:delete-collection", { id }),
+    v9SetCollectionMember: (id, familyId, add, role) => invoke("v9:set-collection-member", { id, familyId, add, role }),
+    v9UpdateCollectionRole: (id, familyId, role) => invoke("v9:set-collection-member", { id, familyId, add: true, role }),
+    v9ActivateCollection: (id, opts) => invoke("v9:activate-collection", { id, ...(opts || {}) }),
+    v9DeactivateCollection: (id) => invoke("v9:deactivate-collection", { id }),
+    v9ExportCollectionZip: (id, opts) => invoke("v9:export-collection-zip", { id, ...(opts || {}) }),
+    v9InspectFontLab: (familyId) => invoke("v9:inspect-font-lab", familyId),
+
     // OS Helpers & App Updates
     openExternal: (url) => invoke("app:open-external", url),
     openExternalUrl: (url) => invoke("app:open-external", url),

@@ -37,6 +37,7 @@ function loadCachedRankingSignals(signalsDir = DEFAULT_SIGNALS_DIR) {
     culturalNoise: loadJsonIfExists(path.join(dir, "cultural_noise.json")),
     arabicSignals: loadJsonIfExists(path.join(dir, "arabic_signals.json")),
     httpArchive: loadJsonIfExists(path.join(dir, "httparchive_fonts.json")),
+    editorialSocial: loadJsonIfExists(path.join(dir, "editorial_social.json")),
   };
 }
 
@@ -47,7 +48,8 @@ function isR1SignalBundle(signals) {
       signals.designLists ||
       signals.culturalNoise ||
       signals.arabicSignals ||
-      signals.httpArchive
+      signals.httpArchive ||
+      signals.editorialSocial
   );
 }
 
@@ -153,6 +155,7 @@ function aggregateFontSignals(matches) {
     culturalNoise: [],
     arabicSignals: [],
     httpArchive: [],
+    editorialSocial: [],
   };
 
   let signalCount = 0;
@@ -257,7 +260,7 @@ function aggregateFontSignals(matches) {
   let hasFontshareHot = false;
   let hasFontshareNew = false;
 
-  for (const m of safe.designLists || []) {
+  for (const m of [...(safe.designLists || []), ...(safe.editorialSocial || [])]) {
     const s = m.signal;
     const w = m.weight || 1;
     signalCount += 1;
@@ -272,7 +275,17 @@ function aggregateFontSignals(matches) {
       if (w >= 0.5) designListsSet.add(l);
       if (l === "fontshare_top") hasFontshareTop = true;
       if (l === "fontshare_hot") hasFontshareHot = true;
-      if (l === "fontsinuse_recent" || l === "fontsinuse_staff_picks" || l === "typewolf_recent") {
+      if (
+        l === "fontsinuse_recent" ||
+        l === "fontsinuse_staff_picks" ||
+        l === "typewolf_recent" ||
+        l === "instagram_editorial" ||
+        l === "typographica_editorial" ||
+        l === "ilt_editorial" ||
+        l === "google_fonts_recent" ||
+        l === "editorial_poster_curated" ||
+        l === "editorial_arabic_curated"
+      ) {
         hasActiveVelocity = true;
       }
     }
@@ -286,7 +299,7 @@ function aggregateFontSignals(matches) {
       hasActiveVelocity = true;
     }
 
-    trackDate(s.releaseYear, s.metrics?.fiuLatestUseDate, true);
+    trackDate(s.releaseYear, s.metrics?.fiuLatestUseDate || s.metrics?.latestMentionDate, true);
     const twPeak = Number(s.metrics?.typewolfPeakYear);
     if (Number.isFinite(twPeak) && twPeak >= 2023) hasActiveVelocity = true;
   }
@@ -960,6 +973,7 @@ function scoreSingleFontIncremental({
     ["culturalNoise", cachedSignals?.culturalNoise, false],
     ["arabicSignals", cachedSignals?.arabicSignals, true],
     ["httpArchive", cachedSignals?.httpArchive, false],
+    ["editorialSocial", cachedSignals?.editorialSocial, false],
   ];
 
   const matches = {
@@ -968,6 +982,7 @@ function scoreSingleFontIncremental({
     culturalNoise: [],
     arabicSignals: [],
     httpArchive: [],
+    editorialSocial: [],
   };
 
   for (const [bucketName, payload, forceArabic] of buckets) {
@@ -1100,18 +1115,53 @@ function buildPopularityAndPacks({ canonicalFonts, signals, builderDir, nowIso }
   const arabicClean = arabicOnly.filter((f) => isArabicCatalogFont(f) && !f.isBrokenOrSymbol);
 
   const pickIds = (arr, limit = 36) => arr.slice(0, limit).map((f) => f.canonicalId);
+  const pickDedupedIds = (arr, excludeSet, limit = 36) => {
+    const out = [];
+    const seen = new Set();
+    for (const f of arr) {
+      if (out.length >= limit) break;
+      if (excludeSet && excludeSet.has(f.canonicalId)) continue;
+      if (seen.has(f.canonicalId)) continue;
+      seen.add(f.canonicalId);
+      out.push(f.canonicalId);
+    }
+    if (out.length < limit) {
+      for (const f of arr) {
+        if (out.length >= limit) break;
+        if (seen.has(f.canonicalId)) continue;
+        seen.add(f.canonicalId);
+        out.push(f.canonicalId);
+      }
+    }
+    return out;
+  };
+
+  const popularOverallIds = pickIds(nonArabicClean, 36);
+  const trendingGlobalSorted = [...nonArabicClean].sort(
+    (a, b) =>
+      b.popularity.trendingScore - a.popularity.trendingScore ||
+      b.popularity.featuredScore - a.popularity.featuredScore ||
+      b.popularity.score - a.popularity.score
+  );
+  const trendingGlobalIds = pickIds(trendingGlobalSorted, 36);
+
+  // Deduplicate top-visible items across popularOverall, sansSerif, and variableFonts
+  const seenPopularTop = new Set(popularOverallIds.slice(0, 14));
+  const sansSerifIds = pickDedupedIds(
+    nonArabicClean.filter((f) => (f.categories || []).some((c) => /sans/i.test(c))),
+    seenPopularTop,
+    36
+  );
+  const seenPopularAndSans = new Set([...seenPopularTop, ...sansSerifIds.slice(0, 10)]);
+  const variableFontsIds = pickDedupedIds(
+    nonArabicClean.filter((f) => f.isVariable),
+    seenPopularAndSans,
+    36
+  );
 
   const shelves = {
-    popularOverall: pickIds(nonArabicClean, 36),
-    trendingGlobal: pickIds(
-      [...nonArabicClean].sort(
-        (a, b) =>
-          b.popularity.featuredScore - a.popularity.featuredScore ||
-          b.popularity.trendingScore - a.popularity.trendingScore ||
-          b.popularity.score - a.popularity.score
-      ),
-      36
-    ),
+    popularOverall: popularOverallIds,
+    trendingGlobal: trendingGlobalIds,
     popularArabic: pickIds(arabicClean, 36),
     trendingArabic: pickIds(
       [...arabicClean].sort(
@@ -1126,15 +1176,136 @@ function buildPopularityAndPacks({ canonicalFonts, signals, builderDir, nowIso }
       nonArabicClean.filter((f) => (f.categories || []).some((c) => /display/i.test(c))),
       36
     ),
-    sansSerif: pickIds(
-      nonArabicClean.filter((f) => (f.categories || []).some((c) => /sans/i.test(c))),
-      36
-    ),
+    sansSerif: sansSerifIds,
     serifEditorial: pickIds(
       nonArabicClean.filter((f) => (f.categories || []).some((c) => /serif/i.test(c) && !/sans/i.test(c))),
       36
     ),
-    variableFonts: pickIds(nonArabicClean.filter((f) => f.isVariable), 36),
+    variableFonts: variableFontsIds,
+  };
+
+  // Build quality-gated serendipitous Inspiration Pool (excludes top-25 overexposed defaults)
+  const OVEREXPOSED_SLUGS = new Set([
+    ...popularOverallIds.slice(0, 25),
+    "inter",
+    "roboto",
+    "open-sans",
+    "montserrat",
+    "poppins",
+    "lato",
+    "oswald",
+    "raleway",
+    "nunito",
+    "ubuntu",
+    "merriweather",
+    "pt-sans",
+    "roboto-condensed",
+    "roboto-mono",
+    "noto-sans",
+    "work-sans",
+    "arial",
+    "helvetica",
+    "times-new-roman",
+  ]);
+  const JUNK_INSP_RE = /\b(font\s+cyrillic|cyrillic\s+free|free\s+font|\(\d+x?(?:otf|ttf|woff)\)|bundle|megapack|superpack|dingbat|icon\s+font)\b/i;
+
+  const isQualityInspCandidate = (f) => {
+    if (!f || f.isBrokenOrSymbol) return false;
+    const fam = String(f.family || "").trim();
+    if (!fam || fam.length < 3 || fam.length > 40 || JUNK_INSP_RE.test(fam)) return false;
+    const cats = Array.isArray(f.categories) ? f.categories : [];
+    if (cats.some((c) => /symbol|icon|dingbat|emoji|ornament/i.test(String(c || "")))) return false;
+    const styles = Number(f.stylesCount || 1);
+    return Boolean(f.previewWoff2) && (styles >= 2 || f.isVariable || (f.popularity?.signalCount || 0) >= 1);
+  };
+
+  // Stratify global inspiration pool across categories so shuffling inspires diverse styles
+  const globalInspCandidates = nonArabicClean.filter(
+    (f) => !OVEREXPOSED_SLUGS.has(f.canonicalId) && isQualityInspCandidate(f)
+  );
+  const globalByCat = new Map();
+  for (const f of globalInspCandidates) {
+    const primaryCat = String((f.categories || [])[0] || "Other");
+    if (!globalByCat.has(primaryCat)) globalByCat.set(primaryCat, []);
+    globalByCat.get(primaryCat).push(f);
+  }
+  const inspGlobal = [];
+  const inspGlobalSeen = new Set();
+  const catLists = [...globalByCat.values()];
+  let roundIdx = 0;
+  while (inspGlobal.length < 400 && catLists.some((arr) => roundIdx < arr.length)) {
+    for (const arr of catLists) {
+      if (inspGlobal.length >= 400) break;
+      if (roundIdx < arr.length) {
+        const f = arr[roundIdx];
+        if (!inspGlobalSeen.has(f.canonicalId)) {
+          inspGlobalSeen.add(f.canonicalId);
+          inspGlobal.push(f.canonicalId);
+        }
+      }
+    }
+    roundIdx += 1;
+  }
+
+  const topArabicDefaultSet = new Set(shelves.popularArabic.slice(0, 8));
+  const inspArabic = [];
+  const inspArabicSeen = new Set();
+  for (const f of arabicClean) {
+    if (inspArabic.length >= 200) break;
+    if (topArabicDefaultSet.has(f.canonicalId)) continue;
+    if (!isQualityInspCandidate(f)) continue;
+    if (!inspArabicSeen.has(f.canonicalId)) {
+      inspArabicSeen.add(f.canonicalId);
+      inspArabic.push(f.canonicalId);
+    }
+  }
+  if (inspArabic.length < 200) {
+    for (const f of arabicClean) {
+      if (inspArabic.length >= 200) break;
+      if (inspArabicSeen.has(f.canonicalId)) continue;
+      if (f.previewWoff2 && !f.isBrokenOrSymbol) {
+        inspArabicSeen.add(f.canonicalId);
+        inspArabic.push(f.canonicalId);
+      }
+    }
+  }
+
+  const inspirationPool = {
+    global: inspGlobal,
+    arabic: inspArabic,
+  };
+
+  // Optional posters_index.json.gz lookup to enrich packs with real showcase photography
+  let postersIndexMap = {};
+  try {
+    const zlib = require("zlib");
+    const piPath = path.resolve(builderDir, "..", "vault_snapshots", "posters_index.json.gz");
+    if (fs.existsSync(piPath)) {
+      const parsedPi = JSON.parse(zlib.gunzipSync(fs.readFileSync(piPath)).toString("utf8"));
+      if (parsedPi && typeof parsedPi.posters === "object" && parsedPi.posters) {
+        postersIndexMap = parsedPi.posters;
+      }
+    }
+  } catch {}
+
+  const harvestPackPosters = (fontIds) => {
+    const showcase = [];
+    const fallback = [];
+    const seenUrl = new Set();
+    for (const fid of fontIds || []) {
+      const f = byKey.get(fid);
+      const urls = [];
+      if (Array.isArray(f?.posterUrls)) urls.push(...f.posterUrls);
+      const pi = postersIndexMap[fid];
+      if (Array.isArray(pi?.urls)) urls.push(...pi.urls);
+      for (const u of urls) {
+        if (!u || typeof u !== "string" || seenUrl.has(u)) continue;
+        seenUrl.add(u);
+        if (/use-media-items|behance|dribbble|myfonts/i.test(u)) showcase.push(u);
+        else fallback.push(u);
+      }
+    }
+    return [...showcase, ...fallback].slice(0, 3);
   };
 
   // Load Curated Packs from packs_curated.json
@@ -1168,9 +1339,12 @@ function buildPopularityAndPacks({ canonicalFonts, signals, builderDir, nowIso }
             id: pack.id,
             name: pack.name,
             tag: pack.tag || "Curated Pack",
+            category: pack.category || (pack.script === "arabic" ? "Arabic" : "Editorial"),
+            coverStyle: pack.coverStyle || "poster-editorial",
             script: pack.script || "all",
             description: pack.description || "",
             previewSample: pack.previewSample || "",
+            posterUrls: harvestPackPosters(matchedIds),
             fontCount: matchedIds.length,
             fontIds: matchedIds,
           });
@@ -1181,11 +1355,24 @@ function buildPopularityAndPacks({ canonicalFonts, signals, builderDir, nowIso }
 
   const smartPacks = [
     {
+      id: "smart-trending-global-week",
+      name: "Trending Global This Week",
+      tag: "Smart Pack",
+      category: "Trending",
+      coverStyle: "collage-mosaic",
+      script: "latin",
+      description: "Fastest-rising contemporary releases and design community favorites across posters, web, and studios.",
+      previewSample: "Trending Typefaces 2026",
+      fontIds: shelves.trendingGlobal.slice(0, 24),
+    },
+    {
       id: "smart-top-25-trending-arabic",
       name: "Top 25 Trending Arabic",
       tag: "Smart Pack",
+      category: "Trending",
+      coverStyle: "calligraphy-folio",
       script: "arabic",
-      description: "Automatically ranked Arabic typefaces with the highest recent momentum across Google Fonts & catalogs.",
+      description: "Automatically ranked Arabic typefaces with the highest recent momentum across design catalogs & releases.",
       previewSample: "أبرز الخطوط العربية الرائجة",
       fontIds: shelves.trendingArabic.slice(0, 25),
     },
@@ -1193,7 +1380,9 @@ function buildPopularityAndPacks({ canonicalFonts, signals, builderDir, nowIso }
       id: "smart-top-25-popular-global",
       name: "Top 25 Popular Worldwide",
       tag: "Smart Pack",
-      script: "all",
+      category: "Branding",
+      coverStyle: "swiss-grid",
+      script: "latin",
       description: "Most widely adopted open & commercial-grade families ranked across global web & branding sources.",
       previewSample: "Global Typography Benchmarks",
       fontIds: shelves.popularOverall.slice(0, 25),
@@ -1202,6 +1391,8 @@ function buildPopularityAndPacks({ canonicalFonts, signals, builderDir, nowIso }
       id: "smart-variable-power-kit",
       name: "Variable Font Power Kit",
       tag: "Smart Pack",
+      category: "Editorial",
+      coverStyle: "kinetic-display",
       script: "all",
       description: "Highest-scoring variable font families with continuous weight, width, and optical axes.",
       previewSample: "Weight × Width × Optical",
@@ -1213,16 +1404,18 @@ function buildPopularityAndPacks({ canonicalFonts, signals, builderDir, nowIso }
     if (sp.fontIds.length > 0) {
       resolvedPacks.push({
         ...sp,
+        posterUrls: harvestPackPosters(sp.fontIds),
         fontCount: sp.fontIds.length,
       });
     }
   }
 
   return {
-    version: 2,
+    version: 3,
     generatedAt: new Date(parseDateMs(nowIso) || Date.now()).toISOString(),
     rankingMeta,
     shelves,
+    inspirationPool,
     packs: resolvedPacks,
   };
 }

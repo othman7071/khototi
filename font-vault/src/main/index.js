@@ -113,6 +113,9 @@ const {
 const { TelegramService, parseProxyLink, fetchSoliSpiritProxies } = require("./telegramService");
 const { createSocks5HttpBridge } = require("./socksHttpBridge");
 const { checkForUpdates, downloadAndInstallUpdate, cleanupOldUpdateArtifacts } = require("./updaterService");
+const { getHarmonicPairings, generatePlaygroundCombo } = require("./pairingEngine");
+const collectionsService = require("./collectionsService");
+const { inspectFontLab } = require("./fontLabService");
 const pkg = require("../../package.json");
 const {
     syncWatchedFolder,
@@ -417,7 +420,7 @@ app.whenReady().then(async () => {
     createWindow();
 
     masterWatcher = watchMasterFavorites((statusObj) => {
-        emitToRenderer("adobe-activation-changed", statusObj);
+        emitToRenderer("adobe-activation-changed", statusObj?.map || {});
     });
 
     // Auto-connect saved Telegram session & scan installed Arabic system fonts if not scanned yet
@@ -492,6 +495,10 @@ app.whenReady().then(async () => {
     // (Removed dead runQuietFoundryCatalogSync reference)
 
     // Quietly check GitHub Releases for app updates on startup if enabled
+    setTimeout(() => {
+        try { collectionsService.syncCollectionsToCep(); } catch {}
+    }, 3000);
+
     setTimeout(async () => {
         if (isAdobeAudit || (isTestProfile && !process.env.KHOTOTI_UPDATE_FEED_URL)) return;
         setTimeout(() => { cleanupOldUpdateArtifacts().catch(() => {}); }, 8000);
@@ -1184,8 +1191,9 @@ ipcMain.handle("v8:fetch-font-posters", async (_ev, payload) => {
     return live;
 });
 
-ipcMain.handle("v8:get-similar-fonts", async (_ev, { familyId, limit = 12 }) => {
-    return getSimilarFonts(familyId, limit);
+ipcMain.handle("v8:get-similar-fonts", async (_ev, payload = {}) => {
+    const { familyId, limit = 12, offset = 0, seed = 0 } = payload || {};
+    return await getSimilarFonts({ familyId, limit, offset, seed });
 });
 
 ipcMain.handle("v8:get-foundries-directory", async (_ev, limit = 400) => {
@@ -1549,4 +1557,116 @@ ipcMain.handle("app:install-update", async (_ev, opts) => {
     return await downloadAndInstallUpdate(opts || {}, (prog) => {
         emitToRenderer("update-download-progress", prog);
     });
+});
+
+// -----------------------------------------------------------------
+// KHOTOTI v9 IPCs (Pairings, Collections, Client ZIP Export, Type Lab)
+// -----------------------------------------------------------------
+ipcMain.handle("v9:get-pairings", async (_ev, payload = {}) => {
+    return await getHarmonicPairings(payload.familyId, {
+        mode: payload.mode || "bilingual",
+        topK: payload.topK || 12,
+    });
+});
+
+ipcMain.handle("v9:generate-pairing-combo", async (_ev, payload = {}) => {
+    return await generatePlaygroundCombo(payload || {});
+});
+
+ipcMain.handle("v9:list-collections", async () => {
+    return collectionsService.listCollections();
+});
+
+ipcMain.handle("v9:create-collection", async (_ev, payload = {}) => {
+    if (payload && (payload.palette !== undefined || payload.typeScale !== undefined)) {
+        return collectionsService.createCollection({
+            name: payload.name,
+            description: payload.description || "",
+            palette: payload.palette,
+            typeScale: payload.typeScale,
+        });
+    }
+    return collectionsService.createCollection(payload.name, payload.description || "");
+});
+
+ipcMain.handle("v9:rename-collection", async (_ev, payload = {}) => {
+    if (payload && (payload.palette !== undefined || payload.typeScale !== undefined)) {
+        return collectionsService.updateCollection(payload.id, {
+            name: payload.name,
+            description: payload.description,
+            palette: payload.palette,
+            typeScale: payload.typeScale,
+        });
+    }
+    return collectionsService.renameCollection(payload.id, payload.name, payload.description);
+});
+
+ipcMain.handle("v9:update-collection", async (_ev, payload = {}) => {
+    return collectionsService.updateCollection(payload.id, {
+        name: payload.name,
+        description: payload.description,
+        palette: payload.palette,
+        typeScale: payload.typeScale,
+    });
+});
+
+ipcMain.handle("v9:delete-collection", async (_ev, payload = {}) => {
+    return collectionsService.deleteCollection(payload.id);
+});
+
+ipcMain.handle("v9:set-collection-member", async (_ev, payload = {}) => {
+    return collectionsService.setCollectionMember(payload.id, payload.familyId, payload.add !== false, payload.role);
+});
+
+ipcMain.handle("v9:activate-collection", async (_ev, payload = {}) => {
+    const stub = stubInCrawl("v9:activate-collection");
+    if (stub) return stub;
+    const res = await collectionsService.activateCollection(payload.id, {
+        downloadMissing: Boolean(payload.downloadMissing),
+        deactivateOthers: Boolean(payload.deactivateOthers),
+    });
+    if (res?.map) emitToRenderer("adobe-activation-changed", res.map);
+    return res;
+});
+
+ipcMain.handle("v9:deactivate-collection", async (_ev, payload = {}) => {
+    const stub = stubInCrawl("v9:deactivate-collection");
+    if (stub) return stub;
+    const res = await collectionsService.deactivateCollection(payload.id);
+    if (res?.map) emitToRenderer("adobe-activation-changed", res.map);
+    return res;
+});
+
+ipcMain.handle("v9:export-collection-zip", async (_ev, payload = {}) => {
+    const { id, destPath: overrideDestPath } = payload || {};
+    const exportCheck = collectionsService.canExportCollection(id);
+    if (!exportCheck || !exportCheck.ok || Number(exportCheck.exportableCount || 0) === 0) {
+        return {
+            ok: false,
+            error: exportCheck?.error || "No local or downloadable font files found in this project.",
+        };
+    }
+    let destPath = overrideDestPath || "";
+    if (!destPath) {
+        const listed = collectionsService.listCollections();
+        const col = (listed?.collections || []).find((c) => c.id === id);
+        const safeName = String(col?.name || "khototi-collection")
+            .toLowerCase()
+            .replace(/[^a-z0-9_-]+/g, "-")
+            .replace(/^-+|-+$/g, "") || "khototi-collection";
+        const picked = await dialog.showSaveDialog(mainWindow, {
+            title: "Export Client Font Package",
+            defaultPath: `${safeName}-fonts-package.zip`,
+            filters: [{ name: "ZIP Archive", extensions: ["zip"] }],
+        });
+        if (picked.canceled || !picked.filePath) {
+            return { ok: true, canceled: true };
+        }
+        destPath = picked.filePath;
+    }
+    return await collectionsService.exportCollectionPackage(id, destPath);
+});
+
+ipcMain.handle("v9:inspect-font-lab", async (_ev, familyId) => {
+    return await inspectFontLab(familyId);
 });

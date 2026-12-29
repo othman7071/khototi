@@ -1,7 +1,7 @@
 # Cloud Schedules Template — Ranking & Ingestion Automation
 
-> **STATUS: MONTHLY ACTIVE · WEEKLY DISABLED (MANUAL-ONLY)**
-> `Monthly Popularity Refresh` is active in `.github/workflows/monthly-popularity-refresh.yml` (`othman7071/khototi`). `Weekly Ingest and Rank (4 Sources)` in `.github/workflows/weekly-ingest.yml` has its cron schedule removed and is disabled (`workflow_dispatch` manual-only). It fetches **only** `vk_topic`, `dafontfile`, `fondfont`, and `fontshub` with no font limit (`--limit=0`), pulls state from R2 (`--pull-r2`), rebuilds `foundry_db.json.gz`, and uploads snapshot + `_state/` back to R2.
+> **TEMPLATE ONLY — NOT DEPLOYED**
+> Do **not** commit these workflows to `.github/workflows/` or provision Railway cron services until local dry-run & live snapshot QA have been approved and R2 secrets are configured.
 
 ## Jobs Overview
 

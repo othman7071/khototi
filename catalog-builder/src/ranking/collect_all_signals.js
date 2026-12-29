@@ -17,12 +17,14 @@ const { collectWebUsage } = require("./collectors/collect_web_usage");
 const { collectDesignLists } = require("./collectors/collect_design_lists");
 const { collectCulturalNoise } = require("./collectors/collect_cultural_noise");
 const { collectArabicSignals } = require("./collectors/collect_arabic_signals");
+const { collectInstagramEditorial } = require("./collect_instagram_editorial");
 
 const COLLECTORS = [
     { name: "web_usage", run: collectWebUsage },
     { name: "design_lists", run: collectDesignLists },
     { name: "cultural_noise", run: collectCulturalNoise },
     { name: "arabic_signals", run: collectArabicSignals },
+    { name: "editorial_social", run: collectInstagramEditorial },
 ];
 
 function parseArgs(argv) {

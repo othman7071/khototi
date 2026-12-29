@@ -276,6 +276,44 @@ function resolveSnapshotSourceDir() {
     return { sourceDir: null, manifest: null, mode: "none" };
 }
 
+function resolveOptionalSnapshotFile(relName) {
+    const clean = String(relName || "").replace(/^[/\\]+/, "").trim();
+    if (!clean || clean.includes("..")) return null;
+
+    const dirs = getSnapshotDirs();
+    const candidates = [];
+    const seen = new Set();
+    const pushDir = (d) => {
+        if (!d) return;
+        const resolvedDir = path.resolve(d);
+        const key = resolvedDir.toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        candidates.push(resolvedDir);
+    };
+
+    if (memoryCache?.sourceDir) {
+        pushDir(memoryCache.sourceDir);
+    } else {
+        const resolved = resolveSnapshotSourceDir();
+        if (resolved?.sourceDir) pushDir(resolved.sourceDir);
+    }
+    pushDir(dirs.cacheDir);
+    if (dirs.localDevDir) pushDir(dirs.localDevDir);
+
+    for (const dir of candidates) {
+        const full = path.resolve(dir, clean);
+        const rel = path.relative(dir, full);
+        if (rel.startsWith("..") || path.isAbsolute(rel)) continue;
+        try {
+            if (fs.existsSync(full) && fs.statSync(full).isFile()) {
+                return full;
+            }
+        } catch {}
+    }
+    return null;
+}
+
 function buildFileSet(dirPath) {
     const set = new Set();
     if (!dirPath || !fs.existsSync(dirPath)) return set;
@@ -454,6 +492,16 @@ function pickWeightManifestPreviews(f) {
     };
 }
 
+function cleanFoundryName(raw) {
+    let s = String(raw || "").trim();
+    if (!s) return "";
+    // Strip parenthetical emails/URLs such as "(info@indiantypefoundry.com)" or "(weknow.deviantart.com)"
+    s = s.replace(/\s*\([^)]*(?:@|https?:\/\/|www\.|\.(?:com|net|org|io|co|de|fr|uk|ru|jp|cn|me|tv|cc)\b)[^)]*\)/gi, "").trim();
+    // Strip bare trailing email or URL
+    s = s.replace(/\s+(?:https?:\/\/\S+|www\.\S+|\S+@\S+\.\S+)$/gi, "").trim();
+    return s;
+}
+
 function projectSnapshotFontForRenderer(f, dlRec = null, localMatch = null) {
     const scripts = Array.isArray(f.scripts) ? f.scripts : [];
     const hasAr = scripts.some((s) => /arab/i.test(s));
@@ -559,7 +607,7 @@ function projectSnapshotFontForRenderer(f, dlRec = null, localMatch = null) {
         family: f.family,
         postscript: faces[0]?.ps || f.slug,
         slug: f.slug,
-        foundry: f.foundry || "",
+        foundry: cleanFoundryName(f.foundry || ""),
         foundryTier: Number(f.foundryTier || 0),
         verifiedFoundry: Boolean(f.verifiedFoundry),
         foundrySource: f.foundrySource || "",
@@ -741,7 +789,7 @@ function getSlimCatalogIndexJson(forceRebuild = false) {
             c: f.canonicalId,
             f: f.family,
             s: f.slug,
-            fn: f.foundry || "",
+            fn: cleanFoundryName(f.foundry || ""),
             ft: f.foundryTier || 0,
             vf: f.verifiedFoundry ? 1 : 0,
             fiu: f.fontsInUseCount || 0,
@@ -1189,16 +1237,29 @@ async function syncSnapshotsFromRemote() {
             "popularity_and_packs.json.gz": "popularityAndPacks",
             "foundry_db.json.gz": "foundryDb",
             "posters_index.json.gz": "postersIndex",
+            "pairings_graph.json.gz": "pairingsGraph",
         };
         const getManifestSha = (m, relName) => {
             if (!m) return "";
             const k = fileKeyMap[relName];
-            return String(m.checksums?.[relName] || (k && m.files?.[k]?.sha256) || "");
+            return String(
+                m.checksums?.[relName] ||
+                (k && m.files?.[k]?.sha256) ||
+                m.files?.[relName]?.sha256 ||
+                ""
+            );
         };
 
         const requiredFiles = ["catalog_master.json.gz", "popularity_and_packs.json.gz", "foundry_db.json.gz"];
         if (remoteManifest.files?.postersIndex || remoteManifest.checksums?.["posters_index.json.gz"]) {
             requiredFiles.push("posters_index.json.gz");
+        }
+        if (
+            remoteManifest.files?.pairingsGraph ||
+            remoteManifest.files?.["pairings_graph.json.gz"] ||
+            remoteManifest.checksums?.["pairings_graph.json.gz"]
+        ) {
+            requiredFiles.push("pairings_graph.json.gz");
         }
         const downloaded = [];
         for (const relName of requiredFiles) {
@@ -1240,11 +1301,13 @@ async function syncSnapshotsFromRemote() {
         fs.writeFileSync(tmpManifest, JSON.stringify(remoteManifest, null, 2), "utf8");
         fs.renameSync(tmpManifest, localManifestPath);
 
-        const catalogUpdated = downloaded.some((f) => f !== "posters_index.json.gz");
+        const catalogUpdated = downloaded.some((f) => f !== "posters_index.json.gz" && f !== "pairings_graph.json.gz");
         if (!catalogUpdated && memoryCache) {
-            const postersRaw = readJsonOrGzip(path.join(cacheDir, "posters_index.json.gz"));
-            memoryCache.postersIndex =
-                postersRaw && typeof postersRaw.posters === "object" && postersRaw.posters ? postersRaw.posters : {};
+            if (downloaded.includes("posters_index.json.gz")) {
+                const postersRaw = readJsonOrGzip(path.join(cacheDir, "posters_index.json.gz"));
+                memoryCache.postersIndex =
+                    postersRaw && typeof postersRaw.posters === "object" && postersRaw.posters ? postersRaw.posters : {};
+            }
             const payload = getDiscoverBootPayload();
             return {
                 ok: true,
@@ -1361,12 +1424,24 @@ async function ensureEmbeddingsLoaded() {
     const rawBin = fs.readFileSync(binPath);
     const idsObj = readJsonOrGzip(idsPath);
     const rows = Array.isArray(idsObj?.rows) ? idsObj.rows : [];
+    const dim = Number(idsObj?.dim || visualMatcher.DESC_DIM);
+    const count = Math.min(rows.length, Math.floor(rawBin.byteLength / dim));
     const embI8 = new Int8Array(rawBin.buffer, rawBin.byteOffset, rawBin.byteLength);
+    const byCanonicalId = new Map();
+    const byCanonicalIdAr = new Map();
+    for (let i = 0; i < count; i++) {
+        const r = rows[i];
+        if (!r || !r.c) continue;
+        if (!byCanonicalId.has(r.c)) byCanonicalId.set(r.c, i);
+        if (r.ar && !byCanonicalIdAr.has(r.c)) byCanonicalIdAr.set(r.c, i);
+    }
     cachedEmbeddings = {
-        dim: Number(idsObj?.dim || visualMatcher.DESC_DIM),
-        count: Math.min(rows.length, Math.floor(embI8.length / Number(idsObj?.dim || visualMatcher.DESC_DIM))),
+        dim,
+        count,
         embI8,
         rows,
+        byCanonicalId,
+        byCanonicalIdAr,
     };
     return cachedEmbeddings;
 }
@@ -1381,26 +1456,37 @@ async function matchFontEmbedding({ vector, script = "ALL", topK = 12 } = {}) {
     }
     const t0 = Date.now();
     const qF32 = new Float32Array(vector);
-    const hits = visualMatcher.matchQueryAgainstIndex(qF32, idxData.embI8, idxData.rows, { script, topK });
+    const poolK = Math.max(topK * 4, 64);
+    const hits = visualMatcher.matchQueryAgainstIndex(qF32, idxData.embI8, idxData.rows, { script, topK: poolK });
 
     const snap = loadSnapshotData(false);
     const downloadsState = loadDownloadsState();
-    const matches = [];
+    const JUNK_VISUAL_RE = /\b(font\s+cyrillic|cyrillic\s+free|free\s+font|\(\d+x?(?:otf|ttf|woff)\)|bundle|megapack|superpack|dingbat|icon\s+font)\b/i;
+    const candidates = [];
     for (const h of hits) {
         const cid = h.meta.c;
         const cf = snap?.canonicalById?.get(cid);
+        if (!cf || cf.isBrokenOrSymbol) continue;
+        const famName = String(cf.family || "").trim();
+        if (!famName || JUNK_VISUAL_RE.test(famName)) continue;
+        const rawCats = Array.isArray(cf.categories) ? cf.categories : [];
+        if (rawCats.some((c) => /symbol|icon|dingbat|emoji|ornament/i.test(String(c || "")))) continue;
+        const pop = Math.max(Number(cf.popularity?.score || 0), Number(cf.popularity?.arabicScore || 0));
+        // Gentle tie-breaker (max +0.020) so canonical typefaces beat obscure novelty/clone files on near-equal cosine
+        const rankScore = h.score + (pop > 0 ? Math.min(0.020, (pop / 100) * 0.020) : 0) + (cf.verifiedFoundry ? 0.004 : 0);
         const similarityPct = Math.max(0, Math.min(99, Math.round(((h.score + 1) / 2) * 100)));
-        if (cf) {
-            matches.push({
-                canonicalId: cid,
-                id: `v8_${cid}`,
-                score: Number(h.score.toFixed(4)),
-                similarityPct,
-                cosine: Number(h.score.toFixed(4)),
-                family: projectSnapshotFontForRenderer(cf, downloadsState[cid] || null, null),
-            });
-        }
+        candidates.push({
+            rankScore,
+            canonicalId: cid,
+            id: `v8_${cid}`,
+            score: Number(h.score.toFixed(4)),
+            similarityPct,
+            cosine: Number(h.score.toFixed(4)),
+            family: projectSnapshotFontForRenderer(cf, downloadsState[cid] || null, null),
+        });
     }
+    candidates.sort((a, b) => b.rankScore - a.rankScore);
+    const matches = candidates.slice(0, topK).map(({ rankScore, ...rest }) => rest);
     return {
         ok: true,
         latencyMs: Date.now() - t0,
@@ -1409,65 +1495,253 @@ async function matchFontEmbedding({ vector, script = "ALL", topK = 12 } = {}) {
     };
 }
 
-function getSimilarFonts(canonicalIdRaw, limit = 12) {
-    const cid = String(canonicalIdRaw || "").replace(/^v8_/, "");
+let cachedSimilarPairingsGraph = null;
+let cachedSimilarPairingsPath = null;
+let cachedSimilarPairingsMtime = 0;
+
+function loadSimilarPairingsGraph() {
+    const graphPath = resolveOptionalSnapshotFile("pairings_graph.json.gz");
+    if (!graphPath) return null;
+    let mtime = 0;
+    try {
+        mtime = fs.statSync(graphPath).mtimeMs || 0;
+    } catch {
+        return null;
+    }
+    if (cachedSimilarPairingsGraph && cachedSimilarPairingsPath === graphPath && cachedSimilarPairingsMtime === mtime) {
+        return cachedSimilarPairingsGraph;
+    }
+    try {
+        const parsed = readJsonOrGzip(graphPath);
+        if (parsed && typeof parsed.graph === "object" && parsed.graph) {
+            cachedSimilarPairingsGraph = parsed.graph;
+            cachedSimilarPairingsPath = graphPath;
+            cachedSimilarPairingsMtime = mtime;
+            return cachedSimilarPairingsGraph;
+        }
+    } catch {}
+    return null;
+}
+
+function seededShuffle(items, seed) {
+    const arr = items.slice();
+    let s = (Number(seed) >>> 0) || 1;
+    const nextRand = () => {
+        s = (s + 0x6d2b79f5) >>> 0;
+        let t = Math.imul(s ^ (s >>> 15), 1 | s);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    for (let i = arr.length - 1; i > 0; i--) {
+        const j = Math.floor(nextRand() * (i + 1));
+        const tmp = arr[i];
+        arr[i] = arr[j];
+        arr[j] = tmp;
+    }
+    return arr;
+}
+
+function isArabicSnapshotFont(f) {
+    if (!f) return false;
+    if (Array.isArray(f.scripts) && f.scripts.some((s) => /arab/i.test(String(s || "")))) return true;
+    if (Array.isArray(f.arabicStyles) && f.arabicStyles.length > 0) return true;
+    return false;
+}
+
+const SIMILAR_JUNK_RE = /\b(font\s+cyrillic|cyrillic\s+free|free\s+font|\(\d+x?(?:otf|ttf|woff)\)|bundle|megapack|superpack|dingbat|icon\s+font|corporate\s+fonts|minecraft|steam|softmaker|goofont)\b|\s+fonts?$/i;
+const SIMILAR_PAN_LATIN_AR_RE = /^(arial|times(\s+new\s+roman)?|tahoma|segoe|calibri|cambria|consolas|courier|dejavu|liberation|cascadia|google\s+sans|roboto|noto\s+sans$|helvetica|aktiv\s+grotesk|bona\s+nova|basic|ubuntu|open\s+sans|jetbrains|fira\s*code|firago|sf\s+pro|sf\s+mono|verdana|georgia|lucida|trebuchet|comic\s+sans|impact|softmaker|goofont|zoom|mestika|basis\s+grotesque|nokia\s+pure|abbvoice|ikea)/i;
+
+function isValidSimilarCandidate(f, targetIsAr) {
+    if (!f || f.isBrokenOrSymbol) return false;
+    const fam = String(f.family || "").trim();
+    if (!fam || fam.length < 3 || fam.length > 42 || SIMILAR_JUNK_RE.test(fam)) return false;
+    if (/^[a-z]/.test(fam) && !/^(iA|m\+|e-)/i.test(fam)) return false;
+    const cats = Array.isArray(f.categories) ? f.categories : [];
+    if (cats.some((c) => /symbol|icon|dingbat|emoji|ornament/i.test(String(c || "")))) return false;
+    if (targetIsAr) {
+        if (!isArabicSnapshotFont(f)) return false;
+        if (SIMILAR_PAN_LATIN_AR_RE.test(fam)) return false;
+        if (cats.some((c) => /monospace|blackletter/i.test(String(c || "")))) return false;
+    } else if (isArabicSnapshotFont(f) && !(Array.isArray(f.scripts) && f.scripts.some((s) => /latin/i.test(String(s || ""))))) {
+        return false;
+    }
+    return true;
+}
+
+async function getSimilarFonts(canonicalIdOrOpts, legacyLimit = 12) {
+    const opts =
+        canonicalIdOrOpts && typeof canonicalIdOrOpts === "object"
+            ? canonicalIdOrOpts
+            : { familyId: canonicalIdOrOpts, limit: legacyLimit, offset: 0, seed: 0 };
+    const cid = String(opts.familyId || "").replace(/^v8_/, "").trim();
+    const limit = Math.max(1, Math.min(48, Number(opts.limit || 12)));
+    const offset = Math.max(0, Number(opts.offset || 0));
+    const seed = Number(opts.seed || 0) || 0;
+
     const snap = loadSnapshotData(false);
-    if (!snap || !snap.catalog?.fonts) return { ok: false, matches: [] };
-    const target = snap.canonicalById?.get(cid);
-    if (!target) return { ok: false, matches: [] };
+    if (!snap || !snap.canonicalById) return { ok: false, total: 0, offset, limit, seed, matches: [] };
+    const target = snap.canonicalById.get(cid);
+    if (!target) return { ok: false, total: 0, offset, limit, seed, matches: [] };
 
-    const tScripts = new Set((target.scripts || []).map((s) => String(s).toLowerCase()));
-    const tCats = new Set((target.categories || []).map((c) => String(c).toLowerCase()));
-    const tTags = new Set((target.tags || []).map((t) => String(t).toLowerCase()));
-    const tFeats = new Set((target.features || []).map((f) => String(f).toLowerCase()));
-    const tVar = Boolean(target.isVariable);
-    const tFoundry = String(target.foundry || "").toLowerCase();
+    const targetIsAr = isArabicSnapshotFont(target);
     const downloadsState = loadDownloadsState();
+    const seen = new Set([cid]);
+    const pool = [];
+    const targetPoolSize = Math.max(48, offset + limit + 24);
 
-    const scored = [];
-    for (const f of snap.catalog.fonts) {
-        if (!f || f.canonicalId === cid) continue;
-        let score = 0;
-        let scriptMatch = false;
-        for (const s of f.scripts || []) {
-            if (tScripts.has(String(s).toLowerCase())) {
-                scriptMatch = true;
-                score += 6;
-                break;
+    // Tier 1: Precomputed pairings_graph.json.gz (`s` similar edges)
+    try {
+        const graph = loadSimilarPairingsGraph();
+        const node = graph?.[cid];
+        const sEdges = Array.isArray(node?.s) ? node.s : [];
+        for (const edge of sEdges) {
+            const ecid = Array.isArray(edge) ? String(edge[0] || "") : String(edge?.id || edge?.c || "");
+            if (!ecid || seen.has(ecid)) continue;
+            const cf = snap.canonicalById.get(ecid);
+            if (!isValidSimilarCandidate(cf, targetIsAr)) continue;
+            seen.add(ecid);
+            const rawScore = Array.isArray(edge) ? Number(edge[1] || 85) : Number(edge?.score || 85);
+            pool.push({ f: cf, score: 100 + Math.min(20, rawScore / 5), tier: "graph" });
+            if (pool.length >= targetPoolSize) break;
+        }
+    } catch {}
+
+    // Tier 2: O(1) Visual CNN Embeddings Cosine Similarity
+    if (pool.length < targetPoolSize) {
+        try {
+            const idxData = await ensureEmbeddingsLoaded();
+            if (idxData && idxData.byCanonicalId) {
+                const rowIdx = targetIsAr
+                    ? (idxData.byCanonicalIdAr.get(cid) ?? idxData.byCanonicalId.get(cid))
+                    : idxData.byCanonicalId.get(cid);
+                if (typeof rowIdx === "number" && rowIdx >= 0 && rowIdx < idxData.count) {
+                    const dim = idxData.dim;
+                    const off = rowIdx * dim;
+                    const qF32 = new Float32Array(dim);
+                    let norm2 = 0;
+                    for (let k = 0; k < dim; k++) {
+                        const v = idxData.embI8[off + k] / 127.0;
+                        qF32[k] = v;
+                        norm2 += v * v;
+                    }
+                    if (norm2 > 1e-6) {
+                        const inv = 1 / Math.sqrt(norm2);
+                        for (let k = 0; k < dim; k++) qF32[k] *= inv;
+                        const hits = visualMatcher.matchQueryAgainstIndex(qF32, idxData.embI8, idxData.rows, {
+                            script: targetIsAr ? "AR" : "EN",
+                            topK: Math.max(80, targetPoolSize * 2),
+                        });
+                        const tCats = new Set(normalizeCategories(target.categories).map((c) => c.toLowerCase()));
+                        const tArStyles = new Set(normalizeArabicStyles(target.arabicStyles, targetIsAr));
+                        for (const h of hits) {
+                            const hcid = h?.meta?.c;
+                            if (!hcid || seen.has(hcid)) continue;
+                            const cf = snap.canonicalById.get(hcid);
+                            if (!isValidSimilarCandidate(cf, targetIsAr)) continue;
+                            seen.add(hcid);
+                            let bonus = 0;
+                            const cCats = normalizeCategories(cf.categories).map((c) => c.toLowerCase());
+                            if (cCats.some((c) => tCats.has(c))) bonus += 6;
+                            if (targetIsAr) {
+                                const cAr = normalizeArabicStyles(cf.arabicStyles, true);
+                                if (cAr.some((a) => tArStyles.has(a))) bonus += 8;
+                            }
+                            const pop = targetIsAr ? Number(cf.popularity?.arabicScore || 0) : Number(cf.popularity?.score || 0);
+                            bonus += Math.min(2, pop / 50);
+                            const cosPct = Math.max(0, Math.min(99, Math.round(((h.score + 1) / 2) * 100)));
+                            pool.push({ f: cf, score: 50 + cosPct * 0.45 + bonus, tier: "embedding" });
+                            if (pool.length >= targetPoolSize) break;
+                        }
+                    }
+                }
             }
-        }
-        if (tScripts.size > 0 && !scriptMatch) continue;
-        for (const c of f.categories || []) {
-            if (tCats.has(String(c).toLowerCase())) score += 8;
-        }
-        for (const t of f.tags || []) {
-            if (tTags.has(String(t).toLowerCase())) score += 4;
-        }
-        for (const fe of f.features || []) {
-            if (tFeats.has(String(fe).toLowerCase())) score += 1;
-        }
-        if (tVar && f.isVariable) score += 4;
-        if (tFoundry && String(f.foundry || "").toLowerCase() === tFoundry) score += 2;
-        if (score <= 6) continue;
-        score += Math.min(6, (f.popularity?.score || 0) / 25);
-        scored.push({ f, score });
+        } catch {}
     }
 
-    scored.sort((a, b) => b.score - a.score);
-    const matches = scored.slice(0, limit).map(({ f, score }) => ({
+    // Tier 3: Strict-Arabic & Structural Fallback (features bonus capped at +3, popularity capped at +2)
+    if (pool.length < targetPoolSize) {
+        const tCats = new Set(normalizeCategories(target.categories).map((c) => c.toLowerCase()));
+        const tArStyles = new Set(normalizeArabicStyles(target.arabicStyles, targetIsAr));
+        const tTags = new Set((target.tags || []).map((t) => String(t).toLowerCase()));
+        const tFeats = new Set((target.features || []).map((f) => String(f).toLowerCase()));
+        const tSub = String(target.subStyle || "").toLowerCase();
+        const tXh = normalizeXHeightBucket(target.xHeight, target.xHeightRatio);
+        const tContrast = Number(target.contrast || 0);
+        const tVar = Boolean(target.isVariable);
+        const tFoundry = String(target.foundry || "").toLowerCase();
+
+        const scored = [];
+        for (const f of snap.canonicalById.values()) {
+            if (!f || seen.has(f.canonicalId)) continue;
+            if (!isValidSimilarCandidate(f, targetIsAr)) continue;
+
+            let score = 0;
+            const cCats = normalizeCategories(f.categories).map((c) => c.toLowerCase());
+            for (const c of cCats) {
+                if (tCats.has(c)) score += 9;
+            }
+            if (targetIsAr) {
+                const cAr = normalizeArabicStyles(f.arabicStyles, true);
+                for (const a of cAr) {
+                    if (tArStyles.has(a)) score += 10;
+                }
+            }
+            if (tSub && String(f.subStyle || "").toLowerCase() === tSub) score += 7;
+            let tagHits = 0;
+            for (const t of f.tags || []) {
+                if (tTags.has(String(t).toLowerCase())) tagHits++;
+            }
+            score += Math.min(8, tagHits * 4);
+
+            let featHits = 0;
+            for (const fe of f.features || []) {
+                if (tFeats.has(String(fe).toLowerCase())) featHits++;
+            }
+            score += Math.min(3, featHits);
+
+            if (tXh && normalizeXHeightBucket(f.xHeight, f.xHeightRatio) === tXh) score += 3;
+            if (tContrast && Number(f.contrast || 0) === tContrast) score += 3;
+            if (tVar && f.isVariable) score += 3;
+            if (tFoundry && String(f.foundry || "").toLowerCase() === tFoundry) score += 2;
+            if (score < 8) continue;
+
+            const pop = targetIsAr ? Number(f.popularity?.arabicScore || 0) : Number(f.popularity?.score || 0);
+            score += Math.min(2, pop / 50);
+            scored.push({ f, score, tier: "structural" });
+        }
+        scored.sort((a, b) => b.score - a.score);
+        for (const item of scored) {
+            if (pool.length >= targetPoolSize) break;
+            if (seen.has(item.f.canonicalId)) continue;
+            seen.add(item.f.canonicalId);
+            pool.push(item);
+        }
+    }
+
+    const ordered = seed > 0 ? seededShuffle(pool, seed) : pool;
+    const sliced = ordered.slice(offset, offset + limit);
+    const matches = sliced.map(({ f, score, tier }) => ({
         canonicalId: f.canonicalId,
         id: `v8_${f.canonicalId}`,
         score: Number(score.toFixed(2)),
+        tier,
         family: projectSnapshotFontForRenderer(f, downloadsState[f.canonicalId] || null, null),
     }));
-    return { ok: true, matches };
+    return {
+        ok: true,
+        total: ordered.length,
+        offset,
+        limit,
+        seed,
+        matches,
+    };
 }
 
 function getFoundriesDirectory(limit = 400) {
     const snap = loadSnapshotData(false);
-    if (!snap || !snap.catalog?.fonts) return { ok: false, foundries: [] };
+    if (!snap || !snap.canonicalById) return { ok: false, foundries: [] };
     const map = new Map();
-    for (const f of snap.catalog.fonts) {
+    for (const f of snap.canonicalById.values()) {
         const name = String(f.foundry || "").trim();
         if (!name || /^unknown$/i.test(name)) continue;
         const key = name.toLowerCase();
@@ -1498,6 +1772,7 @@ function getFoundriesDirectory(limit = 400) {
 module.exports = {
     loadSnapshotData,
     invalidateSnapshotCache,
+    resolveOptionalSnapshotFile,
     getSnapshotBootPayload,
     getDiscoverBootPayload,
     getSlimCatalogIndexJson,
@@ -1515,4 +1790,5 @@ module.exports = {
     normalizeArabicStyles,
     extractArabicTechFlags,
     normalizeXHeightBucket,
+    cleanFoundryName,
 };

@@ -17,6 +17,7 @@
     <title>Khototi Fonts</title>
     <style id="af-dynamic-fonts"></style>
     <link rel="stylesheet" href="./adobe-clean.css" />
+    <link rel="stylesheet" href="./features-v9.css" />
 </head>
 <body>
     <div id="af-app" class="af-app">
@@ -28,14 +29,8 @@
                     <span class="af-logo-text">Khototi Fonts</span>
                 </button>
                 <nav class="af-nav" role="tablist" aria-label="Primary navigation">
-                    <button class="af-nav-link active" data-route="browse" role="tab" type="button">
-                        Browse all
-                        <span class="af-nav-dot" aria-hidden="true"></span>
-                    </button>
-                    <button class="af-nav-link" data-route="recommendations" role="tab" type="button">
-                        Recommendations
-                        <span class="af-nav-dot" aria-hidden="true"></span>
-                    </button>
+                    <button class="af-nav-link active" data-route="browse" role="tab" type="button">Browse all</button>
+                    <button class="af-nav-link" data-route="recommendations" role="tab" type="button">Recommendations</button>
                     <button class="af-nav-link" data-route="packs" role="tab" type="button">Font packs</button>
                     <button class="af-nav-link" data-route="foundries" role="tab" type="button">Foundries</button>
                     <button class="af-nav-link" data-route="about" role="tab" type="button">Vault</button>
@@ -45,7 +40,7 @@
             <div class="af-header-center">
                 <form id="af-top-search-form" class="af-search-pill">
                     <svg class="af-search-ico" width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="9" cy="9" r="6"/><path d="M13.5 13.5L18 18"/></svg>
-                    <input id="af-top-search" type="text" placeholder="Search" spellcheck="false" aria-label="Search fonts" />
+                    <input id="af-top-search" type="text" placeholder="Search fonts (Ctrl+K)" spellcheck="false" aria-label="Search fonts" />
                     <button id="af-top-search-clear" class="af-search-clear hidden" type="button" aria-label="Clear search">×</button>
                     <span class="af-search-sep"></span>
                     <button id="af-top-cam-btn" class="af-cam-btn" type="button" title="Upload a photo to scan for similar fonts." aria-label="Identify font from image">
@@ -55,6 +50,14 @@
             </div>
 
             <div class="af-header-right">
+                <button id="nav-compare-btn" class="kf-btn kf-btn-sm kf-btn-ghost" type="button" title="Compare &amp; Pair Studio" aria-label="Open Compare Studio">
+                    <span>Compare</span>
+                    <span id="nav-compare-count" class="kf-badge hidden">0</span>
+                </button>
+                <button id="nav-projects-btn" class="kf-btn kf-btn-sm kf-btn-ghost" type="button" title="Project Collections" aria-label="Open Project Collections">
+                    <span>Projects</span>
+                    <span id="nav-projects-count" class="kf-badge hidden">0</span>
+                </button>
                 <div class="af-menu-wrap">
                     <button id="af-account-btn" class="af-signin-pill" type="button">
                         <span id="af-active-pill-dot" class="af-live-dot hidden"></span>
@@ -65,6 +68,11 @@
                             <div class="af-dd-meta" id="af-dd-active-count">0 Active in Adobe</div>
                             <button id="dd-filter-active" type="button">Show Active Fonts</button>
                             <button id="dd-filter-favorites" type="button">Show Favorites</button>
+                        </div>
+                        <div class="af-dd-sep"></div>
+                        <div class="af-dd-section">
+                            <button id="dd-open-collections" type="button">Project Collections…</button>
+                            <button id="dd-open-compare" type="button">Compare &amp; Pair Studio…</button>
                         </div>
                         <div class="af-dd-sep"></div>
                         <div class="af-dd-section">
@@ -279,8 +287,8 @@
                                 </div>
                             </details>
 
-                            <!-- 4. OpenType Features (EXACT 3x2 glyph-pair tiles) -->
-                            <details class="af-acc" open>
+                            <!-- 4. OpenType Features (EXACT 3x2 glyph-pair tiles, default collapsed) -->
+                            <details class="af-acc">
                                 <summary class="af-acc-sum">
                                     <span class="af-chev">⌄</span>
                                     <span>OpenType features</span>
@@ -375,6 +383,17 @@
                                     <div id="flt-tags" class="af-tag-cloud"></div>
                                 </div>
                             </details>
+
+                            <!-- 8. Projects (Relocated from Browse toolbar) -->
+                            <details class="af-acc hidden" id="acc-projects">
+                                <summary class="af-acc-sum">
+                                    <span class="af-chev">⌄</span>
+                                    <span>Projects</span>
+                                </summary>
+                                <div class="af-acc-body">
+                                    <div id="kf-col-quick-strip" class="kf-col-sidebar-list" role="region" aria-label="Filter by project collection"></div>
+                                </div>
+                            </details>
                         </div>
 
                         <div class="af-sidebar-footer">
@@ -412,6 +431,8 @@
                                 <span class="af-ctrl-lbl">Sort</span>
                                 <select id="af-sort" class="af-sort-dd" aria-label="Sort font families">
                                     <option value="featured">Featured</option>
+                                    <option value="trending">Trending</option>
+                                    <option value="popular">Popular</option>
                                     <option value="name">Name</option>
                                     <option value="newest">Newest</option>
                                 </select>
@@ -449,6 +470,14 @@
                     <h1 class="af-page-h1">Font Packs</h1>
                     <p class="af-page-sub">Expertly-curated font packs for any occasion, assembled for Creative Cloud</p>
                 </div>
+                <div id="af-packs-filters" class="af-packs-filters" role="tablist" aria-label="Filter font packs by category">
+                    <button type="button" class="af-filter-pill active" data-pack-cat="all">All</button>
+                    <button type="button" class="af-filter-pill" data-pack-cat="arabic">Arabic</button>
+                    <button type="button" class="af-filter-pill" data-pack-cat="editorial">Editorial</button>
+                    <button type="button" class="af-filter-pill" data-pack-cat="branding">Branding</button>
+                    <button type="button" class="af-filter-pill" data-pack-cat="display">Display</button>
+                    <button type="button" class="af-filter-pill" data-pack-cat="trending">Trending</button>
+                </div>
                 <div id="af-packs-grid" class="af-packs-grid"></div>
             </section>
 
@@ -464,51 +493,120 @@
                 <div class="af-dir-section">
                     <div class="af-dir-header">
                         <h2 class="af-dir-h2">All foundries</h2>
-                        <div class="af-dir-sort-wrap">
-                            <label for="af-dir-sort" class="af-dir-sort-lbl">Sort by</label>
-                            <select id="af-dir-sort" class="af-sort-dd">
-                                <option value="name">Name</option>
-                                <option value="popular">Most families</option>
-                            </select>
+                        <div class="af-dir-controls">
+                            <input id="af-dir-search" class="af-dir-search" type="search" placeholder="Search foundries…" spellcheck="false" autocomplete="off" aria-label="Search foundries" />
+                            <div class="af-dir-sort-wrap">
+                                <label for="af-dir-sort" class="af-dir-sort-lbl">Sort by</label>
+                                <select id="af-dir-sort" class="af-sort-dd">
+                                    <option value="name">Name</option>
+                                    <option value="popular">Most families</option>
+                                </select>
+                            </div>
                         </div>
                     </div>
                     <div id="af-dir-grid" class="af-dir-grid"></div>
                 </div>
             </section>
 
-            <!-- ==================== ROUTE: RECOMMENDATIONS (FONT IDENTIFIER) ==================== -->
+            <!-- ==================== ROUTE: RECOMMENDATIONS (4-MODE DISCOVERY HUB) ==================== -->
             <section id="page-recommendations" class="af-page hidden">
-                <div class="af-page-header">
-                    <h1 class="af-page-h1">Visual Font Recommendations</h1>
-                    <p class="af-page-sub">Drop or upload any screenshot to find matching typefaces across 58,756 indexed fonts offline</p>
+                <div class="af-page-header af-recs-page-header">
+                    <h1 class="af-page-h1">Recommendations</h1>
+                    <p id="af-ident-page-sub" class="af-page-sub">Discover fresh typefaces, hot &amp; trending releases, personalized picks, or match any font from an image</p>
                 </div>
-                <div class="af-recs-center">
-                    <div id="af-drop-zone" class="af-drop-zone">
-                        <input id="af-ident-file" type="file" accept="image/*" class="hidden" />
-                        <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
-                        <p class="af-dz-title">Turn your images into typographic inspiration</p>
-                        <p class="af-dz-sub">Drop an image here or browse files (PNG, JPG, GIF, WebP) — processed 100% locally on your PC</p>
-                        <button id="af-ident-pick-btn" class="af-pill-solid" type="button">Browse files</button>
+                <div class="af-recs-hub">
+                    <div id="af-recs-tabs" class="af-recs-tabs" role="tablist" aria-label="Recommendation modes">
+                        <button type="button" class="af-recs-tab active" data-rec-mode="inspire" role="tab" aria-selected="true">Inspire Me</button>
+                        <button type="button" class="af-recs-tab" data-rec-mode="trending" role="tab" aria-selected="false">Hot &amp; Trending</button>
+                        <button type="button" class="af-recs-tab" data-rec-mode="foryou" role="tab" aria-selected="false">For You</button>
+                        <button type="button" class="af-recs-tab" data-rec-mode="match" role="tab" aria-selected="false">Match from Image</button>
                     </div>
-                    <div id="af-ident-preview-wrap" class="af-ident-preview-wrap hidden">
-                        <img id="af-ident-img" alt="Preview" />
-                        <div class="af-ident-bar">
-                            <span id="af-ident-status" class="af-results-count">Ready to identify</span>
-                            <select id="af-ident-script" class="af-sort-dd" title="Filter script">
-                                <option value="ALL">All scripts</option>
-                                <option value="AR">Arabic</option>
-                                <option value="EN">Latin</option>
-                            </select>
-                            <label class="af-toggle-lbl" style="font-size:12.5px;">
-                                <input id="af-ident-invert" type="checkbox" />
-                                <span>Invert</span>
-                            </label>
-                            <button id="af-ident-run-btn" class="af-pill-solid" type="button">Identify font</button>
-                            <button id="af-ident-reset-btn" class="af-pill-outline" type="button">Choose another</button>
-                            <button id="af-ident-wtf-btn" class="af-pill-outline" type="button" title="Open MyFonts WhatTheFont in browser">WhatTheFont ↗</button>
+
+                    <!-- Modes 1-3: Inspire Me / Hot & Trending / For You -->
+                    <div id="af-recs-discover-panel" class="af-recs-discover-panel">
+                        <div class="af-recs-toolbar">
+                            <div id="af-rec-inspire-controls" class="af-recs-mode-bar">
+                                <button id="af-rec-shuffle-btn" class="af-pill-solid" type="button">✦ Inspire Me · Shuffle</button>
+                                <div class="af-recs-hist-group">
+                                    <button id="af-rec-hist-back" class="af-pill-outline" type="button" disabled title="Previous inspiration set">‹ Back</button>
+                                    <span id="af-rec-hist-pos" class="af-recs-hist-pos">Set 1 / 1</span>
+                                    <button id="af-rec-hist-fwd" class="af-pill-outline" type="button" disabled title="Next inspiration set">Forward ›</button>
+                                </div>
+                                <span id="af-rec-mode-note" class="af-recs-mode-note">Curated serendipitous picks beyond the usual defaults</span>
+                            </div>
+
+                            <div id="af-rec-trending-controls" class="af-recs-mode-bar hidden">
+                                <span class="af-recs-mode-note">Ranked from current editorial showcases, foundry momentum, and Arabic/Latin usage signals</span>
+                            </div>
+
+                            <div id="af-rec-foryou-controls" class="af-recs-mode-bar hidden">
+                                <span id="af-rec-foryou-summary" class="af-recs-mode-note">Personalized from your favorites, active fonts, and projects</span>
+                                <button id="af-rec-foryou-refresh" class="af-pill-outline" type="button">Refresh picks</button>
+                            </div>
+
+                            <div class="af-recs-filters-row">
+                                <div class="af-recs-filter-group" id="af-rec-script-pills" role="group" aria-label="Filter by script">
+                                    <button type="button" class="af-filter-pill active" data-rec-script="ALL">All scripts</button>
+                                    <button type="button" class="af-filter-pill" data-rec-script="EN">Latin</button>
+                                    <button type="button" class="af-filter-pill" data-rec-script="AR">Arabic</button>
+                                </div>
+                                <div class="af-recs-filter-group" id="af-rec-class-pills" role="group" aria-label="Filter by classification">
+                                    <button type="button" class="af-filter-pill active" data-rec-class="ALL">All styles</button>
+                                    <button type="button" class="af-filter-pill" data-rec-class="Sans Serif">Sans serif</button>
+                                    <button type="button" class="af-filter-pill" data-rec-class="Serif">Serif</button>
+                                    <button type="button" class="af-filter-pill" data-rec-class="Slab Serif">Slab</button>
+                                    <button type="button" class="af-filter-pill" data-rec-class="Display">Display</button>
+                                    <button type="button" class="af-filter-pill" data-rec-class="Script">Script</button>
+                                    <button type="button" class="af-filter-pill" data-rec-class="Monospace">Mono</button>
+                                    <button type="button" class="af-filter-pill" data-rec-class="Handwritten">Handwriting</button>
+                                </div>
+                                <span id="af-recs-count" class="af-results-count"></span>
+                            </div>
                         </div>
+
+                        <div id="af-recs-discover-grid" class="af-cards-grid"></div>
+                        <div id="af-recs-pagination" class="af-pagination"></div>
                     </div>
-                    <div id="af-ident-results" class="af-cards-grid" style="margin-top:24px;"></div>
+
+                    <!-- Mode 4: Match from Image (Existing offline CNN Visual Font ID) -->
+                    <div id="af-recs-match-panel" class="af-recs-center hidden">
+                        <div id="af-drop-zone" class="af-drop-zone">
+                            <input id="af-ident-file" type="file" accept="image/*" class="hidden" />
+                            <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                            <p class="af-dz-title">Turn your images into typographic inspiration</p>
+                            <p class="af-dz-sub">Drop an image here or browse files (PNG, JPG, GIF, WebP) — processed 100% locally on your PC</p>
+                            <button id="af-ident-pick-btn" class="af-pill-solid" type="button">Browse files</button>
+                        </div>
+                        <div id="af-ident-preview-wrap" class="af-ident-preview-wrap hidden">
+                            <div id="af-ident-bar" class="af-ident-bar" style="flex-wrap:wrap;justify-content:space-between;align-items:center;margin-top:0;gap:12px;">
+                                <div style="display:flex;align-items:center;gap:10px;min-width:0;flex-wrap:wrap;">
+                                    <span class="kf-modal-sub" style="font-weight:600;color:var(--ink-2);">Results for</span>
+                                    <img id="af-ident-img" alt="Cropped sample preview" style="height:44px;max-width:220px;width:auto;object-fit:contain;border:1px solid var(--border-strong);border-radius:5px;background:var(--bg);padding:2px;" />
+                                    <button id="af-ident-crop-btn" class="kf-btn kf-btn-sm" type="button" title="Edit crop &amp; enhance text region">Edit Crop</button>
+                                    <span style="color:var(--ink-muted);">·</span>
+                                    <span id="af-ident-status" class="af-results-count kf-num">Ready to identify</span>
+                                </div>
+                                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                                    <select id="af-ident-script" class="af-sort-dd" title="Filter script">
+                                        <option value="ALL">All scripts</option>
+                                        <option value="AR">Arabic</option>
+                                        <option value="EN">Latin</option>
+                                    </select>
+                                    <label class="af-toggle-lbl" style="font-size:12px;display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+                                        <input id="af-ident-invert" type="checkbox" />
+                                        <span>Invert</span>
+                                    </label>
+                                    <button id="af-ident-run-btn" class="af-pill-solid" type="button">Identify</button>
+                                    <button id="af-ident-reset-btn" class="af-pill-outline" type="button">New image</button>
+                                    <button id="af-ident-wtf-btn" class="af-pill-outline" type="button" title="Open MyFonts WhatTheFont in browser">WhatTheFont ↗</button>
+                                </div>
+                            </div>
+                            <div style="display:flex;align-items:center;gap:10px;margin-top:12px;padding-top:12px;border-top:1px solid var(--border);">
+                                <input id="af-ident-sample-input" class="kf-input" type="text" placeholder="Type the word from your image..." spellcheck="false" autocomplete="off" aria-label="Shared preview text for matched fonts" style="flex:1;height:34px;font-size:13.5px;" />
+                            </div>
+                        </div>
+                        <div id="af-ident-results" class="af-cards-grid" style="margin-top:24px;"></div>
+                    </div>
                 </div>
             </section>
 
@@ -518,22 +616,42 @@
                     <h1 class="af-page-h1">Your Local Vault</h1>
                     <p class="af-page-sub">Manage your imported fonts, Telegram collections, and fonts activated in Adobe Creative Cloud</p>
                 </div>
-                <div class="af-vault-actions-bar">
-                    <button id="vault-btn-import-file" class="af-pill-solid" type="button">+ Import Fonts</button>
-                    <button id="vault-btn-import-folder" class="af-pill-outline" type="button">Import Folder</button>
-                    <button id="vault-btn-sync" class="af-pill-outline" type="button">Sync Linked Folders</button>
-                    <span id="vault-summary-lbl" class="af-results-count"></span>
+                <div class="af-vault-wrap">
+                    <div class="af-vault-tabs" id="vault-tabs" role="tablist" aria-label="Vault sections">
+                        <button type="button" class="af-vault-tab active" data-vault-tab="all" role="tab" aria-selected="true">All Local <span id="vault-cnt-all" class="af-tab-cnt">0</span></button>
+                        <button type="button" class="af-vault-tab" data-vault-tab="active" role="tab" aria-selected="false">Active in Adobe <span id="vault-cnt-active" class="af-tab-cnt">0</span></button>
+                        <button type="button" class="af-vault-tab" data-vault-tab="downloaded" role="tab" aria-selected="false">Downloaded <span id="vault-cnt-downloaded" class="af-tab-cnt">0</span></button>
+                        <button type="button" class="af-vault-tab" data-vault-tab="linked" role="tab" aria-selected="false">Linked Folders <span id="vault-cnt-linked" class="af-tab-cnt">0</span></button>
+                    </div>
+                    <div class="af-vault-actions-bar">
+                        <div class="af-vault-actions-left">
+                            <button id="vault-btn-import-file" class="af-pill-solid" type="button">+ Import Fonts</button>
+                            <button id="vault-btn-import-folder" class="af-pill-outline" type="button">Import Folder</button>
+                            <button id="vault-btn-sync" class="af-pill-outline" type="button">Sync Linked Folders</button>
+                        </div>
+                        <div class="af-vault-actions-right">
+                            <input id="vault-search" class="af-dir-search" type="search" placeholder="Filter local fonts…" spellcheck="false" autocomplete="off" aria-label="Filter local fonts" />
+                            <select id="vault-sort" class="af-sort-dd" aria-label="Sort local fonts">
+                                <option value="recent">Recently added</option>
+                                <option value="name">Name</option>
+                                <option value="styles">Most styles</option>
+                            </select>
+                            <span id="vault-summary-lbl" class="af-results-count"></span>
+                        </div>
+                    </div>
+                    <div id="af-vault-drop-hint" class="af-vault-drop-hint hidden">
+                        Drag &amp; drop font files, folders, archives (.zip / .rar / .7z), or Telegram chat exports anywhere here
+                    </div>
+                    <div id="af-vault-linked-panel" class="af-vault-linked-panel hidden"></div>
+                    <div id="af-vault-cards" class="af-cards-grid"></div>
                 </div>
-                <div id="af-vault-drop-hint" class="af-vault-drop-hint">
-                    Drag &amp; drop font files, folders, archives (.zip / .rar / .7z), or Telegram chat exports anywhere here
-                </div>
-                <div id="af-vault-cards" class="af-cards-grid"></div>
             </section>
 
             <!-- ==================== ROUTE: DEDICATED FONT PACK DETAIL PAGE ==================== -->
             <section id="page-pack" class="af-page hidden">
                 <div class="af-pack-hero" id="af-pack-hero">
                     <button id="af-pack-back" class="af-pack-back-btn" type="button">← Font packs</button>
+                    <div id="af-pack-hero-kicker" class="af-pack-hero-kicker"></div>
                     <div id="af-pack-hero-title" class="af-pack-hero-wordmark"></div>
                     <div id="af-pack-tiles" class="af-pack-tiles"></div>
                 </div>
@@ -545,7 +663,10 @@
                 <div class="af-pack-body">
                     <div class="af-pack-body-head">
                         <h2>Fonts in this pack</h2>
-                        <button id="af-pack-download-all" class="af-pill-solid" type="button">Download font pack</button>
+                        <div class="af-pack-body-actions">
+                            <button id="af-pack-save-project" class="af-pill-outline" type="button">+ Save as Project</button>
+                            <button id="af-pack-download-all" class="af-pill-solid" type="button">Download font pack</button>
+                        </div>
                     </div>
                     <div class="af-pack-toolbar">
                         <div class="af-view-seg">
@@ -629,16 +750,24 @@
                             </p>
                         </div>
                         <div class="af-fam-hero-actions">
-                            <button id="af-fam-fav-btn" class="af-icon-action" type="button" title="Save to Favorites">
-                                <span class="af-heart">♡</span>
-                                <span>Favorite</span>
-                            </button>
-                            <div class="af-menu-wrap">
-                                <button id="af-fam-sources-btn" class="af-pill-outline hidden" type="button">Sources ▾</button>
-                                <div id="af-fam-sources-menu" class="af-dropdown hidden"></div>
+                            <div class="af-fam-hero-secondary">
+                                <button id="af-fam-fav-btn" class="af-icon-action" type="button" title="Save to Favorites">
+                                    <span class="af-heart">♡</span>
+                                    <span>Favorite</span>
+                                </button>
+                                <button id="af-fam-pin-btn" class="af-icon-action" type="button" title="Pin to Compare Studio">⇄ Compare</button>
+                                <button id="af-fam-pair-btn" class="af-icon-action" type="button" title="Find Harmonic Arabic/Latin Pairings">✦ Pair</button>
+                                <button id="af-fam-col-btn" class="af-icon-action" type="button" title="Add to Project Collection">+ Project</button>
                             </div>
-                            <button id="af-fam-download-btn" class="af-pill-outline" type="button">Download</button>
-                            <button id="af-fam-activate-btn" class="af-pill-solid" type="button" disabled>Activate in Adobe</button>
+                            <span class="af-hero-sep" aria-hidden="true"></span>
+                            <div class="af-fam-hero-primary">
+                                <div class="af-menu-wrap">
+                                    <button id="af-fam-sources-btn" class="af-pill-outline hidden" type="button">Sources ▾</button>
+                                    <div id="af-fam-sources-menu" class="af-dropdown hidden"></div>
+                                </div>
+                                <button id="af-fam-download-btn" class="af-pill-outline" type="button">Download</button>
+                                <button id="af-fam-activate-btn" class="af-pill-solid" type="button" disabled>Activate in Adobe</button>
+                            </div>
                         </div>
                     </div>
 
@@ -650,6 +779,7 @@
                         <button class="af-fam-tab" data-sec="sec-details" type="button">Details</button>
                         <button class="af-fam-tab" data-sec="sec-glyphs" type="button">Glyph map</button>
                         <button class="af-fam-tab" data-sec="sec-opentype" type="button">OpenType features</button>
+                        <button class="af-fam-tab" data-sec="sec-type-lab" type="button">Type lab</button>
                     </nav>
 
                     <!-- Interactive Type Tester + Variable Inspector -->
@@ -686,7 +816,20 @@
 
                     <!-- Similar Fonts / Recommendations -->
                     <section id="sec-recs" class="af-fam-section">
-                        <h2 class="af-sec-h2">Recommendations</h2>
+                        <div class="af-recs-sec-head">
+                            <div>
+                                <h2 class="af-sec-h2" style="margin:0;">Recommendations</h2>
+                                <p class="af-recs-sec-sub">Visually &amp; structurally similar typefaces</p>
+                            </div>
+                            <div class="af-recs-sec-ctrls">
+                                <button id="af-fam-recs-shuffle" class="af-pill-outline" type="button" title="Shuffle similar fonts">Shuffle</button>
+                                <button id="af-fam-recs-explore" class="af-pill-outline" type="button" title="Explore more similar fonts">Explore similar</button>
+                                <div class="af-scroll-arrows">
+                                    <button id="af-fam-recs-prev" class="af-circle-arrow" type="button" aria-label="Scroll recommendations left">‹</button>
+                                    <button id="af-fam-recs-next" class="af-circle-arrow" type="button" aria-label="Scroll recommendations right">›</button>
+                                </div>
+                            </div>
+                        </div>
                         <div id="af-fam-recs-row" class="af-recs-row"></div>
                     </section>
 
@@ -746,200 +889,226 @@
                         </div>
                         <div id="af-fam-ot-grid" class="af-ot-grid"></div>
                     </section>
+
+                    <!-- Interactive Type Lab (Positioned cleanly at bottom of Family Page) -->
+                    <section id="sec-type-lab" class="af-fam-section">
+                        <div id="kf-lab-host"></div>
+                    </section>
                 </div>
             </section>
         </main>
 
-        <!-- Settings & Sources Modal -->
+        <!-- Settings & Sources Modal (Tabbed Adobe Clean Layout) -->
         <div id="af-settings-modal" class="af-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="af-settings-title">
             <div class="af-modal-card">
                 <div class="af-modal-head">
                     <div class="af-modal-title-wrap">
                         <h2 id="af-settings-title">Settings</h2>
-                        <span id="st-app-version" class="af-version-pill">v8.4.0</span>
+                        <span id="st-app-version" class="af-version-pill"></span>
                     </div>
                     <button id="af-settings-close" class="af-sidebar-close-btn" type="button" aria-label="Close settings">×</button>
                 </div>
+                <div id="af-st-tabs" class="af-st-tabs" role="tablist" aria-label="Settings sections">
+                    <button type="button" class="af-st-tab active" data-st-tab="general" role="tab" aria-selected="true">General</button>
+                    <button type="button" class="af-st-tab" data-st-tab="appearance" role="tab" aria-selected="false">Appearance</button>
+                    <button type="button" class="af-st-tab" data-st-tab="storage" role="tab" aria-selected="false">Library &amp; Storage</button>
+                    <button type="button" class="af-st-tab" data-st-tab="integrations" role="tab" aria-selected="false">Integrations &amp; Updates</button>
+                </div>
                 <div class="af-modal-body">
-                    <!-- 1. App Updates -->
-                    <div class="af-modal-group">
-                        <h3>App Updates</h3>
-                        <div class="af-update-card">
-                            <div id="af-settings-update-status" class="af-update-status">Ready to check for updates.</div>
-                            <div id="af-update-progress-wrap" class="af-update-progress-wrap hidden">
-                                <div class="af-update-progress-track">
-                                    <div id="af-update-progress-fill" class="af-update-progress-fill"></div>
+                    <!-- TAB 1: General & Startup + Collapsible Advanced / Maintenance -->
+                    <div class="af-st-pane" data-st-pane="general">
+                        <div class="af-modal-group">
+                            <h3>General &amp; Startup</h3>
+                            <div class="af-st-row">
+                                <div class="af-st-row-text">
+                                    <div class="af-st-label">Launch at Windows startup</div>
+                                    <div class="af-st-desc">Start Khototi Fonts automatically when you sign in</div>
                                 </div>
-                                <div id="af-update-progress-label" class="af-update-progress-label">0%</div>
+                                <label class="af-switch">
+                                    <input id="st-launch-at-login" type="checkbox" />
+                                    <span class="af-switch-ui"></span>
+                                </label>
                             </div>
-                            <pre id="af-settings-update-notes" class="af-update-notes hidden"></pre>
+                            <div class="af-st-row">
+                                <div class="af-st-row-text">
+                                    <div class="af-st-label">Minimize to system tray on close</div>
+                                    <div class="af-st-desc">Keep live Adobe font sync running in the background</div>
+                                </div>
+                                <label class="af-switch">
+                                    <input id="st-minimize-to-tray" type="checkbox" checked />
+                                    <span class="af-switch-ui"></span>
+                                </label>
+                            </div>
+                            <div class="af-st-row">
+                                <div class="af-st-row-text">
+                                    <div class="af-st-label">Start minimized in background</div>
+                                    <div class="af-st-desc">Launch directly to the system tray without opening a window</div>
+                                </div>
+                                <label class="af-switch">
+                                    <input id="st-start-minimized" type="checkbox" />
+                                    <span class="af-switch-ui"></span>
+                                </label>
+                            </div>
+                            <div class="af-st-row">
+                                <div class="af-st-row-text">
+                                    <div class="af-st-label">Auto-launch with Adobe plugin</div>
+                                    <div class="af-st-desc">Allow the Creative Cloud panel to wake this app when needed</div>
+                                </div>
+                                <label class="af-switch">
+                                    <input id="st-auto-launch-adobe" type="checkbox" checked />
+                                    <span class="af-switch-ui"></span>
+                                </label>
+                            </div>
+                        </div>
+
+                        <details class="af-st-advanced">
+                            <summary class="af-st-advanced-sum">Advanced &amp; Maintenance</summary>
+                            <div class="af-st-advanced-body">
+                                <p class="af-st-desc" style="margin:0 0 12px;">Library maintenance tools and browse preference resets.</p>
+                                <div class="af-modal-actions">
+                                    <button id="st-scan-system" class="af-pill-outline" type="button">Scan System Fonts</button>
+                                    <button id="st-dedupe-vault" class="af-pill-outline" type="button">Deduplicate Vault</button>
+                                    <button id="st-reset-prefs" class="af-pill-outline" type="button">Reset Browse Preferences</button>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
+
+                    <!-- TAB 2: Appearance & Browsing -->
+                    <div class="af-st-pane hidden" data-st-pane="appearance">
+                        <div class="af-modal-group">
+                            <h3>Appearance &amp; Browsing</h3>
+                            <div class="af-st-row">
+                                <div class="af-st-row-text">
+                                    <div class="af-st-label">Theme</div>
+                                    <div id="st-theme-label" class="af-st-desc">Light Mode</div>
+                                </div>
+                                <button id="st-toggle-theme" class="af-pill-outline" type="button">Toggle Light / Dark Theme</button>
+                            </div>
+                            <div class="af-st-row">
+                                <div class="af-st-row-text">
+                                    <div class="af-st-label">Default Browse view</div>
+                                    <div class="af-st-desc">Choose Grid cards or List rows when opening the app</div>
+                                </div>
+                                <select id="st-default-view" class="af-st-select" aria-label="Default Browse view">
+                                    <option value="grid">Grid</option>
+                                    <option value="list">List</option>
+                                </select>
+                            </div>
+                            <div class="af-st-row">
+                                <div class="af-st-row-text">
+                                    <div class="af-st-label">Default preview size</div>
+                                    <div class="af-st-desc">Initial specimen font size on Browse cards</div>
+                                </div>
+                                <select id="st-default-size" class="af-st-select" aria-label="Default preview size">
+                                    <option value="24">24px</option>
+                                    <option value="32">32px</option>
+                                    <option value="36">36px</option>
+                                    <option value="44">44px</option>
+                                    <option value="56">56px</option>
+                                </select>
+                            </div>
+                            <div class="af-st-row">
+                                <div class="af-st-row-text">
+                                    <div class="af-st-label">Show poster images by default</div>
+                                    <div class="af-st-desc">Display showcase posters in Browse cards on launch</div>
+                                </div>
+                                <label class="af-switch">
+                                    <input id="st-default-show-images" type="checkbox" checked />
+                                    <span class="af-switch-ui"></span>
+                                </label>
+                            </div>
+                            <div class="af-modal-actions" style="margin-top:12px;">
+                                <button id="st-toggle-icons" class="af-pill-outline" type="button">Show Icon Fonts Only</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- TAB 3: Library & Storage -->
+                    <div class="af-st-pane hidden" data-st-pane="storage">
+                        <div class="af-modal-group">
+                            <h3>Catalog Snapshot</h3>
+                            <div id="af-settings-catalog-status" class="af-st-desc" style="margin-bottom:10px;">Loading catalog info…</div>
                             <div class="af-modal-actions">
-                                <button id="st-check-updates" class="af-pill-outline" type="button">Check for Updates</button>
-                                <button id="st-install-update" class="af-pill-solid hidden" type="button">Download &amp; Install</button>
-                                <button id="st-open-releases" class="af-pill-outline" type="button">GitHub Releases ↗</button>
+                                <button id="st-sync-catalog" class="af-pill-outline" type="button">Sync Catalog Now</button>
                             </div>
                         </div>
-                        <div class="af-st-row">
-                            <div class="af-st-row-text">
-                                <div class="af-st-label">Check for updates automatically</div>
-                                <div class="af-st-desc">Quietly check GitHub Releases on app startup</div>
+
+                        <div class="af-modal-group">
+                            <h3>Storage &amp; Linked Folders</h3>
+                            <div id="af-settings-root-path" class="af-root-path-box" title="">Loading vault location…</div>
+                            <div class="af-modal-actions" style="margin-bottom:10px;">
+                                <button id="st-open-data" class="af-pill-outline" type="button">Open Vault Folder</button>
+                                <button id="st-change-root" class="af-pill-outline" type="button">Change Location…</button>
                             </div>
-                            <label class="af-switch">
-                                <input id="st-auto-check-updates" type="checkbox" checked />
-                                <span class="af-switch-ui"></span>
-                            </label>
+                            <div class="af-st-row">
+                                <div class="af-st-row-text">
+                                    <div class="af-st-label">Auto-watch imported folders</div>
+                                    <div class="af-st-desc">Automatically index new font files added to linked folders</div>
+                                </div>
+                                <label class="af-switch">
+                                    <input id="st-auto-watch-folders" type="checkbox" checked />
+                                    <span class="af-switch-ui"></span>
+                                </label>
+                            </div>
+                            <div class="af-st-row">
+                                <div class="af-st-row-text">
+                                    <div class="af-st-label">Link folders in place</div>
+                                    <div class="af-st-desc">Reference files where they live without copying into the vault</div>
+                                </div>
+                                <label class="af-switch">
+                                    <input id="st-link-in-place" type="checkbox" checked />
+                                    <span class="af-switch-ui"></span>
+                                </label>
+                            </div>
+                            <div id="af-settings-folders" class="af-settings-list" style="margin-top:10px;"></div>
+                            <div class="af-modal-actions">
+                                <button id="st-add-folder" class="af-pill-solid" type="button">+ Link Folder…</button>
+                                <button id="st-import-files" class="af-pill-outline" type="button">Import Files…</button>
+                                <button id="st-sync-folders" class="af-pill-outline" type="button">Sync Now</button>
+                            </div>
                         </div>
                     </div>
 
-                    <!-- 2. General & Startup -->
-                    <div class="af-modal-group">
-                        <h3>General &amp; Startup</h3>
-                        <div class="af-st-row">
-                            <div class="af-st-row-text">
-                                <div class="af-st-label">Launch at Windows startup</div>
-                                <div class="af-st-desc">Start Khototi Fonts automatically when you sign in</div>
+                    <!-- TAB 4: Integrations & Updates -->
+                    <div class="af-st-pane hidden" data-st-pane="integrations">
+                        <div class="af-modal-group">
+                            <h3>App Updates</h3>
+                            <div class="af-update-card">
+                                <div id="af-settings-update-status" class="af-update-status">Ready to check for updates.</div>
+                                <div id="af-update-progress-wrap" class="af-update-progress-wrap hidden">
+                                    <div class="af-update-progress-track">
+                                        <div id="af-update-progress-fill" class="af-update-progress-fill"></div>
+                                    </div>
+                                    <div id="af-update-progress-label" class="af-update-progress-label">0%</div>
+                                </div>
+                                <pre id="af-settings-update-notes" class="af-update-notes hidden"></pre>
+                                <div class="af-modal-actions">
+                                    <button id="st-check-updates" class="af-pill-outline" type="button">Check for Updates</button>
+                                    <button id="st-install-update" class="af-pill-solid hidden" type="button">Download &amp; Install</button>
+                                    <button id="st-open-releases" class="af-pill-outline" type="button">GitHub Releases ↗</button>
+                                </div>
                             </div>
-                            <label class="af-switch">
-                                <input id="st-launch-at-login" type="checkbox" />
-                                <span class="af-switch-ui"></span>
-                            </label>
-                        </div>
-                        <div class="af-st-row">
-                            <div class="af-st-row-text">
-                                <div class="af-st-label">Minimize to system tray on close</div>
-                                <div class="af-st-desc">Keep live Adobe font sync running in the background</div>
+                            <div class="af-st-row">
+                                <div class="af-st-row-text">
+                                    <div class="af-st-label">Check for updates automatically</div>
+                                    <div class="af-st-desc">Quietly check GitHub Releases on app startup</div>
+                                </div>
+                                <label class="af-switch">
+                                    <input id="st-auto-check-updates" type="checkbox" checked />
+                                    <span class="af-switch-ui"></span>
+                                </label>
                             </div>
-                            <label class="af-switch">
-                                <input id="st-minimize-to-tray" type="checkbox" checked />
-                                <span class="af-switch-ui"></span>
-                            </label>
                         </div>
-                        <div class="af-st-row">
-                            <div class="af-st-row-text">
-                                <div class="af-st-label">Start minimized in background</div>
-                                <div class="af-st-desc">Launch directly to the system tray without opening a window</div>
-                            </div>
-                            <label class="af-switch">
-                                <input id="st-start-minimized" type="checkbox" />
-                                <span class="af-switch-ui"></span>
-                            </label>
-                        </div>
-                        <div class="af-st-row">
-                            <div class="af-st-row-text">
-                                <div class="af-st-label">Auto-launch with Adobe plugin</div>
-                                <div class="af-st-desc">Allow the Creative Cloud panel to wake this app when needed</div>
-                            </div>
-                            <label class="af-switch">
-                                <input id="st-auto-launch-adobe" type="checkbox" checked />
-                                <span class="af-switch-ui"></span>
-                            </label>
-                        </div>
-                    </div>
 
-                    <!-- 3. Appearance & Browsing -->
-                    <div class="af-modal-group">
-                        <h3>Appearance &amp; Browsing</h3>
-                        <div class="af-st-row">
-                            <div class="af-st-row-text">
-                                <div class="af-st-label">Theme</div>
-                                <div id="st-theme-label" class="af-st-desc">Light Mode</div>
+                        <div class="af-modal-group">
+                            <h3>Creative Cloud &amp; Telegram</h3>
+                            <div id="af-settings-adobe-status" class="af-st-desc" style="margin-bottom:4px;">Checking Creative Cloud status…</div>
+                            <div id="af-settings-tg-status" class="af-st-desc" style="margin-bottom:10px;">Checking status…</div>
+                            <div class="af-modal-actions">
+                                <button id="st-adobe-grant" class="af-pill-outline" type="button">Unlock Adobe Common Fonts</button>
+                                <button id="st-tg-sync" class="af-pill-outline" type="button">Sync Telegram</button>
                             </div>
-                            <button id="st-toggle-theme" class="af-pill-outline" type="button">Toggle Light / Dark Theme</button>
-                        </div>
-                        <div class="af-st-row">
-                            <div class="af-st-row-text">
-                                <div class="af-st-label">Default Browse view</div>
-                                <div class="af-st-desc">Choose Grid cards or List rows when opening the app</div>
-                            </div>
-                            <select id="st-default-view" class="af-st-select" aria-label="Default Browse view">
-                                <option value="grid">Grid</option>
-                                <option value="list">List</option>
-                            </select>
-                        </div>
-                        <div class="af-st-row">
-                            <div class="af-st-row-text">
-                                <div class="af-st-label">Default preview size</div>
-                                <div class="af-st-desc">Initial specimen font size on Browse cards</div>
-                            </div>
-                            <select id="st-default-size" class="af-st-select" aria-label="Default preview size">
-                                <option value="24">24px</option>
-                                <option value="32">32px</option>
-                                <option value="36">36px</option>
-                                <option value="44">44px</option>
-                                <option value="56">56px</option>
-                            </select>
-                        </div>
-                        <div class="af-st-row">
-                            <div class="af-st-row-text">
-                                <div class="af-st-label">Show poster images by default</div>
-                                <div class="af-st-desc">Display showcase posters in Browse cards on launch</div>
-                            </div>
-                            <label class="af-switch">
-                                <input id="st-default-show-images" type="checkbox" checked />
-                                <span class="af-switch-ui"></span>
-                            </label>
-                        </div>
-                        <div class="af-modal-actions" style="margin-top:8px;">
-                            <button id="st-toggle-icons" class="af-pill-outline" type="button">Show Icon Fonts Only</button>
-                            <button id="st-reset-prefs" class="af-pill-outline" type="button">Reset Browse Preferences</button>
-                        </div>
-                    </div>
-
-                    <!-- 4. Catalog & Library -->
-                    <div class="af-modal-group">
-                        <h3>Catalog &amp; Library</h3>
-                        <div id="af-settings-catalog-status" class="af-st-desc" style="margin-bottom:10px;">Loading catalog info…</div>
-                        <div class="af-modal-actions">
-                            <button id="st-sync-catalog" class="af-pill-outline" type="button">Sync Catalog Now</button>
-                            <button id="st-scan-system" class="af-pill-outline" type="button">Scan System Fonts</button>
-                            <button id="st-dedupe-vault" class="af-pill-outline" type="button">Deduplicate Vault</button>
-                        </div>
-                    </div>
-
-                    <!-- 5. Storage & Linked Folders -->
-                    <div class="af-modal-group">
-                        <h3>Storage &amp; Linked Folders</h3>
-                        <div id="af-settings-root-path" class="af-root-path-box" title="">Loading vault location…</div>
-                        <div class="af-modal-actions" style="margin-bottom:10px;">
-                            <button id="st-open-data" class="af-pill-outline" type="button">Open Vault Folder</button>
-                            <button id="st-change-root" class="af-pill-outline" type="button">Change Location…</button>
-                        </div>
-                        <div class="af-st-row">
-                            <div class="af-st-row-text">
-                                <div class="af-st-label">Auto-watch imported folders</div>
-                                <div class="af-st-desc">Automatically index new font files added to linked folders</div>
-                            </div>
-                            <label class="af-switch">
-                                <input id="st-auto-watch-folders" type="checkbox" checked />
-                                <span class="af-switch-ui"></span>
-                            </label>
-                        </div>
-                        <div class="af-st-row">
-                            <div class="af-st-row-text">
-                                <div class="af-st-label">Link folders in place</div>
-                                <div class="af-st-desc">Reference files where they live without copying into the vault</div>
-                            </div>
-                            <label class="af-switch">
-                                <input id="st-link-in-place" type="checkbox" checked />
-                                <span class="af-switch-ui"></span>
-                            </label>
-                        </div>
-                        <div id="af-settings-folders" class="af-settings-list" style="margin-top:10px;"></div>
-                        <div class="af-modal-actions">
-                            <button id="st-add-folder" class="af-pill-solid" type="button">+ Link Folder…</button>
-                            <button id="st-import-files" class="af-pill-outline" type="button">Import Files…</button>
-                            <button id="st-sync-folders" class="af-pill-outline" type="button">Sync Now</button>
-                        </div>
-                    </div>
-
-                    <!-- 6. Creative Cloud & Telegram -->
-                    <div class="af-modal-group">
-                        <h3>Creative Cloud &amp; Telegram</h3>
-                        <div id="af-settings-adobe-status" class="af-st-desc" style="margin-bottom:4px;">Checking Creative Cloud status…</div>
-                        <div id="af-settings-tg-status" class="af-st-desc" style="margin-bottom:10px;">Checking status…</div>
-                        <div class="af-modal-actions">
-                            <button id="st-adobe-grant" class="af-pill-outline" type="button">Unlock Adobe Common Fonts</button>
-                            <button id="st-tg-sync" class="af-pill-outline" type="button">Sync Telegram</button>
                         </div>
                     </div>
                 </div>
@@ -970,6 +1139,11 @@
     </div>
 
     <script src="../shared/visualDescriptor.js"></script>
+    <script src="./feature-compare-pair.js"></script>
+    <script src="./feature-collections.js"></script>
+    <script src="./feature-visual-crop.js"></script>
+    <script src="./feature-opentype-lab.js"></script>
+    <script src="./feature-command-palette.js"></script>
     <script src="./app-adobe.js"></script>
 </body>
 </html>

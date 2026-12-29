@@ -49,6 +49,7 @@
 
     var SYNC_DIR = pathMod ? pathMod.join(APPDATA_DIR, "AdobeFontSync") : (APPDATA_DIR + "\\AdobeFontSync");
     var MASTER_JSON = pathMod ? pathMod.join(SYNC_DIR, "master_favorites.json") : (SYNC_DIR + "\\master_favorites.json");
+    var COLLECTIONS_JSON = pathMod ? pathMod.join(SYNC_DIR, "collections.json") : (SYNC_DIR + "\\collections.json");
 
     // DOM Elements
     var statusEl = document.getElementById("status-text");
@@ -57,6 +58,10 @@
     var listEl = document.getElementById("font-list");
     var btnStarActive = document.getElementById("btn-star-active");
     var btnImportNative = document.getElementById("btn-import-native");
+    var btnLiveHover = document.getElementById("btn-live-hover");
+    var collectionFilterBar = document.getElementById("collection-filter-bar");
+    var collectionInactiveStrip = document.getElementById("collection-inactive-strip");
+    var collectionInactiveText = document.getElementById("collection-inactive-text");
 
     var previewInput = document.getElementById("preview-input");
     var previewFontLabel = document.getElementById("preview-font-label");
@@ -72,6 +77,8 @@
     // State
     var favoritesList = [];
     var allFontsCatalog = [];
+    var collectionsList = [];
+    var activeCollectionId = "ALL"; // "ALL" | collection.id
     var registeredFontFaces = {};
     var canvasScriptCache = {};
     var currentPreviewFont = null;
@@ -79,6 +86,18 @@
     var activeScriptFilter = "ALL"; // "ALL" | "AR_ANY" | "AR/EN" | "EN_ONLY"
     var isAutoSampleMode = true;
     var selfWriteTimestamp = 0;
+
+    // Live Canvas Hover Preview + Keyboard Navigation State
+    var liveHoverEnabled = true;
+    try {
+        var savedHoverPref = window.localStorage ? window.localStorage.getItem("cep_live_hover") : null;
+        if (savedHoverPref === "false") liveHoverEnabled = false;
+    } catch (ePref) {}
+    var hoverSessionActive = false;
+    var hoverDebounceTimer = null;
+    var lastHoveredKey = "";
+    var visibleRowItems = [];
+    var focusedRowIndex = -1;
 
     // Offscreen Canvas for Option B (Fast Canvas Glyph Measurement)
     var offCanvas = document.createElement("canvas");
@@ -103,7 +122,12 @@
         return String(str || "")
             .replace(/\\/g, "\\\\")
             .replace(/'/g, "\\'")
-            .replace(/"/g, '\\"');
+            .replace(/"/g, '\\"')
+            .replace(/\r/g, "\\r")
+            .replace(/\n/g, "\\n")
+            .replace(/\t/g, "\\t")
+            .replace(/\u2028/g, "\\u2028")
+            .replace(/\u2029/g, "\\u2029");
     }
 
     function setStatus(msg, isOk) {
@@ -351,10 +375,378 @@
         }
     }
 
+    function normalizeCollection(col) {
+        if (!col || typeof col !== "object") return null;
+        var id = (typeof col.id === "string" && col.id.trim()) ? col.id.trim() : "";
+        if (!id) return null;
+        var families = Array.isArray(col.families) ? col.families : [];
+        var inactiveRaw = Array.isArray(col.inactiveFamilies) ? col.inactiveFamilies : [];
+        var inactiveFamilies = [];
+        for (var i = 0; i < inactiveRaw.length; i++) {
+            var entry = inactiveRaw[i];
+            if (typeof entry === "string" && entry.trim()) {
+                inactiveFamilies.push(entry.trim());
+            } else if (entry && typeof entry === "object" && typeof entry.family === "string" && entry.family.trim()) {
+                inactiveFamilies.push(entry.family.trim());
+            }
+        }
+        var totalMembers = (typeof col.totalMembers === "number" && isFinite(col.totalMembers) && col.totalMembers >= 0)
+            ? col.totalMembers
+            : null;
+        var activeCount = (typeof col.activeCount === "number" && isFinite(col.activeCount) && col.activeCount >= 0)
+            ? col.activeCount
+            : (typeof col.count === "number" && isFinite(col.count) && col.count >= 0 ? col.count : families.length);
+
+        return {
+            id: id,
+            name: (typeof col.name === "string" && col.name.trim()) ? col.name.trim() : "Untitled",
+            description: (typeof col.description === "string") ? col.description : "",
+            families: families,
+            count: (typeof col.count === "number" && isFinite(col.count) && col.count >= 0) ? col.count : activeCount,
+            activeCount: activeCount,
+            totalMembers: totalMembers,
+            inactiveFamilies: inactiveFamilies
+        };
+    }
+
+    function readCollectionsJsonFast() {
+        try {
+            if (!fs || !COLLECTIONS_JSON || !fs.existsSync(COLLECTIONS_JSON)) return [];
+            var raw = fs.readFileSync(COLLECTIONS_JSON, "utf8");
+            if (!raw || !raw.trim()) return [];
+            var parsed = JSON.parse(raw);
+            if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.collections)) return [];
+            var out = [];
+            for (var i = 0; i < parsed.collections.length; i++) {
+                var norm = normalizeCollection(parsed.collections[i]);
+                if (norm) out.push(norm);
+            }
+            return out;
+        } catch (e) {
+            return [];
+        }
+    }
+
+    // -----------------------------------------------------------------
+    // 5B. PROJECT COLLECTIONS FILTERING & PILL BAR
+    // -----------------------------------------------------------------
+    function getActiveCollection() {
+        if (activeCollectionId === "ALL") return null;
+        for (var i = 0; i < collectionsList.length; i++) {
+            if (collectionsList[i] && collectionsList[i].id === activeCollectionId) {
+                return collectionsList[i];
+            }
+        }
+        return null;
+    }
+
+    function matchItemInCollection(item, collection) {
+        if (!item || !collection || !Array.isArray(collection.families)) return null;
+        var itemFam = String(item.family || "").trim().toLowerCase();
+        var itemPs = String(item.postscript || "").trim().toLowerCase();
+        var itemFacePs = {};
+        if (Array.isArray(item.faces)) {
+            for (var fi = 0; fi < item.faces.length; fi++) {
+                var fPs = item.faces[fi] && (item.faces[fi].ps || item.faces[fi].postscript);
+                if (fPs) itemFacePs[String(fPs).trim().toLowerCase()] = true;
+            }
+        }
+
+        for (var i = 0; i < collection.families.length; i++) {
+            var entry = collection.families[i];
+            if (!entry) continue;
+            var entryFam = String(entry.family || "").trim().toLowerCase();
+            if (itemFam && entryFam && itemFam === entryFam) {
+                return entry;
+            }
+            if (Array.isArray(entry.postscripts)) {
+                for (var p = 0; p < entry.postscripts.length; p++) {
+                    var ep = String(entry.postscripts[p] || "").trim().toLowerCase();
+                    if (!ep) continue;
+                    if (ep === itemPs || ep === itemFam || itemFacePs[ep]) {
+                        return entry;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    function formatRoleLabel(role) {
+        var r = String(role || "").trim();
+        if (!r) return "";
+        return r.charAt(0).toUpperCase() + r.slice(1).toLowerCase();
+    }
+
+    function renderCollectionBar() {
+        if (!collectionFilterBar) return;
+        collectionFilterBar.innerHTML = "";
+
+        if (!collectionsList || collectionsList.length === 0) {
+            collectionFilterBar.classList.remove("has-collections");
+            activeCollectionId = "ALL";
+            return;
+        }
+
+        // Reset activeCollectionId if deleted on disk
+        if (activeCollectionId !== "ALL" && !getActiveCollection()) {
+            activeCollectionId = "ALL";
+        }
+
+        collectionFilterBar.classList.add("has-collections");
+
+        var allBtn = document.createElement("button");
+        allBtn.type = "button";
+        allBtn.className = "collection-pill" + (activeCollectionId === "ALL" ? " active" : "");
+        allBtn.setAttribute("data-collection-id", "ALL");
+        allBtn.textContent = "All";
+        allBtn.title = "Show all active fonts";
+        allBtn.addEventListener("click", function () {
+            if (activeCollectionId === "ALL") return;
+            activeCollectionId = "ALL";
+            endLiveHoverSession(false);
+            renderCollectionBar();
+            renderList();
+        });
+        collectionFilterBar.appendChild(allBtn);
+
+        for (var i = 0; i < collectionsList.length; i++) {
+            (function (col) {
+                if (!col || !col.id) return;
+                var btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "collection-pill" + (activeCollectionId === col.id ? " active" : "");
+                btn.setAttribute("data-collection-id", col.id);
+                var tooltipParts = [];
+                tooltipParts.push(col.description ? (col.name + " — " + col.description) : (col.name || col.id));
+                var hasInactiveMeta = (col.totalMembers !== null && col.totalMembers > col.activeCount);
+                if (hasInactiveMeta) {
+                    tooltipParts.push(col.activeCount + " of " + col.totalMembers + " active");
+                }
+                if (Array.isArray(col.inactiveFamilies) && col.inactiveFamilies.length > 0) {
+                    tooltipParts.push("Inactive: " + col.inactiveFamilies.join(", "));
+                }
+                btn.title = tooltipParts.join(" · ");
+
+                var nameEl = document.createElement("span");
+                nameEl.className = "collection-pill-name";
+                nameEl.textContent = col.name || "Untitled";
+                btn.appendChild(nameEl);
+
+                var cntText = hasInactiveMeta
+                    ? (col.activeCount + "/" + col.totalMembers)
+                    : String((typeof col.count === "number")
+                        ? col.count
+                        : (Array.isArray(col.families) ? col.families.length : 0));
+                var countSpan = document.createElement("span");
+                countSpan.className = "collection-pill-count";
+                countSpan.textContent = cntText;
+                btn.appendChild(countSpan);
+
+                btn.addEventListener("click", function () {
+                    activeCollectionId = (activeCollectionId === col.id) ? "ALL" : col.id;
+                    endLiveHoverSession(false);
+                    renderCollectionBar();
+                    renderList();
+                });
+
+                collectionFilterBar.appendChild(btn);
+            })(collectionsList[i]);
+        }
+    }
+
+    if (collectionFilterBar) {
+        collectionFilterBar.addEventListener("wheel", function (ev) {
+            if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
+                collectionFilterBar.scrollLeft += ev.deltaY;
+                ev.preventDefault();
+            }
+        }, { passive: false });
+    }
+
+    // -----------------------------------------------------------------
+    // 5C. LIVE CANVAS HOVER PREVIEW CONTROLLER
+    // -----------------------------------------------------------------
+    function buildAltPostScriptsArg(postscriptName, facesList) {
+        var alts = [];
+        var seen = {};
+        if (postscriptName) {
+            seen[postscriptName] = true;
+            alts.push(postscriptName);
+        }
+        if (Array.isArray(facesList)) {
+            for (var i = 0; i < facesList.length; i++) {
+                var fPs = facesList[i] && (facesList[i].ps || facesList[i].postscript);
+                if (fPs && !seen[fPs]) {
+                    seen[fPs] = true;
+                    alts.push(fPs);
+                }
+            }
+        }
+        return alts.join("|");
+    }
+
+    function updateLiveHoverToggleUI() {
+        if (!btnLiveHover) return;
+        btnLiveHover.classList.toggle("active", liveHoverEnabled);
+        btnLiveHover.setAttribute("aria-pressed", liveHoverEnabled ? "true" : "false");
+        btnLiveHover.title = liveHoverEnabled
+            ? "Live canvas hover preview: ON (click to disable)"
+            : "Live canvas hover preview: OFF (click to enable)";
+    }
+
+    function scheduleLiveHoverPreview(item) {
+        if (!liveHoverEnabled || !item) return;
+
+        if (!hoverSessionActive) {
+            hoverSessionActive = true;
+            lastHoveredKey = "";
+            evalJSX("FontSyncHost.beginHoverPreview()");
+        }
+
+        if (hoverDebounceTimer) {
+            clearTimeout(hoverDebounceTimer);
+            hoverDebounceTimer = null;
+        }
+
+        var targetItem = item;
+        hoverDebounceTimer = setTimeout(function () {
+            hoverDebounceTimer = null;
+            if (!liveHoverEnabled || !hoverSessionActive || !targetItem) return;
+            var ps = targetItem.postscript || targetItem.family || "";
+            var fam = targetItem.family || ps;
+            var key = ps + "|" + fam;
+            if (key === lastHoveredKey) return;
+            lastHoveredKey = key;
+
+            var psEsc = escJsxArg(ps);
+            var famEsc = escJsxArg(fam);
+            var altEsc = escJsxArg(buildAltPostScriptsArg(ps, targetItem.faces));
+            evalJSX('FontSyncHost.previewFontOnSelection("' + psEsc + '", "' + famEsc + '", "' + altEsc + '")');
+        }, 140);
+    }
+
+    function updateCollectionInactiveStrip(activeCol) {
+        if (!collectionInactiveStrip || !collectionInactiveText) return;
+        var inactive = (activeCol && Array.isArray(activeCol.inactiveFamilies))
+            ? activeCol.inactiveFamilies
+            : [];
+        if (!activeCol || inactive.length === 0) {
+            collectionInactiveStrip.classList.remove("visible");
+            collectionInactiveStrip.removeAttribute("title");
+            collectionInactiveText.textContent = "";
+            return;
+        }
+        var n = inactive.length;
+        collectionInactiveText.textContent = n === 1
+            ? "1 project font isn't active yet — activate in Khototi"
+            : (n + " project fonts aren't active yet — activate in Khototi");
+        collectionInactiveStrip.title = "Not active yet: " + inactive.join(", ");
+        collectionInactiveStrip.classList.add("visible");
+    }
+
+    function endLiveHoverSession(commit, callback) {
+        if (hoverDebounceTimer) {
+            clearTimeout(hoverDebounceTimer);
+            hoverDebounceTimer = null;
+        }
+        lastHoveredKey = "";
+        if (!hoverSessionActive) {
+            if (callback) callback(null);
+            return;
+        }
+        hoverSessionActive = false;
+        evalJSX("FontSyncHost.endHoverPreview(" + (commit ? "true" : "false") + ")", function (rawRes) {
+            if (!callback) return;
+            var parsed = null;
+            try { parsed = JSON.parse(rawRes); } catch (e) {}
+            callback(parsed);
+        });
+    }
+
+    function commitFontSelection(item) {
+        if (!item) return;
+        var ps = item.postscript || item.family || "";
+        var fam = item.family || ps;
+        var key = ps + "|" + fam;
+
+        selectedFavoriteFamily = item.family;
+        updatePreviewBox(item);
+
+        if (hoverSessionActive && lastHoveredKey === key) {
+            endLiveHoverSession(true, function (res) {
+                if (res && res.ok && res.committed && res.count > 0) {
+                    var cnt = res.count || 1;
+                    setStatus("Applied " + fam + (cnt > 1 ? " (" + cnt + " layers)" : "") + " ✓", true);
+                } else {
+                    applyFontToHost(item.postscript, item.family, item.faces);
+                }
+            });
+        } else {
+            endLiveHoverSession(false);
+            applyFontToHost(item.postscript, item.family, item.faces);
+        }
+        renderList();
+    }
+
+    if (btnLiveHover) {
+        updateLiveHoverToggleUI();
+        btnLiveHover.addEventListener("click", function () {
+            liveHoverEnabled = !liveHoverEnabled;
+            try {
+                if (window.localStorage) {
+                    window.localStorage.setItem("cep_live_hover", liveHoverEnabled ? "true" : "false");
+                }
+            } catch (ePrefSave) {}
+            updateLiveHoverToggleUI();
+            if (!liveHoverEnabled) {
+                endLiveHoverSession(false);
+                setStatus("Live Hover OFF", true);
+            } else {
+                setStatus("Live Hover ON", true);
+            }
+        });
+    }
+
+    function restoreSelectedPreviewBox() {
+        if (selectedFavoriteFamily) {
+            for (var i = 0; i < favoritesList.length; i++) {
+                if (favoritesList[i].family.toLowerCase() === selectedFavoriteFamily.toLowerCase()) {
+                    updatePreviewBox(favoritesList[i]);
+                    break;
+                }
+            }
+        }
+    }
+
+    function clearKeyboardRowFocus() {
+        focusedRowIndex = -1;
+        for (var i = 0; i < visibleRowItems.length; i++) {
+            visibleRowItems[i].el.classList.remove("focused-row");
+        }
+    }
+
+    function applyKeyboardRowFocus(idx) {
+        if (idx < 0 || idx >= visibleRowItems.length) return;
+        for (var i = 0; i < visibleRowItems.length; i++) {
+            visibleRowItems[i].el.classList.toggle("focused-row", i === idx);
+        }
+        var entry = visibleRowItems[idx];
+        if (entry.el && entry.el.scrollIntoView) {
+            try {
+                entry.el.scrollIntoView({ block: "nearest" });
+            } catch (eScr) {
+                entry.el.scrollIntoView(false);
+            }
+        }
+        updatePreviewBox(entry.item);
+        scheduleLiveHoverPreview(entry.item);
+    }
+
     // -----------------------------------------------------------------
     // 6. RENDER FAVORITES LIST & QUICK-SEARCH DROPDOWN
     // -----------------------------------------------------------------
-    function createFontRowElement(item, isFavorite) {
+    function createFontRowElement(item, isFavorite, roleLabel, rowIndex) {
         var row = document.createElement("div");
         row.className = "font-row";
         if (isFavorite && selectedFavoriteFamily && item.family.toLowerCase() === selectedFavoriteFamily.toLowerCase()) {
@@ -386,6 +778,14 @@
         var right = document.createElement("div");
         right.className = "font-right";
 
+        if (roleLabel) {
+            var roleTag = document.createElement("span");
+            roleTag.className = "role-badge";
+            roleTag.textContent = roleLabel;
+            roleTag.title = "Collection role: " + roleLabel;
+            right.appendChild(roleTag);
+        }
+
         var badge = document.createElement("span");
         var scriptCode = getFontScriptBadge(item);
         applyBadgeStyle(badge, scriptCode);
@@ -399,25 +799,31 @@
             removeBtn.title = "Remove " + item.family + " from Favorites";
             removeBtn.addEventListener("click", function (ev) {
                 ev.stopPropagation();
+                endLiveHoverSession(false);
                 unstarFont(item.family);
             });
             right.appendChild(removeBtn);
 
             row.addEventListener("click", function () {
-                selectedFavoriteFamily = item.family;
-                updatePreviewBox(item);
-                applyFontToHost(item.postscript, item.family, item.faces);
-                renderList();
+                commitFontSelection(item);
             });
         } else {
             row.title = "Click to ★ Star " + item.family + " (" + item.postscript + ") into Favorites";
             row.addEventListener("click", function () {
+                endLiveHoverSession(false);
                 starSpecificFont(item.family, item.postscript, item.style);
             });
         }
 
         row.addEventListener("mouseenter", function () {
+            if (focusedRowIndex !== -1 && focusedRowIndex !== rowIndex) {
+                for (var fi = 0; fi < visibleRowItems.length; fi++) {
+                    visibleRowItems[fi].el.classList.remove("focused-row");
+                }
+            }
+            focusedRowIndex = rowIndex;
             updatePreviewBox(item);
+            scheduleLiveHoverPreview(item);
         });
 
         row.appendChild(left);
@@ -436,41 +842,71 @@
 
     function renderList() {
         listEl.innerHTML = "";
+        visibleRowItems = [];
+        focusedRowIndex = -1;
+
         var query = (searchInput.value || "").trim().toLowerCase();
         searchClear.style.display = query ? "inline" : "none";
+        var activeCol = getActiveCollection();
+        updateCollectionInactiveStrip(activeCol);
 
-        var favFiltered = favoritesList.filter(function (item) {
-            if (!matchesActiveScriptFilter(item)) return false;
-            if (!query) return true;
-            return (item.family && item.family.toLowerCase().indexOf(query) !== -1) ||
-                   (item.postscript && item.postscript.toLowerCase().indexOf(query) !== -1) ||
-                   (item.script && item.script.toLowerCase().indexOf(query) !== -1);
-        });
+        var favEntries = [];
+        for (var fIdx = 0; fIdx < favoritesList.length; fIdx++) {
+            var item = favoritesList[fIdx];
+            if (!matchesActiveScriptFilter(item)) continue;
+            var colMatch = null;
+            if (activeCol) {
+                colMatch = matchItemInCollection(item, activeCol);
+                if (!colMatch) continue;
+            }
+            if (query) {
+                var hit = (item.family && item.family.toLowerCase().indexOf(query) !== -1) ||
+                          (item.postscript && item.postscript.toLowerCase().indexOf(query) !== -1) ||
+                          (item.script && item.script.toLowerCase().indexOf(query) !== -1) ||
+                          (colMatch && colMatch.role && colMatch.role.toLowerCase().indexOf(query) !== -1);
+                if (!hit) continue;
+            }
+            favEntries.push({
+                item: item,
+                roleLabel: colMatch ? formatRoleLabel(colMatch.role) : ""
+            });
+        }
 
-        countEl.textContent = (activeScriptFilter === "ALL" && !query)
+        countEl.textContent = (activeScriptFilter === "ALL" && !activeCol && !query)
             ? (favoritesList.length + " active")
-            : (favFiltered.length + "/" + favoritesList.length + " active");
+            : (favEntries.length + "/" + favoritesList.length + " active");
 
-        if (query || activeScriptFilter !== "ALL") {
+        if (query || activeScriptFilter !== "ALL" || activeCol) {
             var favHeader = document.createElement("div");
             favHeader.className = "section-divider";
-            favHeader.textContent = "Active Fonts (" + favFiltered.length + ")";
+            favHeader.textContent = activeCol
+                ? (activeCol.name + " (" + favEntries.length + ")")
+                : ("Active Fonts (" + favEntries.length + ")");
             listEl.appendChild(favHeader);
         }
 
-        if (favFiltered.length === 0 && !query && activeScriptFilter === "ALL") {
+        if (favEntries.length === 0 && !query && activeScriptFilter === "ALL" && !activeCol) {
             var empty = document.createElement("div");
             empty.className = "empty-msg";
             empty.textContent = "No active fonts yet. Activate fonts in Khototi Desktop or click + Layer.";
             listEl.appendChild(empty);
-        } else if (favFiltered.length === 0 && !query) {
+        } else if (favEntries.length === 0 && !query) {
             var emptyFiltered = document.createElement("div");
             emptyFiltered.className = "empty-msg";
-            emptyFiltered.textContent = "No favorite fonts match the selected script filter.";
+            if (activeCol && Array.isArray(activeCol.inactiveFamilies) && activeCol.inactiveFamilies.length > 0) {
+                emptyFiltered.textContent = 'No active fonts in "' + activeCol.name + '" yet — activate them in Khototi.';
+            } else {
+                emptyFiltered.textContent = activeCol
+                    ? ('No active fonts match collection "' + activeCol.name + '".')
+                    : "No favorite fonts match the selected script filter.";
+            }
             listEl.appendChild(emptyFiltered);
         } else {
-            favFiltered.forEach(function (item) {
-                listEl.appendChild(createFontRowElement(item, true));
+            favEntries.forEach(function (entry) {
+                var rowIdx = visibleRowItems.length;
+                var rowEl = createFontRowElement(entry.item, true, entry.roleLabel, rowIdx);
+                visibleRowItems.push({ el: rowEl, item: entry.item, isFavorite: true });
+                listEl.appendChild(rowEl);
             });
         }
 
@@ -483,10 +919,18 @@
             for (var i = 0; i < allFontsCatalog.length; i++) {
                 var cItem = allFontsCatalog[i];
                 if (favSet[cItem.family.toLowerCase()]) continue;
+                var cColMatch = null;
+                if (activeCol) {
+                    cColMatch = matchItemInCollection(cItem, activeCol);
+                    if (!cColMatch) continue;
+                }
                 if (cItem.family.toLowerCase().indexOf(query) !== -1 ||
                     cItem.postscript.toLowerCase().indexOf(query) !== -1) {
                     if (!matchesActiveScriptFilter(cItem)) continue;
-                    catalogMatches.push(cItem);
+                    catalogMatches.push({
+                        item: cItem,
+                        roleLabel: cColMatch ? formatRoleLabel(cColMatch.role) : ""
+                    });
                     if (catalogMatches.length >= 40) break;
                 }
             }
@@ -502,8 +946,11 @@
                 noCat.textContent = "No additional installed fonts match '" + searchInput.value + "'";
                 listEl.appendChild(noCat);
             } else {
-                catalogMatches.forEach(function (cItem) {
-                    listEl.appendChild(createFontRowElement(cItem, false));
+                catalogMatches.forEach(function (cEntry) {
+                    var rowIdx = visibleRowItems.length;
+                    var rowEl = createFontRowElement(cEntry.item, false, cEntry.roleLabel, rowIdx);
+                    visibleRowItems.push({ el: rowEl, item: cEntry.item, isFavorite: false });
+                    listEl.appendChild(rowEl);
                 });
             }
         }
@@ -516,21 +963,74 @@
     }
 
     listEl.addEventListener("mouseleave", function () {
-        if (selectedFavoriteFamily) {
-            for (var i = 0; i < favoritesList.length; i++) {
-                if (favoritesList[i].family.toLowerCase() === selectedFavoriteFamily.toLowerCase()) {
-                    updatePreviewBox(favoritesList[i]);
-                    break;
+        endLiveHoverSession(false);
+        restoreSelectedPreviewBox();
+    });
+
+    window.addEventListener("blur", function () {
+        endLiveHoverSession(false);
+    });
+
+    document.addEventListener("keydown", function (ev) {
+        var key = ev.key;
+        if (key === "Escape") {
+            if (hoverSessionActive) {
+                ev.preventDefault();
+                endLiveHoverSession(false);
+                clearKeyboardRowFocus();
+                restoreSelectedPreviewBox();
+                setStatus("Hover preview reverted", true);
+            } else if (focusedRowIndex !== -1) {
+                ev.preventDefault();
+                clearKeyboardRowFocus();
+                restoreSelectedPreviewBox();
+            } else if (document.activeElement === searchInput && searchInput.value) {
+                ev.preventDefault();
+                searchInput.value = "";
+                renderList();
+            }
+            return;
+        }
+
+        if (document.activeElement === previewInput) return;
+
+        if (key === "ArrowDown") {
+            if (visibleRowItems.length === 0) return;
+            ev.preventDefault();
+            focusedRowIndex = (focusedRowIndex + 1) % visibleRowItems.length;
+            applyKeyboardRowFocus(focusedRowIndex);
+            return;
+        }
+
+        if (key === "ArrowUp") {
+            if (visibleRowItems.length === 0) return;
+            ev.preventDefault();
+            focusedRowIndex = focusedRowIndex <= 0 ? (visibleRowItems.length - 1) : (focusedRowIndex - 1);
+            applyKeyboardRowFocus(focusedRowIndex);
+            return;
+        }
+
+        if (key === "Enter") {
+            if (focusedRowIndex >= 0 && focusedRowIndex < visibleRowItems.length) {
+                ev.preventDefault();
+                var entry = visibleRowItems[focusedRowIndex];
+                if (entry.isFavorite) {
+                    commitFontSelection(entry.item);
+                } else {
+                    endLiveHoverSession(false);
+                    starSpecificFont(entry.item.family, entry.item.postscript, entry.item.style);
                 }
             }
         }
     });
 
     searchInput.addEventListener("input", function () {
+        endLiveHoverSession(false);
         renderList();
     });
 
     searchClear.addEventListener("click", function () {
+        endLiveHoverSession(false);
         searchInput.value = "";
         renderList();
     });
@@ -539,6 +1039,7 @@
     for (var sIdx = 0; sIdx < scriptFilterBtns.length; sIdx++) {
         (function (btn) {
             btn.addEventListener("click", function () {
+                endLiveHoverSession(false);
                 activeScriptFilter = btn.getAttribute("data-script-filter") || "ALL";
                 for (var j = 0; j < scriptFilterBtns.length; j++) {
                     scriptFilterBtns[j].classList.toggle("active", scriptFilterBtns[j] === btn);
@@ -629,22 +1130,7 @@
     function applyFontToHost(postscriptName, familyName, facesList) {
         var psEsc = escJsxArg(postscriptName);
         var famEsc = escJsxArg(familyName);
-        var alts = [];
-        var seen = {};
-        if (postscriptName) {
-            seen[postscriptName] = true;
-            alts.push(postscriptName);
-        }
-        if (Array.isArray(facesList)) {
-            for (var i = 0; i < facesList.length; i++) {
-                var fPs = facesList[i] && (facesList[i].ps || facesList[i].postscript);
-                if (fPs && !seen[fPs]) {
-                    seen[fPs] = true;
-                    alts.push(fPs);
-                }
-            }
-        }
-        var altEsc = escJsxArg(alts.join("|"));
+        var altEsc = escJsxArg(buildAltPostScriptsArg(postscriptName, facesList));
         evalJSX('FontSyncHost.applyFontToSelection("' + psEsc + '", "' + famEsc + '", "' + altEsc + '")', function (rawRes) {
             var res = null;
             try {
@@ -671,6 +1157,7 @@
     // 8. REAL-TIME CROSS-APP WATCHER (fs.watch on %APPDATA%\AdobeFontSync)
     // -----------------------------------------------------------------
     var watchDebounceTimer = null;
+    var collectionsWatchDebounceTimer = null;
 
     function reloadFromDiskWatch() {
         if (Date.now() - selfWriteTimestamp < 400) return;
@@ -688,6 +1175,12 @@
         }
     }
 
+    function reloadCollectionsFromDiskWatch() {
+        collectionsList = readCollectionsJsonFast();
+        renderCollectionBar();
+        renderList();
+    }
+
     function setupRealtimeWatcher() {
         if (!fs) return;
         try {
@@ -699,6 +1192,10 @@
                     if (watchDebounceTimer) clearTimeout(watchDebounceTimer);
                     watchDebounceTimer = setTimeout(reloadFromDiskWatch, 120);
                 }
+                if (!filename || filename.indexOf("collections.json") !== -1) {
+                    if (collectionsWatchDebounceTimer) clearTimeout(collectionsWatchDebounceTimer);
+                    collectionsWatchDebounceTimer = setTimeout(reloadCollectionsFromDiskWatch, 120);
+                }
             });
         } catch (e) {
             // Fallback to fs.watchFile if directory watch fails
@@ -706,6 +1203,9 @@
                 try {
                     fs.watchFile(MASTER_JSON, { interval: 1000 }, function () {
                         reloadFromDiskWatch();
+                    });
+                    fs.watchFile(COLLECTIONS_JSON, { interval: 1000 }, function () {
+                        reloadCollectionsFromDiskWatch();
                     });
                 } catch (e2) {}
             }
@@ -772,7 +1272,10 @@
             } catch (e) {}
         });
 
-        // 2. Fast-load master_favorites.json if already on disk
+        // 2. Fast-load collections.json & master_favorites.json if already on disk
+        collectionsList = readCollectionsJsonFast();
+        renderCollectionBar();
+
         var initialFast = readMasterJsonFast();
         if (initialFast && Array.isArray(initialFast.detailed_favorites)) {
             favoritesList = initialFast.detailed_favorites;

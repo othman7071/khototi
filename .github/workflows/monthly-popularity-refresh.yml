@@ -1,8 +1,8 @@
-name: Monthly Popularity Refresh
+name: Daily Popularity, Packs & Recommendations Refresh
 
 on:
   schedule:
-    - cron: "0 3 1 * *"
+    - cron: "0 3 * * *"
   workflow_dispatch:
     inputs:
       dry_run:
@@ -20,13 +20,15 @@ jobs:
       R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
       R2_BUCKET: ${{ secrets.R2_BUCKET }}
       R2_PREFIX: ${{ secrets.R2_PREFIX }}
+      IG_ACCESS_TOKEN: ${{ secrets.IG_ACCESS_TOKEN }}
+      IG_BUSINESS_ACCOUNT_ID: ${{ secrets.IG_BUSINESS_ACCOUNT_ID }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
 
-      - name: Run monthly popularity refresh
+      - name: Run daily popularity, packs & inspiration refresh
         run: |
           if [ "${{ inputs.dry_run }}" = "true" ]; then
             node catalog-builder/src/monthly_popularity_refresh.js --pull-r2 --dry-run | tee monthly_refresh_output.log
@@ -48,7 +50,7 @@ jobs:
       - name: Write run summary
         if: always()
         run: |
-          echo "## Monthly Popularity Refresh Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo "## Daily Popularity, Packs & Recommendations Refresh Summary" >> "$GITHUB_STEP_SUMMARY"
           echo '```' >> "$GITHUB_STEP_SUMMARY"
           tail -n 60 monthly_refresh_output.log >> "$GITHUB_STEP_SUMMARY" || true
           echo '```' >> "$GITHUB_STEP_SUMMARY"

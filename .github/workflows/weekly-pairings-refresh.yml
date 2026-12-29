@@ -1,0 +1,58 @@
+name: Weekly Pairings Graph Refresh
+
+on:
+  schedule:
+    - cron: "0 4 * * 0"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Run in dry-run mode (no R2 upload)"
+        type: boolean
+        default: false
+
+jobs:
+  refresh-pairings-graph:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+      R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+      R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+      R2_BUCKET: ${{ secrets.R2_BUCKET }}
+      R2_PREFIX: ${{ secrets.R2_PREFIX }}
+      KHOTOTI_HARVEST_DIR: /tmp/khototi_v9_harvest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Pull snapshot & embeddings from R2
+        run: node catalog-builder/src/upload_to_r2.js --pull-r2
+
+      - name: Harvest real-world pairings (FontsInUse, Typewolf, Fonttrio, Fontshare)
+        run: node catalog-builder/src/harvest_pairings.js | tee harvest_output.log
+
+      - name: Build precomputed pairings_graph.json.gz & update manifest
+        run: node catalog-builder/src/build_pairings_graph.js --update-manifest | tee graph_output.log
+
+      - name: Verify snapshot integrity
+        run: node catalog-builder/src/verify_snapshots.js | tee verify_output.log
+
+      - name: Upload updated pairings graph & manifest to R2
+        if: inputs.dry_run != true
+        run: node catalog-builder/src/upload_to_r2.js
+
+      - name: Write run summary
+        if: always()
+        run: |
+          echo "## Weekly Pairings Graph Refresh Summary" >> "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          tail -n 60 graph_output.log >> "$GITHUB_STEP_SUMMARY" || true
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+          if [ -f verify_output.log ]; then
+            echo "## Snapshot Integrity Verification" >> "$GITHUB_STEP_SUMMARY"
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+            cat verify_output.log >> "$GITHUB_STEP_SUMMARY" || true
+            echo '```' >> "$GITHUB_STEP_SUMMARY"
+          fi
